@@ -13,7 +13,9 @@ import httpx2 as httpx
 
 
 class SandboxError(Exception):
-    pass
+    def __init__(self, message: str, status: int = 502) -> None:
+        super().__init__(message)
+        self.status = status  # for the user: 4xx if something was wrong with the request
 
 
 @dataclass
@@ -64,7 +66,8 @@ class Sandbox:
         except httpx.HTTPError as error:
             raise SandboxError(f"The sandbox is not reachable: {error}") from None
         if response.status_code >= 400:
-            raise SandboxError(_reason(response))
+            status = response.status_code if response.status_code < 500 else 502
+            raise SandboxError(_reason(response), status)
         return response
 
     async def health(self) -> dict[str, Any] | None:

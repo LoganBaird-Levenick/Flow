@@ -14,7 +14,7 @@ from flow.sandbox.desktop import (
     cookie_for_import,
     xauthority,
 )
-from flow.sandbox.settings import DEFAULTS, SettingsError, add_bookmarks
+from flow.sandbox.settings import DEFAULTS, SettingsError, add_bookmarks, clean
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +50,30 @@ def test_settings_and_bookmarks_go_into_the_profile(tmp_path):
     bar = json.loads((profile / "Default" / "Bookmarks").read_text())["roots"]["bookmark_bar"]
     assert [node["url"] for node in bar["children"]] == ["https://a.test/"]
     assert browser.bookmarks_added == 1 and not browser.new_bookmarks
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"zoom": "x"}, {"zoom": float("nan")}, {"zoom": None}, {"zoom": 1000}, {"languages": "de"},
+        {"languages": ["de --flag"]}, {"timezone": "../../etc/passwd"}, {"timezone": ["UTC"]},
+        {"theme": "pink"}, {"search": None}, {"start_page": "javascript:alert(1)"},
+        {"start_page": "file:///etc/passwd"},
+    ],
+)  # fmt: skip
+def test_settings_that_make_no_sense(values):
+    with pytest.raises(SettingsError):
+        clean(values)
+
+
+def test_odd_bookmarks_are_left_out():
+    odd = [
+        1, None, {"title": None, "children": "x"}, {"title": "f", "children": [2]}, {},
+        {"title": "x", "url": "javascript:alert(1)"}, {"url": "file:///etc/passwd"},
+        {"url": "http://[broken"}, {"url": "https://fine.test/"},
+    ]  # fmt: skip
+    current, added = add_bookmarks({}, {"bar": odd, "other": "x"})
+    assert added == 1 and len(current["roots"]["bookmark_bar"]["children"]) == 1
 
 
 def test_bookmarks_are_merged():

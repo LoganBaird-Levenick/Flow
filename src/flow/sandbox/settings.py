@@ -47,12 +47,14 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
     for name, value in values.items():
         match name:
             case "languages":
-                tags = [str(tag).strip() for tag in value or []]
+                if not isinstance(value, list):
+                    raise SettingsError("The languages have to be a list.")
+                tags = [str(tag).strip() for tag in value]
                 if not all(re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*", tag) for tag in tags):
                     raise SettingsError("A language is written like “de” or “pt-BR”.")
                 result[name] = list(dict.fromkeys(tags))[:12]
             case "timezone":
-                if value and value not in available_timezones():
+                if value and str(value) not in available_timezones():
                     raise SettingsError(f"There is no time zone {value!r}.")
                 result[name] = value or ""
             case "theme":
@@ -67,16 +69,28 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
                 value = str(value or "").strip()
                 if value and "://" not in value:
                     value = f"https://{value}"
-                if value and (urlsplit(value).scheme not in ("http", "https")):
+                if value and not _is_address(value):
                     raise SettingsError("The start page is the address of a website.")
                 result[name] = value
             case "zoom":
-                if not 50 <= float(value) <= 300:
+                try:
+                    percent = float(value)
+                except (TypeError, ValueError):
+                    percent = 0
+                if not 50 <= percent <= 300:
                     raise SettingsError("The zoom is between 50 and 300 %.")
-                result[name] = round(float(value))
+                result[name] = round(percent)
             case "bookmark_bar" | "block_third_party_cookies":
                 result[name] = bool(value)
     return result
+
+
+def _is_address(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
+    except ValueError:  # such as a port that is not a number
+        return False
 
 
 def policy(
@@ -185,9 +199,11 @@ def add_bookmarks(current: dict[str, Any], new: dict[str, Any]) -> tuple[dict[st
     known = _addresses(roots[name] for name in ("bookmark_bar", "other", "synced"))
     added = 0
 
-    def convert(entries: Iterable[dict[str, Any]], into: list[dict[str, Any]], depth: int) -> None:
+    def convert(entries: Any, into: list[dict[str, Any]], depth: int) -> None:
         nonlocal added
-        for entry in entries:
+        for entry in entries if isinstance(entries, list) else ():
+            if not isinstance(entry, dict):
+                continue
             title = str(entry.get("title") or "")[:300]
             if entry.get("children") is not None:
                 if depth > 20:
@@ -202,7 +218,7 @@ def add_bookmarks(current: dict[str, Any], new: dict[str, Any]) -> tuple[dict[st
                     into.append(folder)
                 continue
             url = str(entry.get("url") or "")
-            if urlsplit(url).scheme not in ("http", "https") or url in known or len(url) > 8000:
+            if not _is_address(url) or url in known or len(url) > 8000:
                 continue
             known.add(url)
             into.append({"type": "url", "name": title or url, "url": url})

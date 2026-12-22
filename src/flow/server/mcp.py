@@ -119,7 +119,7 @@ class Mcp:
             return Response(status_code=405, headers={"Allow": "POST"})
         try:
             message = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             return JSONResponse(_error(None, -32700, "This is not JSON."), 400)
         if isinstance(message, list):
             answers = [a for m in message if (a := await self._answer(m)) is not None]

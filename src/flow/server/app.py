@@ -528,7 +528,8 @@ class Server:
         post, put, delete = ["POST"], ["PUT"], ["DELETE"]
 
         async def failed(_: Request, error: Exception) -> Response:
-            status = error.status_code if isinstance(error, HTTPException) else 502
+            known = isinstance(error, HTTPException)
+            status = error.status_code if known else getattr(error, "status", 502)
             detail = error.detail if isinstance(error, HTTPException) else str(error)
             return JSONResponse({"error": detail}, status)
 
