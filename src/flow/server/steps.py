@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
 OUTCOMES = {
     "signed_in": "You are signed in to {site} as {user}.",
+    "already": "Somebody is signed in to {site} already, so there was no form. Look at the page to "
+    "see whether it is the right account.",
     "needs_code": "{site} asks for a verification code. Call ask_user, so that the user can enter "
     "it in the browser window.",
     "rejected": "{site} did not accept the saved login for {user}. Do not try it again: the "
@@ -125,7 +127,7 @@ class Steps:
         except VaultError as error:
             result = {"status": "failed", "url": "", "detail": str(error)}
         self.session.emit("signed_in", id=id, status=result["status"], detail=result["detail"])
-        ok = result["status"] == "signed_in"
+        ok = result["status"] in ("signed_in", "already")
         if ok:
             self.routines.note_sign_in(self.session, entry.site)
         text = OUTCOMES.get(result["status"], OUTCOMES["failed"]).format(

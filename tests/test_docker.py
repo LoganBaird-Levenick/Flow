@@ -58,8 +58,8 @@ def other(api, repl):
     yield from in_a_session(api, logins=False)
 
 
-def in_a_session(api, logins):
-    session = api.post("sessions", json={"logins": logins}).json()["id"]
+def in_a_session(api, logins, **options):
+    session = api.post("sessions", json={"logins": logins, **options}).json()["id"]
 
     def run(code: str) -> object:
         result = api.post(f"sessions/{session}/run", json={"code": code}).json()
@@ -141,6 +141,86 @@ def test_nothing_is_left_of_a_closed_browser(api, repl):
         run("_ = subprocess.Popen(['sleep', '600'], start_new_session=True), open('/tmp/x', 'w')")
         assert compose("exec", "-T", "sandbox", "sh", "-c", users) != before
     assert compose("exec", "-T", "sandbox", "sh", "-c", users) == before
+
+
+def test_the_settings_of_the_user_reach_every_browser(api):
+    before = api.get("browser/settings").json()
+    wanted = {
+        "languages": ["pt-BR", "de"], "timezone": "Asia/Tokyo", "zoom": 150, "theme": "dark",
+        "block_third_party_cookies": True,
+    }  # fmt: skip
+    look = """
+goto('about:blank')
+print(json.dumps(page.evaluate('''() => [
+  navigator.languages, matchMedia("(prefers-color-scheme: dark)").matches,
+  Intl.DateTimeFormat().resolvedOptions().timeZone]''')))"""
+    try:
+        assert api.put("browser/settings", json=wanted).status_code == 200
+        for logins in (True, False):
+            for run in in_a_session(api, logins=logins):
+                languages, dark, zone = run(look)
+                assert languages[:2] == ["pt-BR", "de"]  # Chrome adds English as the last resort
+                assert dark and zone == "Asia/Tokyo"
+    finally:
+        restored = api.put("browser/settings", json={name: before[name] for name in wanted})
+    assert restored.status_code == 200
+    assert api.put("browser/settings", json={"timezone": "Mars/Base"}).status_code == 400
+
+
+def test_what_the_extension_sends(url, api):
+    """Its key opens one door only, and a login that it brings works in the browser."""
+    parts = urlsplit(url)
+    key = api.get("connections").json()["import_token"]
+    headers = {"Authorization": f"Bearer {key}", "Origin": "chrome-extension://abc"}
+    cookie = {
+        "name": "sid", "value": "brought-over", "domain": ".example.com", "path": "/",
+        "secure": True, "httpOnly": True, "sameSite": "lax", "session": True, "hostOnly": False,
+    }  # fmt: skip
+    read = "print(json.dumps([c['value'] for c in context.cookies('https://www.example.com/')]))"
+    with httpx.Client(base_url=f"http://127.0.0.1:{parts.port}/api/", headers=headers) as extension:
+        for path in ("status", "sessions", "connections", "logins", "browser/sites"):
+            assert extension.get(path).status_code in (401, 403), path
+        answer = extension.post("import", json={"cookies": [cookie]}, timeout=60).json()
+        assert answer["cookies"] == {"added": 1, "refused": 0, "sites": 1}
+        wrong = {"Authorization": f"Bearer {key[:-1]}x"}
+        assert extension.post("import", json={}, headers=wrong).status_code in (401, 403)
+    try:
+        assert "example.com" in [site["site"] for site in api.get("browser/sites").json()]
+        for logins in (True, False):
+            for run in in_a_session(api, logins=logins):
+                assert run(read) == (["brought-over"] if logins else [])
+    finally:
+        api.delete("browser/sites/example.com")
+    assert "example.com" not in [site["site"] for site in api.get("browser/sites").json()]
+
+
+def test_a_task_opens_only_its_sites(api):
+    for run in in_a_session(api, logins=False, sites=["pypi.org"]):
+        run("""
+def opens(url):
+    try:
+        page.goto(url, timeout=20000)
+    except Exception as error:
+        return str(error).split()[1]
+    return True
+""")
+        assert run("print(json.dumps(opens('https://pypi.org/')))") is True
+        for address in ("https://example.com/", "http://example.com/", "file:///etc/passwd"):
+            assert "ERR_BLOCKED" in run(f"print(json.dumps(opens({address!r})))"), address
+
+
+def test_saved_logins_stay_in_the_server(api, repl):
+    entry = {"site": "example.org", "username": "ada", "password": "correct-horse-battery"}
+    id = api.post("logins", json=entry).json()["id"]
+    try:
+        assert entry["password"] not in api.get("logins").text
+        command = ("sh", "-c", "grep -rl correct-horse-battery /data 2>/dev/null | wc -l")
+        assert compose("exec", "-T", "server", *command) == "0"  # only encrypted
+        assert compose("exec", "-T", "sandbox", *command) == "0"
+        modes = compose("exec", "-T", "server", "sh", "-c", "stat -c %a /data/logins* /data/*key*")
+        assert set(modes.split()) == {"600"}
+    finally:
+        api.delete(f"logins/{id}")
 
 
 def test_everything_is_up(api):

@@ -2,6 +2,7 @@
 // cannot replace what is used here. Each call checks where it is before it types anything.
 (action, site, value) => {
   const LINK = /^(sign[ -]?in|log[ -]?in|sign in \/ .*|log in \/ .*|anmelden|einloggen|login|mein konto|connexion|se connecter|s'identifier|iniciar sesi[oó]n|acceder|entrar|ingresar|accedi|inloggen|logga in|log ind|logg inn|zaloguj( się)?|ログイン|로그인|登录|登入)$/iu;
+  const OUT = /^(sign[ -]?out|log[ -]?out|logout|abmelden|ausloggen|se déconnecter|déconnexion|cerrar sesi[oó]n|salir|sair|esci|disconnetti|uitloggen|logga ut|log ud|logg ut|wyloguj( się)?|ログアウト|로그아웃|登出|退出(登录)?)$/iu;
   const NEXT = /^(sign[ -]?in|log[ -]?in|login|continue|next|submit|verify|confirm|anmelden|einloggen|weiter|bestätigen|connexion|se connecter|continuer|suivant|valider|iniciar sesi[oó]n|continuar|siguiente|entrar|acceder|accedi|avanti|continua|inloggen|volgende|verder|logga in|nästa|zaloguj( się)?|dalej|ログイン|次へ|로그인|다음|登录|登入|下一步)$/iu;
 
   const all = (selector, root = document, found = []) => {
@@ -43,6 +44,8 @@
       url: location.href, host, secure, here, ready: document.readyState !== "loading",
       user: Boolean(user), filled: Boolean(user?.value), password: passwords.length > 0, code: codes.length > 0,
       link: !open && all("a, button, [role=button], [role=link]").some((el) => seen(el) && LINK.test(text(el))),
+      // Usually in a menu that is closed, so it need not be visible
+      out: !open && all("a, button, [role=menuitem]").some((el) => OUT.test(text(el) || el.textContent.trim()) || /\b(log|sign)[-_]?out\b/i.test(el.getAttribute("href") || "")),
       trouble: all("[role=alert], [aria-invalid=true], .error, .alert-danger, .flash-error").filter(seen).map(text).find((t) => t && t.length < 200) || "",
     };
   }

@@ -20,6 +20,20 @@ metadata services of cloud machines. The rules are in `docker/entrypoint.sh`. Th
 anything else starts, and the right to change them is then given up. If they cannot be set, the
 sandbox does not start.
 
+**Your saved passwords.** They are in the `server` container as well, encrypted, and the interface
+never shows them again. The key is in a file next to them, which protects a copy of `logins.json` but
+not a copy of the whole volume. Set `FLOW_SECRET_KEY` to keep it elsewhere. The model gets to know
+only for which sites there is a login. When it asks to sign in, the sandbox first ends all code of the
+agent in that browser, opens the login page in a new tab, and types the password only if the address
+belongs to the site the login was saved for. A local test site aside, that has to be over `https`.
+
+**What the extension sends.** The key in the connection code can add things to Flow and read nothing.
+The extension asks Chrome for access to all sites when you want to see where you are signed in, and
+gives it back when it is done. It has no server and no code from elsewhere.
+
+**What other programs can do.** The key for MCP opens only that connection. With it, a program can
+start tasks, with your logins too if it says so, and see those that it started.
+
 **Your API keys and conversations.** They are in the `server` container, which never runs code from
 the model. The two containers have no common network. They share one folder with two sockets, which
 only the control process and the display server in the sandbox can open. Keys are stored in
@@ -31,7 +45,7 @@ cannot read the files or the screen of another. When a browser closes, its proce
 its profile is deleted. The exception is the main browser, the one you see under **Browser**: it stays
 and keeps your logins.
 
-A task that you start **Without logins** never gets the main browser. A task **With my logins** gets
+A task that you start **Without logins** never gets the main browser, and cannot use saved passwords. A task **With my logins** gets
 it, or a new browser with a copy of all its cookies, and so do all helpers of that task. Only cookies
 are copied, so the few sites that keep a login elsewhere will ask for it again.
 
@@ -50,11 +64,24 @@ Its remote debugging port is reachable only from inside the sandbox, by its own 
 **Everything inside the browser of a task.** The agent controls it completely. With your logins, it
 can read every page you are logged in to, including what you type and paste there, and act in your
 name. The instructions tell the model to ask before buying, sending or deleting, but that is a
-request to a model and not a guarantee. **Approve each step** is one: nothing runs before you have seen the code.
-Judge for yourself what you log in to.
+request to a model and not a guarantee. Two things do not depend on the model:
 
-**Data the agent has seen.** Whatever it can read, it can send to any site on the internet. The two
-settings below reduce this, but do not rule it out.
+- **Before it matters**, the default. While the agent's code runs, Flow watches the pages and holds back
+  clicks and forms that look like buying, sending, publishing or deleting, by the words on them in
+  several languages. This stops mistakes. It is not a wall: a button with a name that Flow does not
+  know gets through, and so does code that calls a site's interface directly instead of clicking.
+- **At each step.** Nothing runs before you have seen the code. This is the guarantee.
+
+The scripts of routines run without asking for their code, but are held back in the same way.
+
+**Data the agent has seen.** Whatever it can read, it can send to any site on the internet. The
+**Sites** of a task and the settings below reduce this, but do not rule it out: they decide which
+pages Chrome opens, and a page that is allowed can still load content from elsewhere and send data
+there.
+
+**Cookies that you bring over.** They are as good as your password until they expire or you sign out.
+They are in Chrome's profile, in the `profile` volume. Under **Logins** you can sign out of a site,
+which deletes them there. To end the session everywhere, sign out on the site itself.
 
 **The workspace.** All tasks share it, with and without logins, and can read, change and delete all
 files there. So a task could leave a file that misleads a later one. If you set `FLOW_WORKSPACE`
@@ -70,7 +97,7 @@ screenshots go to the provider.
 
 ## Restricting it further
 
-In `.env`:
+For one task, name its **Sites** on the start page. For all of them, in `.env`:
 
 - `FLOW_ALLOWED_DOMAINS=example.com,example.org` makes Chrome open pages of these sites only (and
   their subdomains), and takes the network away from the REPL. Pages that are allowed can still load

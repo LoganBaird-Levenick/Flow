@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 
 from .anthropic import Anthropic
@@ -19,7 +20,7 @@ from .base import (
     ToolCall,
     Usage,
 )
-from .ollama import Ollama
+from .ollama import Ollama, suggest
 from .openai_compat import OpenAICompatible
 from .text_tools import TextTools
 
@@ -75,12 +76,27 @@ async def list_models(provider: str, base_url: str = "", api_key: str = "") -> l
 async def discover() -> list[dict[str, Any]]:
     """Find model servers running on this machine."""
 
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
     async def probe(name: str, provider: str, base_url: str) -> dict[str, Any] | None:
+        server = _adapter(ModelConfig("", provider, "", provider, base_url))
+        suggested = ""
         try:
-            models = await asyncio.wait_for(list_models(provider, base_url), 3)
+            async with asyncio.timeout(3):
+                if isinstance(server, Ollama):
+                    installed = await server.installed()
+                    models = sorted(entry["name"] for entry in installed)
+                    suggested = suggest(installed, memory)
+                else:
+                    models = await server.list_models()
         except (ModelError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return None
-        return {"name": name, "provider": provider, "base_url": base_url, "models": models}
+        finally:
+            await server.close()
+        return {
+            "name": name, "provider": provider, "base_url": base_url, "models": models,
+            "suggested": suggested,
+        }  # fmt: skip
 
     found = await asyncio.gather(*(probe(*server) for server in LOCAL_SERVERS))
     return [server for server in found if server]

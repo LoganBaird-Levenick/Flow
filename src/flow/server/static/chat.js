@@ -7,7 +7,7 @@ const FAILED = { error: "Error", timeout: "Timed out", "timeout-died": "Timed ou
 const AUTHORS = { agent: "Agent", user: "You", routine: "Script of the routine", script: "Script, tried out", program: "Another program" };
 const SIGNED_IN = {
   signed_in: "Signed in", needs_code: "The site asks for a code", rejected: "The site refused the login",
-  elsewhere: "The form is on another site", no_form: "Found no form", failed: "Did not work",
+  elsewhere: "The form is on another site", no_form: "Found no form", already: "Was signed in already", failed: "Did not work",
 };
 
 /** Set the small sign in front of a step. */
@@ -224,7 +224,7 @@ export class Conversation {
     if (!step) return;
     step.node.open = true;
     setMark(step.mark, "circle-question-mark", "you");
-    const input = h("input", { placeholder: "Say what to do instead (optional)" });
+    const input = h("input", { placeholder: "Or say what to do" });
     const decide = (approved) => attempt(() => this.post("answer", { approved, text: approved ? "" : input.value }));
     const card = h("div", { className: "card" }, heading("hand", "Run this code?"),
       h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Run"), input, h("button", { className: "outline", onclick: decide(false) }, "Don't run")));
@@ -234,7 +234,7 @@ export class Conversation {
 
   /** A click that would send, buy, publish or delete something. The page waits for the user. */
   on_hold({ id, label, url }) {
-    const input = h("input", { placeholder: "Say what to do instead (optional)" });
+    const input = h("input", { placeholder: "Or say what to do" });
     const decide = (approved) => attempt(() => this.post("answer", { approved, text: approved ? "" : input.value }));
     let host = url;
     try { host = new URL(url).hostname || url; } catch { /* shown as it is */ }
@@ -254,7 +254,7 @@ export class Conversation {
   on_signed_in({ id, status, detail }) {
     const step = this.steps.get(`sign-in-${id}`);
     if (!step) return;
-    const good = status === "signed_in";
+    const good = ["signed_in", "already"].includes(status);
     setMark(step.mark, good ? "key-round" : "x", good ? "" : "bad");
     step.time.textContent = SIGNED_IN[status] || SIGNED_IN.failed;
     step.time.title = detail || "";

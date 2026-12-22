@@ -147,17 +147,18 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
             waits += 1
             await asyncio.sleep(0.4)
         else:
-            return {"status": "no_form", **answer}
+            return {"status": "already" if state["out"] else "no_form", **answer}
 
 
 async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[str, Any]:
     """Sign in, given a browser's DevTools address and its tabs, the active one first."""
     current = pages[0]["url"] if pages else ""
     start = login.url or f"https://{login.site}/"
-    if _is_page_of(current, login.site):  # the agent has looked for the form already
-        start = current
     if not _is_page_of(start, login.site):
         return {"status": "elsewhere", "url": start, "detail": urlsplit(start).hostname or ""}
+    places = [start]
+    if _is_page_of(current, login.site) and current != start:
+        places.insert(0, current)  # the agent may have looked for the form already
     async with DevTools(url) as chrome:
         target = (await chrome.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
         for page in pages:
@@ -169,13 +170,16 @@ async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[s
         result: dict[str, Any] = {"status": "failed", "url": start, "detail": ""}
         try:
             async with asyncio.timeout(TIME_LIMIT_S):
-                reply = await chrome.send(
-                    "Page.navigate", {"url": start}, session=form.session, timeout=30
-                )
-                if reply.get("errorText"):
-                    result["detail"] = f"The page did not open: {reply['errorText']}"
-                    return result
-                result = await fill(form, login)
+                for place in places:
+                    reply = await chrome.send(
+                        "Page.navigate", {"url": place}, session=form.session, timeout=30
+                    )
+                    if reply.get("errorText"):
+                        result["detail"] = f"The page did not open: {reply['errorText']}"
+                        continue
+                    result = await fill(form, login)
+                    if result["status"] != "no_form":
+                        break
         except FAILURES as error:
             result["detail"] = str(error) or "It took too long."
         finally:

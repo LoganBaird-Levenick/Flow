@@ -33,7 +33,24 @@ from .base import (
 DEFAULT_BASE_URL = "http://host.docker.internal:11434"
 DEFAULT_CONTEXT = 16_384  # the KV cache has to fit in memory next to the model
 KEEP_ALIVE = "30m"
+MODEL_MEMORY = 1.3  # what a model takes, as a multiple of its file: it also needs its context
+MEMORY_SHARE = 0.6  # of the machine's memory. The browsers and everything else need the rest
 TIMEOUT = httpx.Timeout(20, read=900)
+
+
+def suggest(installed: list[dict[str, Any]], memory: int) -> str:
+    """The largest model with tool calling that fits next to the browsers, or nothing.
+
+    Larger is clearly better at browsing. The memory is that of the machine. A graphics card may
+    hold less or more; Ollama does not tell.
+    """
+    fitting = [
+        (entry.get("size") or 0, entry["name"])
+        for entry in installed
+        if "tools" in (entry.get("capabilities") or [])
+        and MODEL_MEMORY * (entry.get("size") or 0) <= MEMORY_SHARE * memory
+    ]
+    return max(fitting)[1] if fitting else ""
 
 
 class Ollama:
@@ -51,13 +68,16 @@ class Ollama:
         await self.http.aclose()
 
     async def list_models(self) -> list[str]:
+        return sorted(entry["name"] for entry in await self.installed())
+
+    async def installed(self) -> list[dict[str, Any]]:
         try:
             response = await self.http.get(f"{self.base_url}/api/tags", timeout=10)
         except httpx.HTTPError as error:
             raise self._unreachable(error) from None
         if response.status_code != 200:
             raise http_error(response.status_code, error_detail(response.content), self.config)
-        return sorted(entry["name"] for entry in response.json().get("models") or [])
+        return response.json().get("models") or []
 
     async def capabilities(self) -> Capabilities:
         if self._capabilities is None:

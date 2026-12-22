@@ -61,7 +61,7 @@ class Site(BaseHTTPRequestHandler):
         signed_in = "session=" in (self.headers.get("Cookie") or "")
         if path.path == "/home":
             self.reply(
-                "<title>Home</title><h1>Welcome Ada</h1>"
+                "<title>Home</title><h1>Welcome Ada</h1><a hidden href=/logout>Log out</a>"
                 if signed_in
                 else "<title>Home</title><h1>Hello</h1><a href=/login>Log in</a>"
             )

@@ -9,13 +9,21 @@ src/flow/
     agent.py       the agent loop
     team.py        splits a task: helpers for its parts, and their reports
     fleet.py       which task works in which browser
+    routines.py    tasks that repeat: schedule, scripts, what is new since the last time
+    alerts.py      tells the user, by ntfy, email or webhook
+    vault.py       saved passwords, encrypted
+    importer.py    reads what browsers and password managers export
+    mcp.py         Flow as an MCP server
+    check.py       ten small tasks that show what a model can do
+    personal.py, automation.py   the API for logins and settings, and for routines and alerts
     prompts.py     everything the model is told
     sessions.py    conversations and how they are stored
     sandbox.py     client for the sandbox's socket
     models/        one adapter per protocol: ollama, openai_compat, anthropic
       text_tools.py  tool calls as plain text, for models that do not support them
     static/        the interface: plain JavaScript modules, no build step
-      app.js         pages and what they share; home.js, task.js, models.js, files.js: one each
+      app.js         pages and what they share; home.js, routines.js, logins.js, …: one each
+      controls.js    menus, dialogs, fields; icons.js: made by scripts/icons.mjs
       chat.js        a conversation, from its stream of events
       windows.js     live pictures of browsers
   sandbox/         runs next to Chrome, in the `sandbox` container
@@ -26,9 +34,14 @@ src/flow/
     lockdown.py    system call filter for the REPL
     tools.py       goto(), click(), read() and the other functions in the REPL
     page.js        turns a page into text with numbered controls
+    guard.py, guard.js     hold back clicks until the user agrees
+    signin.py, signin.js   sign in with a saved password while no code of the agent runs
+    settings.py    the user's browser settings, as policies and preferences of Chrome
     bridge.py      makes Playwright's async API synchronous and interruptible
   cli.py           the `flow` command
 docker/            Dockerfile, entrypoint with the firewall, seccomp profile
+extension/         copies logins, bookmarks and settings from the user's browser into Flow
+scripts/icons.mjs  picks the icons that the interface uses from Lucide
 ```
 
 Some decisions that are not obvious:
@@ -95,6 +108,22 @@ services:
 noVNC is added when the image is built, so with this mount the live view needs a copy in
 `src/flow/server/static/vendor/novnc` (ignored by git). The address and version are in
 `docker/Dockerfile`.
+
+## Icons
+
+`static/icons.js` holds only the icons that are used. To add one, write its
+[Lucide](https://lucide.dev/icons) name into the list in `scripts/icons.mjs`, unpack the npm package
+`lucide-static` somewhere, and run:
+
+```bash
+node scripts/icons.mjs path/to/lucide-static
+```
+
+## The extension
+
+`extension/` has no build step either. Load it under `chrome://extensions` with **Load unpacked**.
+`tests/test_extension.py` runs it in a real Chrome against a real server. Only Chrome's own question
+for the permission is left out there, so try that by hand when you change `manifest.json`.
 
 ## Adding a model provider
 

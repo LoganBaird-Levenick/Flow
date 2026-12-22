@@ -66,6 +66,17 @@ async def test_sign_in(browser, site):
     assert await browser.inner_text("h1") == "Welcome Ada"
 
 
+async def test_sign_in_from_another_page_and_when_it_is_not_needed(browser, site):
+    base = f"http://127.0.0.1:{site.server_port}"
+    saved = Login("127.0.0.1", USER, PASSWORD, f"{base}/login")
+    # The agent is on a page of the site that has no form
+    result = await sign_in(address(browser.chrome), [{"id": "x", "url": f"{base}/shop"}], saved)
+    assert result["status"] == "signed_in", result
+    result = await sign_in(address(browser.chrome), [{"id": "x", "url": f"{base}/home"}], saved)
+    assert result["status"] == "already", result
+    assert site.log == ["login right"]
+
+
 async def test_a_wrong_password_is_tried_once_and_removed(browser, site):
     result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/login", "wrong")
     assert (result["status"], result["detail"]) == ("rejected", "Wrong password")

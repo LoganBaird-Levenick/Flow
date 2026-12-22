@@ -76,8 +76,10 @@ function item(model) {
 }
 
 const server = (one) => h("div", { className: "item" }, icon("server"),
-  h("span", {}, h("strong", {}, one.name), h("small", {}, one.models.length ? `${one.models.length} model${one.models.length > 1 ? "s" : ""}: ${one.models.slice(0, 4).join(", ")}${one.models.length > 4 ? "…" : ""}` : "No models installed yet")),
-  h("button", { type: "button", className: "outline", disabled: !one.models.length, onclick: () => showForm({ provider: one.provider, base_url: one.base_url, model: one.models[0] }) }, "Use"));
+  h("span", {}, h("strong", {}, one.name),
+    h("small", {}, one.models.length ? `${one.models.length} model${one.models.length > 1 ? "s" : ""}: ${one.models.slice(0, 4).join(", ")}${one.models.length > 4 ? "…" : ""}` : "No models installed yet"),
+    one.suggested && one.models.length > 1 ? h("small", {}, `Suggested: ${one.suggested}, the largest with tool use that fits into this computer's memory`) : null),
+  h("button", { type: "button", className: "outline", disabled: !one.models.length, onclick: () => showForm({ provider: one.provider, base_url: one.base_url, model: one.suggested || one.models[0] }) }, "Use"));
 
 // -- checks -------------------------------------------------------------------------------
 

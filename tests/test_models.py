@@ -22,6 +22,7 @@ from flow.server.models import (
     ToolCall,
 )
 from flow.server.models.base import parse_arguments, partial_code
+from flow.server.models.ollama import suggest
 from flow.server.models.text_tools import parse
 from flow.server.prompts import TOOLS
 
@@ -231,6 +232,20 @@ async def test_ollama_sets_the_context_size_and_round_trips_calls():
     await collect(model, [Message("user", "go"), reply.message, result])
     assert server.last["messages"][2]["thinking"] == "hm"
     assert server.last["messages"][3] == {"role": "tool", "tool_name": "python", "content": "ok"}
+
+
+def test_the_suggested_model_fits_the_machine():
+    gb = 10**9
+    installed = [
+        {"name": "small", "size": 1 * gb, "capabilities": ["completion", "tools"]},
+        {"name": "right", "size": 5 * gb, "capabilities": ["completion", "tools", "vision"]},
+        {"name": "no-tools", "size": 6 * gb, "capabilities": ["completion"]},
+        {"name": "huge", "size": 40 * gb, "capabilities": ["completion", "tools"]},
+    ]
+    assert suggest(installed, 16 * gb) == "right"
+    assert suggest(installed, 8 * gb) == "small"
+    assert suggest(installed, 128 * gb) == "huge"
+    assert suggest(installed, 1 * gb) == suggest([{"name": "old server"}], 16 * gb) == ""
 
 
 async def test_ollama_context_never_exceeds_the_model():
