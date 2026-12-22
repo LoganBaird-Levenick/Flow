@@ -1,0 +1,95 @@
+# Security
+
+## What Flow assumes
+
+The model is not trusted. It may make mistakes, and web pages may talk it into something ("prompt
+injection"). So the design asks: what can go wrong if the code in the REPL is written by an attacker?
+
+## What is protected
+
+**Your computer.** The REPL and Chrome run in the `sandbox` container, as unprivileged users that
+differ from each other. The container has a read-only file system, a seccomp profile, limits for
+memory and processes, and `no-new-privileges`. The code in the REPL also loses the system calls that
+kernel exploits like most (user namespaces, `ptrace`, `io_uring`, `bpf`, …), and cannot get them
+back. A container shares the kernel with its host, so this is weaker than a virtual machine. On
+macOS and Windows, Docker runs in a virtual machine anyway.
+
+**Your network.** The sandbox can open connections to the internet, but not to private, link-local
+or other non-public addresses. That covers your computer, your router, other containers and the
+metadata services of cloud machines. The rules are in `docker/entrypoint.sh`. They are set before
+anything else starts, and the right to change them is then given up. If they cannot be set, the
+sandbox does not start.
+
+**Your API keys and conversations.** They are in the `server` container, which never runs code from
+the model. The two containers have no common network. They share one folder with two sockets, which
+only the control process and the display server in the sandbox can open. Keys are stored in
+plain text in the `data` volume, readable only for the server's user, and never sent to the page.
+
+**The user interface.** It listens on `127.0.0.1` only and needs a token, which is kept in a
+`SameSite=Strict` cookie, so other websites you visit cannot use it. A strict content security
+policy and a renderer without HTML make sure that what a model writes cannot run scripts or load
+images, which could carry data away.
+
+**Chrome.** It uses its own sandbox when the host allows user namespaces. `./flow status` tells you.
+If it does not, a renderer exploit still ends up in the container, as an unprivileged user.
+Its remote debugging port is reachable only from inside the sandbox.
+
+## What is not protected
+
+**Everything inside Flow's Chrome.** The agent controls that browser completely. It can read every
+page you are logged in to there, including what you type and paste into it, and act in your name. The
+instructions tell the model to ask before buying, sending or deleting, but that is a request to a
+model and not a guarantee. **Approve each step** is one: nothing runs before you have seen the code.
+Judge for yourself what you log in to.
+
+**Data the agent has seen.** Whatever it can read, it can send to any site on the internet. The two
+settings below reduce this, but do not rule it out.
+
+**The workspace.** The agent can read, change and delete all files there. If you set `FLOW_WORKSPACE`
+to a folder of yours, share only what it may lose. Be as careful with files it made as with any
+download.
+
+**What you send to a model provider.** With a cloud model, page contents, files the agent reads and
+screenshots go to the provider.
+
+## Restricting it further
+
+In `.env`:
+
+- `FLOW_ALLOWED_DOMAINS=example.com,example.org` makes Chrome open pages of these sites only (and
+  their subdomains), and takes the network away from the REPL. Pages that are allowed can still load
+  content from elsewhere, and send data there. This keeps an agent on its task; it is not a complete
+  barrier against data leaks.
+- `FLOW_BLOCKED_DOMAINS=…` is the opposite: everything but these.
+- `FLOW_REPL_NETWORK=off` leaves only Chrome with access to the internet. `pip install` stops
+  working.
+- `FLOW_CHROME_SANDBOX=require` refuses to start without Chrome's own sandbox.
+
+And in the other direction, `FLOW_ALLOW_LAN=192.168.1.20` lets the sandbox reach single addresses or
+ranges of your network, for example to work with a device's web interface. `all` turns this
+protection off.
+
+## Chrome's own sandbox
+
+Chrome isolates its renderers with user namespaces. Docker's default seccomp profile does not allow
+containers to create them. `docker/seccomp.json` is that profile plus one rule, the last one, which
+allows `clone`, `unshare` and `chroot`. The kernel still checks each use, and the REPL does not get
+them.
+
+Some hosts do not allow user namespaces at all, or restrict them with AppArmor
+(`kernel.apparmor_restrict_unprivileged_userns=1`). Then Flow starts Chrome without its sandbox and
+says so in the interface.
+
+## Using Flow from another device
+
+Do not publish the port to a network. The connection is not encrypted, and the token gives full
+control. Use an SSH tunnel, which needs nothing but a login on the machine Flow runs on:
+
+```bash
+ssh -N -L 7860:localhost:7860 you@that-machine
+```
+
+## Reporting a problem
+
+Please report vulnerabilities privately through **Security → Report a vulnerability** on GitHub, not
+in a public issue.

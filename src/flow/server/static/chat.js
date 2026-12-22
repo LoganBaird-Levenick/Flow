@@ -147,6 +147,7 @@ export class Conversation {
     }
     if (state) step.body.append(h("details", {}, h("summary", {}, "What the agent sees now"), h("pre", {}, state)));
     if (this.running === step) this.running = null;
+    $("cells").scrollTop = $("cells").scrollHeight;
   }
 
   on_ask({ id, question }) {

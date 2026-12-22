@@ -1,0 +1,98 @@
+# Flow runs as two containers that share nothing but a pair of Unix sockets:
+#
+#   server    the UI, the agent loop, your API keys. Never runs code from the model.
+#   sandbox   Chrome and the agent's Python REPL. Knows no secrets, cannot reach your network.
+#
+# ./flow up starts them. Settings go into .env, see .env.example.
+name: flow
+
+services:
+  server:
+    build: { context: ., dockerfile: docker/Dockerfile, target: server }
+    image: flow-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FLOW_PORT:-7860}:7860"
+    environment:
+      FLOW_PUBLIC_PORT: ${FLOW_PORT:-7860}
+      FLOW_TOKEN:
+      FLOW_PROVIDER:
+      FLOW_MODEL:
+      FLOW_BASE_URL:
+      FLOW_API_KEY:
+      FLOW_CONTEXT_WINDOW:
+      FLOW_VISION:
+      FLOW_MAX_STEPS:
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      TZ:
+    extra_hosts:
+      - host.docker.internal:host-gateway # for model servers on this machine
+    volumes:
+      - data:/data
+      - control:/run/flow/control
+    networks: [server]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    pids_limit: 256
+
+  sandbox:
+    build: { context: ., dockerfile: docker/Dockerfile, target: sandbox }
+    image: flow-sandbox
+    restart: unless-stopped
+    environment:
+      FLOW_SCREEN:
+      FLOW_ALLOW_LAN:
+      FLOW_REPL_NETWORK:
+      FLOW_ALLOWED_DOMAINS:
+      FLOW_BLOCKED_DOMAINS:
+      FLOW_PROXY:
+      FLOW_CHROME_SANDBOX:
+      TZ:
+    volumes:
+      - control:/run/flow/control
+      - profile:/data/profile
+      - ${FLOW_WORKSPACE:-workspace}:/workspace
+    networks: [internet]
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g,mode=1777
+      - /run/flow/policies:mode=0755
+    shm_size: 1gb
+    mem_limit: ${FLOW_SANDBOX_MEMORY:-4g}
+    pids_limit: 2048
+    cap_drop: [ALL]
+    cap_add:
+      - NET_ADMIN # the firewall. Given up, with SETPCAP, before anything else starts.
+      - SETPCAP
+      - SETUID # start Chrome and the REPL as different users
+      - SETGID
+      - KILL # stop them
+      - CHOWN # prepare the volumes
+      - FOWNER
+      - DAC_OVERRIDE # serve files from the workspace, whoever owns them
+    security_opt:
+      - no-new-privileges
+      - seccomp:docker/seccomp.json # Docker's profile, plus what Chrome's own sandbox needs
+
+  # Optional: a model server of its own. ./flow up --ollama
+  ollama:
+    image: ollama/ollama
+    profiles: [ollama]
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    networks: [server]
+
+networks:
+  server:
+  internet:
+
+volumes:
+  data: # settings, API keys, conversations
+  control: # the sockets between the two containers
+  profile: # the browser profile, with its logins
+  workspace: # files
+  ollama: # models

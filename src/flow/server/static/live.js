@@ -66,5 +66,5 @@ export function pasteButton() {
     className: "quiet",
     title: "Paste your clipboard into the browser",
     onclick: () => (navigator.clipboard?.readText ? paste() : toast("This browser does not allow reading the clipboard here.")),
-  }, "Paste");
+  }, "Paste clipboard");
 }

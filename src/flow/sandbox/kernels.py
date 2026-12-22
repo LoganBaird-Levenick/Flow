@@ -110,7 +110,9 @@ class Kernel:
 
         try:
             self.process = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "flow.sandbox.kernel", str(request_read), str(event_write),
+                # -P: a file called random.py in the workspace must not replace the real module.
+                sys.executable, "-P", "-m", "flow.sandbox.kernel",
+                str(request_read), str(event_write),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,

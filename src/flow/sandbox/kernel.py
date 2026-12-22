@@ -317,6 +317,7 @@ def main() -> None:
     for fd in (request_fd, event_fd):
         os.set_inheritable(fd, False)  # subprocesses of the agent must not hold our pipes
     sys.argv = [""]
+    sys.path.append(os.getcwd())  # modules the agent writes, after all installed ones
     Kernel(request_fd, event_fd, os.environ.get("FLOW_CDP_URL", "http://127.0.0.1:9222")).serve()
 
 

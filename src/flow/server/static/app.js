@@ -50,8 +50,7 @@ function onStatus(value) {
   setLocked(value === "running");
   const busy = value !== "idle";
   $("stop").hidden = !busy;
-  $("send").textContent = value === "waiting" ? "Reply" : "Send";
-  $("message").placeholder = busy ? "Add something for the agent" : "What should I do in the browser?";
+  $("message").placeholder = { idle: "What should I do in the browser?", waiting: "Answer the agent" }[value] || "Add something for the agent";
 
   const controls = [h("span", { className: `state ${value}` }, pausing ? "Finishing this step…" : STATES[value])];
   if (value !== "running") controls.push(pasteButton());

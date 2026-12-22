@@ -59,7 +59,7 @@ button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; s
 .screen { flex: 1; min-height: 0; border-radius: 8px; overflow: hidden; }
 .screen > div { background: none !important; }
 .screen canvas { border-radius: 6px; box-shadow: 0 1px 3px #0003, 0 8px 30px #0002; }
-.screen.locked canvas { box-shadow: 0 0 0 2px var(--accent), 0 8px 30px #0003; }
+.screen.locked canvas { outline: 2px solid var(--accent); outline-offset: -2px; }
 .screen-note { position: absolute; inset: auto 0 50%; margin: 0 auto; width: fit-content; max-width: 46ch; padding: 10px 16px; border-radius: var(--radius); background: var(--raised); box-shadow: 0 4px 20px #0002; text-align: center; }
 
 .log { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 8px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
@@ -147,6 +147,7 @@ input:not([type=checkbox]), select, textarea { padding: 7px 10px; border: 1px so
 .files { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; }
 .files.drop { outline: 2px dashed var(--accent); outline-offset: -10px; }
 .files table { width: 100%; border-collapse: collapse; }
+.files td:first-child { width: 100%; overflow-wrap: anywhere; }
 .files td, .files th { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; }
 .files th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
 .files .num { text-align: right; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -171,7 +172,7 @@ dialog::backdrop { background: #0006; }
 
 @media (max-width: 860px) {
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46dvh 54dvh; }
-  .stage, .side { height: auto; } .side { border-left: 0; border-top: 1px solid var(--line); }
+  .stage, .side { height: auto; } .controls button.quiet { display: none; } .side { border-left: 0; border-top: 1px solid var(--line); }
   #view-browser { padding: 6px; } .fields { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 3s !important; } }

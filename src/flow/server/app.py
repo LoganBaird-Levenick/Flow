@@ -226,6 +226,10 @@ class Server:
         body = await _body(request)
         return JSONResponse(self.store.create(bool(body.get("approve"))).summary(), 201)
 
+    async def get_session(self, request: Request) -> JSONResponse:
+        session = self._session(request)
+        return JSONResponse({**session.summary(), "events": len(session.events)})
+
     async def patch_session(self, request: Request) -> JSONResponse:
         session, body = self._session(request), await _body(request)
         if "approve" in body:
@@ -425,7 +429,7 @@ class Server:
                 ):
                     log.warning("live view: %r", outcome)
             writer.close()
-            with contextlib.suppress(RuntimeError):
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
                 await socket.close()
 
     # -- assembly -------------------------------------------------------------------------
@@ -461,6 +465,7 @@ class Server:
                 Route("/api/models/{id}/test", self.test_model, methods=post),
                 Route("/api/sessions", self.list_sessions, methods=["GET"]),
                 Route("/api/sessions", self.create_session, methods=post),
+                Route(session, self.get_session, methods=["GET"]),
                 Route(session, self.patch_session, methods=["PATCH"]),
                 Route(session, self.delete_session, methods=delete),
                 Route(f"{session}/events", self.events),

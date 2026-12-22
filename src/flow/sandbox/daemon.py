@@ -148,18 +148,21 @@ class Api:
         path = self._path(request)
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f".{path.name}.part")
+        partial.unlink(missing_ok=True)
+        # The agent can write to this folder too. An exclusive, freshly made file makes sure
+        # that root never changes the owner of something the agent put in its place.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         size = 0
         try:
-            with partial.open("wb") as file:
+            with os.fdopen(os.open(partial, flags, 0o664), "wb") as file:
+                config = self.pool.config
+                if config.uid is not None:
+                    os.fchown(file.fileno(), config.uid, -1)
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > MAX_UPLOAD:
                         raise HTTPException(413, "The file is too large.")
                     file.write(chunk)
-            config = self.pool.config
-            if config.uid is not None and config.gid is not None:
-                os.chown(partial, config.uid, config.gid)
-            partial.chmod(0o664)
             partial.replace(path)
         finally:
             partial.unlink(missing_ok=True)
@@ -187,22 +190,24 @@ def identity_of(user: str) -> Identity:
 
 
 async def serve() -> None:
-    env = os.environ
-    control = Path(env.get("FLOW_CONTROL_DIR", "/run/flow/control"))
-    workspace = Path(env.get("FLOW_WORKSPACE", "/workspace"))
+    def setting(name: str, default: str = "") -> str:
+        return os.environ.get(f"FLOW_{name}") or default
+
+    control = Path(setting("CONTROL_DIR", "/run/flow/control"))
+    workspace = Path(setting("WORKSPACE", "/workspace"))
     browser, agent = identity_of("browser"), identity_of("agent")
     desktop = Desktop(
         DesktopConfig(
-            screen=env.get("FLOW_SCREEN", "1280x800"),
-            profile_dir=Path(env.get("FLOW_PROFILE_DIR", "/data/profile")),
+            screen=setting("SCREEN", "1280x800"),
+            profile_dir=Path(setting("PROFILE_DIR", "/data/profile")),
             workspace=workspace,
             control_dir=control,
-            policy_dir=Path(env["FLOW_POLICY_DIR"]) if env.get("FLOW_POLICY_DIR") else None,
-            chrome=env.get("FLOW_CHROME", "chromium"),
-            chrome_sandbox=env.get("FLOW_CHROME_SANDBOX", "auto"),
-            allowed_domains=split_list(env.get("FLOW_ALLOWED_DOMAINS", "")),
-            blocked_domains=split_list(env.get("FLOW_BLOCKED_DOMAINS", "")),
-            proxy=env.get("FLOW_PROXY", ""),
+            policy_dir=Path(policies) if (policies := setting("POLICY_DIR")) else None,
+            chrome=setting("CHROME", "chromium"),
+            chrome_sandbox=setting("CHROME_SANDBOX", "auto"),
+            allowed_domains=split_list(setting("ALLOWED_DOMAINS")),
+            blocked_domains=split_list(setting("BLOCKED_DOMAINS")),
+            proxy=setting("PROXY"),
             identity=browser,
         )
     )

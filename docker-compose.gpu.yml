@@ -1,0 +1,10 @@
+# NVIDIA GPU for the bundled Ollama: ./flow up --ollama --gpu
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

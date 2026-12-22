@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Start, stop and use Flow. This is a thin layer over `docker compose`.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
+
+usage() {
+  cat <<'HELP'
+Usage: ./flow <command>
+
+  up [--ollama] [--gpu]   build and start Flow (--ollama: with its own model server)
+  down                    stop it; logins, files and conversations are kept
+  run "task"              give the agent a task in the terminal (run --help for options)
+  url                     print the address of the UI, with the access token
+  status                  check the browser, the firewall and the model
+  pull MODEL              download a model into the bundled Ollama
+  logs                    follow the logs
+  reset                   delete everything: logins, files, conversations, settings
+HELP
+}
+
+die() { echo "flow: $*" >&2; exit 1; }
+
+command -v docker >/dev/null || die "Docker is not installed. See https://docs.docker.com/get-docker/"
+docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing. See https://docs.docker.com/compose/install/"
+
+compose() { docker compose "$@"; }
+in_server() { # with a terminal if there is one
+  if [[ -t 0 && -t 1 ]]; then compose exec server flow "$@"; else compose exec -T server flow "$@"; fi
+}
+
+command=${1:-help}
+shift || true
+case $command in
+  up)
+    files=(-f docker-compose.yml) profile=()
+    [[ -f docker-compose.override.yml ]] && files+=(-f docker-compose.override.yml)
+    for option in "$@"; do
+      case $option in
+        --ollama) profile=(--profile ollama) ;;
+        --gpu) files+=(-f docker-compose.gpu.yml) ;;
+        *) die "unknown option: $option" ;;
+      esac
+    done
+    docker info >/dev/null 2>&1 || die "Docker is not running, or you may not use it."
+    compose "${files[@]}" ${profile[@]+"${profile[@]}"} up --detach --build --wait \
+      || die "Flow did not start. See ./flow logs"
+    address=$(in_server url)
+    echo
+    echo "Flow is ready: $address"
+    ;;
+  down) compose --profile '*' down "$@" ;;
+  logs) compose --profile '*' logs --follow --tail 200 "$@" ;;
+  run|url|status) in_server "$command" "$@" ;;
+  pull)
+    [[ $# -eq 1 ]] || die "which model? For example: ./flow pull qwen3-vl:8b"
+    compose --profile ollama exec ollama ollama pull "$1"
+    ;;
+  reset)
+    read -r -p "Delete all logins, files, conversations and settings of Flow? [y/N] " reply
+    [[ $reply == [yY]* ]] || die "nothing was deleted"
+    compose --profile '*' down --volumes
+    ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

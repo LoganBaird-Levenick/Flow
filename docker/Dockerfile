@@ -1,0 +1,80 @@
+# syntax=docker/dockerfile:1
+# Two images from one file: `server` (UI, agent loop, API keys) and `sandbox` (Chrome, REPL).
+
+FROM astral/uv:0.11.32 AS uv
+
+FROM python:3.13-slim-trixie AS base
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_NO_CACHE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/usr/local
+WORKDIR /src
+COPY pyproject.toml uv.lock README.md LICENSE ./
+
+
+FROM base AS novnc
+# The live view. MPL-2.0, which is why it is fetched here and not kept in this repository.
+ADD --checksum=sha256:32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903 \
+    https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz /novnc.tgz
+RUN mkdir /novnc \
+    && tar -xzf /novnc.tgz -C /novnc --strip-components=1 package/core package/vendor package/LICENSE.txt
+
+
+FROM base AS server
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --extra server --no-install-project
+COPY src src
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --extra server --no-editable
+COPY --from=novnc /novnc /usr/local/lib/python3.13/site-packages/flow/server/static/vendor/novnc
+
+RUN groupadd --gid 10001 flow \
+    && useradd --uid 10001 --gid flow --no-create-home --home-dir /data flow \
+    && install -d -o flow -g flow -m 0700 /data
+ENV FLOW_HOST=0.0.0.0 FLOW_PORT=7860 FLOW_DATA_DIR=/data
+USER flow
+WORKDIR /data
+VOLUME /data
+EXPOSE 7860
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s CMD \
+    ["python", "-Ic", "import urllib.request as r; r.urlopen('http://127.0.0.1:7860/healthz', timeout=4)"]
+CMD ["flow", "serve"]
+
+
+FROM base AS sandbox
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        chromium \
+        fonts-dejavu-core fonts-liberation fonts-noto-cjk fonts-noto-color-emoji fonts-noto-core \
+        libseccomp2 \
+        nftables \
+        openbox \
+        tigervnc-standalone-server \
+        tini \
+    && rm -rf /var/lib/apt/lists/* \
+    # Browser policy is written at start, and the root file system is read-only then.
+    && rm -rf /etc/chromium/policies/managed \
+    && mkdir -p /etc/chromium/policies \
+    && ln -s /run/flow/policies /etc/chromium/policies/managed
+
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --extra sandbox --no-install-project
+COPY src src
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --extra sandbox --no-editable
+COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/flow-sandbox
+
+# browser: the display and Chrome. agent: the REPL. They share files through `workspace`.
+# flow: the server's group. It may open the control sockets, and nobody else may.
+RUN groupadd --gid 10001 flow \
+    && groupadd --gid 1100 workspace \
+    && useradd --uid 1001 --groups workspace --no-create-home --home-dir /data/profile browser \
+    && useradd --uid 1002 --groups workspace --no-create-home --home-dir /workspace/.home agent
+ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies
+WORKDIR /
+VOLUME /data/profile /workspace
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=1s CMD \
+    ["python", "-Im", "flow.sandbox.health"]
+ENTRYPOINT ["tini", "--", "flow-sandbox"]
