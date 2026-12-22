@@ -10,6 +10,10 @@ Usage: ./flow <command>
   up [--ollama] [--gpu]   build and start Flow (--ollama: with its own model server)
   down                    stop it; logins, files and conversations are kept
   run "task"              give the agent a task in the terminal (run --help for options)
+  routines [NAME]         list your routines, or run one now
+  import FILE             bring in passwords (CSV), cookies or bookmarks from another browser
+  check [--full]          find out how well the model works
+  connect                 show how Claude Code and other agents can use Flow
   url                     print the address of the UI, with the access token
   status                  check the browser, the firewall and the model
   pull MODEL              download a model into the bundled Ollama
@@ -58,7 +62,11 @@ case $command in
     ;;
   down) compose --profile '*' down "$@" ;;
   logs) compose --profile '*' logs --follow --tail 200 "$@" ;;
-  run|url|status) in_server "$command" "$@" ;;
+  run|url|status|routines|check|connect) in_server "$command" "$@" ;;
+  import)
+    [[ $# -eq 1 && -r $1 ]] || die "which file? For example: ./flow import passwords.csv"
+    compose exec -T server flow import < "$1"
+    ;;
   pull)
     [[ $# -eq 1 ]] || die "which model? For example: ./flow pull qwen3-vl:8b"
     compose --profile ollama exec ollama ollama pull "$1"

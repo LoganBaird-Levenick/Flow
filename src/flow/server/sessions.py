@@ -10,22 +10,33 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .models.base import Image, Message
 
 ID = re.compile(r"^[0-9a-f]{16}$")
 EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 
+# When the user is asked. "important": before clicks that send, buy, publish or delete.
+APPROVE = ("important", "each", "never")
+
+
+def approval(value: Any) -> str:
+    """Yes and no are how this was saved, and sent, at first."""
+    if isinstance(value, bool):
+        return "each" if value else "important"
+    return value if value in APPROVE else "important"
+
 
 @dataclass
 class Pending:
     """Something the agent waits for the user to answer."""
 
-    kind: str  # "ask" | "approve"
+    kind: str  # "ask" | "approve" | "hold"
     id: str
     future: asyncio.Future[dict[str, Any]]
 
@@ -39,9 +50,12 @@ class Session:
     title: str = ""
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
-    approve: bool = False  # ask before every cell
+    approve: str = "important"  # see APPROVE
     browsers: int = 1  # how many it may use at the same time
     logins: bool = True  # whether they know the user's logins
+    sites: list[str] = field(default_factory=list)  # the only ones they may open. None: all
+    origin: str = ""  # who started it: "" for the user, or routine | mcp | check
+    routine: str = ""  # the routine it is a run of, or that it was the model for
     model: str = ""  # the id of a model, if not the one in use
     parent: str = ""  # for a helper: the task it belongs to
     outcome: str = ""  # of the last run: done | failed | stopped
@@ -49,6 +63,7 @@ class Session:
     finished: float = 0
     user_messages: list[str] = field(default_factory=list)
     history: list[Message] = field(default_factory=list)
+    told: str = ""  # which system prompt and tools the history was made with
     variables: list[str] = field(default_factory=list)  # what the REPL holds
     notes: list[str] = field(default_factory=list)  # for the model, with the next message
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -66,8 +81,10 @@ class Session:
     inbox: list[str] = field(default_factory=list)  # messages sent while the agent works
     unpaused: asyncio.Event = field(default_factory=asyncio.Event)
     subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
+    listener: Callable[[Session], None] | None = None  # is told when the status changes
 
     def __post_init__(self) -> None:
+        self.approve = approval(self.approve)
         self.unpaused.set()
 
     @property
@@ -85,7 +102,7 @@ class Session:
         with (self.folder / "events.jsonl").open("a") as log:
             log.write(json.dumps(event) + "\n")
         self._publish(event)
-        if type in ("code", "ask", "approval"):
+        if type in ("code", "ask", "approval", "hold", "sign_in"):
             self.publish_team()
         return event
 
@@ -97,6 +114,8 @@ class Session:
         self.status = status
         self._publish({"type": "status", "status": status})
         self.publish_team()
+        if self.listener:
+            self.listener(self)
 
     def begin(self) -> None:
         self.outcome = self.trouble = self.step = ""
@@ -211,6 +230,9 @@ class Session:
             "approve": self.approve,
             "browsers": self.browsers,
             "logins": self.logins,
+            "sites": self.sites,
+            "origin": self.origin,
+            "routine": self.routine,
             "model": self.model,
             "parent": self.parent,
             "status": self.status,
@@ -235,12 +257,16 @@ class Session:
                 "approve": self.approve,
                 "browsers": self.browsers,
                 "logins": self.logins,
+                "sites": self.sites,
+                "origin": self.origin,
+                "routine": self.routine,
                 "model": self.model,
                 "parent": self.parent,
                 "outcome": self.outcome,
                 "started": self.started,
                 "finished": self.finished,
                 "user_messages": self.user_messages,
+                "told": self.told,
                 "variables": self.variables,
                 "notes": self.notes,
                 "history": [message.to_json() for message in self.history],
@@ -266,19 +292,27 @@ def headline(code: str) -> str:
     return (telling or lines or [""])[0].lstrip("# ")[:160]
 
 
+def held_question(event: dict[str, Any]) -> str:
+    host = urlsplit(event["url"]).hostname or "this page"
+    return f"May Flow press “{event['label']}” on {host}?"
+
+
 def _pending(session: Session) -> dict[str, Any] | None:
     """What the user has to answer, wherever in the task it comes up."""
     for one in (session, *session.helpers):
         if one.pending:
             last = {e["type"]: e for e in one.events[-20:]}
-            asks = one.pending.kind == "ask"
+            kind, question, code = one.pending.kind, "", ""
+            if kind == "ask" and "ask" in last:
+                question = last["ask"]["question"]
+            elif kind == "hold" and "hold" in last:
+                question = held_question(last["hold"])
+            elif "code" in last:
+                code = last["code"]["code"]
             return {
-                "kind": one.pending.kind,
-                "id": one.pending.id,
-                "session": one.id,
-                "question": last["ask"]["question"] if asks and "ask" in last else "",
-                "code": last["code"]["code"] if not asks and "code" in last else "",
-            }
+                "kind": kind, "id": one.pending.id, "session": one.id, "question": question,
+                "code": code,
+            }  # fmt: skip
     return None
 
 
@@ -292,11 +326,15 @@ class SessionStore:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.sessions: dict[str, Session] = {}
+        self.listener: Callable[[Session], None] | None = None
         root.mkdir(parents=True, exist_ok=True)
         for folder in root.iterdir():
             if ID.match(folder.name):
                 with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-                    self.sessions[folder.name] = Session.load(folder)
+                    session = self.sessions[folder.name] = Session.load(folder)
+                    session.listener = self._changed
+        for session in [s for s in self.sessions.values() if s.origin == "check"]:
+            self.delete(session.id)  # interrupted by a restart
         for session in sorted(self.sessions.values(), key=lambda s: s.created):
             if session.parent and (lead := self.sessions.get(session.parent)):
                 session.lead = lead
@@ -307,13 +345,18 @@ class SessionStore:
         folder = self.root / id
         folder.mkdir()
         session = self.sessions[id] = Session(folder=folder, id=id, **options)
+        session.listener = self._changed
         session.save()
         return session
+
+    def _changed(self, session: Session) -> None:
+        if self.listener:
+            self.listener(session)
 
     def create_helper(self, lead: Session, title: str) -> Session:
         helper = self.create(
             title=title, approve=lead.approve, logins=lead.logins, model=lead.model,
-            parent=lead.id,
+            parent=lead.id, sites=lead.sites, origin=lead.origin, routine=lead.routine,
         )  # fmt: skip
         helper.lead = lead
         lead.helpers.append(helper)
@@ -328,9 +371,18 @@ class SessionStore:
             self.delete(helper.id)
         shutil.rmtree(session.folder, ignore_errors=True)
 
-    def list(self) -> list[dict[str, Any]]:
-        """All tasks, latest first."""
-        tasks = [s for s in self.sessions.values() if not s.parent]
+    def list(self, routine: str = "") -> list[dict[str, Any]]:
+        """All tasks, latest first, or the runs of a routine.
+
+        Runs that routines did by themselves are left out of the first, unless there is
+        something to see or to decide.
+        """
+        tasks = [
+            s for s in self.sessions.values()
+            if not s.parent
+            and s.origin != "check"
+            and (s.routine == routine if routine else s.origin != "routine" or s.busy)
+        ]  # fmt: skip
         tasks.sort(key=lambda s: s.updated, reverse=True)
         return [
             {

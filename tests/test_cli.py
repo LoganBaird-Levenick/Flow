@@ -1,0 +1,116 @@
+"""The commands, against a real server."""
+
+import io
+import json
+import threading
+import time
+
+import pytest
+
+from flow import cli
+from flow.server.config import Settings
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def client(monkeypatch):
+    """Answers calls from a script, and remembers them."""
+    calls = []
+
+    class Client:
+        answers = None  # path -> what comes back, one after the other
+        log = ()
+
+        def call(self, method, path, body=None):
+            calls.append((method, path, body))
+            answer = self.answers[path]
+            return answer.pop(0) if len(answer) > 1 else answer[0]
+
+        def events(self, session, after):
+            yield from self.log
+
+    monkeypatch.setattr(cli, "Client", Client)
+    Client.calls = calls
+    return Client
+
+
+def test_choices_of_a_task(client, capsys):
+    client.answers = {
+        "sessions": [{"id": "s"}],
+        "sessions/s/message": [{}],
+        "sessions/s/answer": [{}],
+    }
+    client.log = [
+        {"type": "hold", "id": "h", "label": "Buy", "url": "https://a.test/x"},
+        {"type": "reply", "final": True, "text": "Bought."},
+        {"type": "status", "status": "idle"},
+    ]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.stdin", Terminal("y\n"))
+        assert cli.main(["run", "--site", "a.test", "--site", "b.test", "buy", "it"]) == 0
+    assert client.calls[0][2] == {
+        "approve": "important", "browsers": 1, "logins": True, "sites": ["a.test", "b.test"],
+    }  # fmt: skip
+    assert client.calls[-1] == ("POST", "sessions/s/answer", {"approved": True, "text": ""})
+    out = capsys.readouterr()
+    assert out.out == "Bought.\n" and "Press “Buy” on a.test?" in out.err
+    client.log, client.calls[:] = client.log[1:], []
+    assert cli.main(["run", "--trust", "x"]) == 0
+    assert client.calls[0][2]["approve"] == "never"
+
+
+def test_routines_and_imports(client, capsys, monkeypatch):
+    routine = {"id": "r1", "title": "Prices", "enabled": False, "runs": [{"summary": "New: A"}]}
+    client.answers = {"routines": [[routine]], "routines/r1/run": [{"running": "s"}]}
+    client.log = [
+        {"type": "reply", "final": True, "text": "A"},
+        {"type": "status", "status": "idle"},
+    ]
+    assert cli.main(["routines"]) == 0
+    assert "Prices (paused)" in capsys.readouterr().out
+    assert cli.main(["routines", "price"]) == 0 and capsys.readouterr().out == "A\n"
+    assert cli.main(["routines", "other"]) == 1
+    client.answers = {"import/file": [{"passwords": {"added": 2, "updated": 0, "skipped": 1}}]}
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"url,password\n")))
+    assert cli.main(["import"]) == 0
+    assert capsys.readouterr().out == "passwords: 2 added, 0 updated, 1 skipped\n"
+
+
+def test_checks(client, capsys, monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    models = {"models": [{"id": "m", "label": "Model"}]}
+    result = {"name": "Read", "passed": True, "seconds": 2, "trouble": ""}
+    state = {"model": "m", "total": 1, "results": [], "running": True}
+    done = {**state, "results": [result], "running": False}
+    client.answers = {"status": [models], "check": [state, state, done]}
+    assert cli.main(["check", "--full", "Model"]) == 0
+    assert client.calls[1][2] == {"quick": False, "model": "m"}
+    assert capsys.readouterr().out.endswith("Read\n1 of 1 passed\n")
+
+
+def test_the_real_client(tmp_path, monkeypatch):
+    """Over HTTP, with the token from the data folder."""
+    import uvicorn
+
+    from flow.server.app import build
+
+    monkeypatch.setenv("FLOW_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("FLOW_CONTROL_DIR", str(tmp_path))
+    config = uvicorn.Config(build(), port=0, log_level="error")
+    server = uvicorn.Server(config)
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.02)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    monkeypatch.setenv("FLOW_PORT", str(port))
+    client = cli.Client()
+    assert client.call("GET", "routines") == []
+    assert "/mcp" in json.dumps(client.call("GET", "connections"))
+    with pytest.raises(cli.CommandError, match="site"):
+        client.call("POST", "logins", {})
+    assert Settings.load().token() in client.http.headers["authorization"]
+    server.should_exit = True

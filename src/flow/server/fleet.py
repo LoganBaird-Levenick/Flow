@@ -2,7 +2,8 @@
 
 A task holds one or more browsers and lends each of them to one session at a time: to the
 task's own session, or to a helper. The main browser is the one that keeps logins; a task that
-may use them gets it if it is free, and a copy of its logins otherwise.
+may use them gets it if it is free, and a copy of its logins otherwise. A task that may open
+certain sites only always gets the copy.
 """
 
 from __future__ import annotations
@@ -50,7 +51,9 @@ class Fleet:
     # -- borrowing ------------------------------------------------------------------------
 
     @contextlib.asynccontextmanager
-    async def use(self, user: Session, *, wait: bool = True) -> AsyncIterator[None]:
+    async def use(
+        self, user: Session, *, wait: bool = True, photo: bool = True
+    ) -> AsyncIterator[None]:
         """A browser for as long as the block runs. `user.browser` says which."""
         await self._acquire(user, wait)
         try:
@@ -58,7 +61,8 @@ class Fleet:
         finally:
             try:
                 with contextlib.suppress(SandboxError, OSError):
-                    user.save_photo(await self.sandbox.screenshot(user.browser))
+                    if photo:
+                        user.save_photo(await self.sandbox.screenshot(user.browser))
             finally:
                 self.release(user)
 
@@ -66,6 +70,11 @@ class Fleet:
         task = user.lead or user
         status = user.status
         await self._refresh()
+        if self.maximum < 2 and (task.sites or not task.logins):
+            raise SandboxError(
+                "This needs a second browser, and the sandbox has room for one. See "
+                "FLOW_SANDBOX_MEMORY in .env.example."
+            )
         while (lease := self._pick(task, user)) is None:
             if len(self.leases) + self._opening + self._closing < self.maximum:
                 lease = await self._open(task, user)
@@ -96,12 +105,13 @@ class Fleet:
         if own:
             return own[0]
         main = self.leases[MAIN]
-        return main if task.logins and main.idle else None
+        # The main browser is the user's own, so it opens every site.
+        return main if task.logins and not task.sites and main.idle else None
 
     async def _open(self, task: Session, user: Session) -> Lease:
         self._opening += 1
         try:
-            id = await self.sandbox.create_browser(logins=task.logins)
+            id = await self.sandbox.create_browser(logins=task.logins, sites=task.sites)
             lease = self.leases[id] = Lease(id, task, user)
             return lease
         finally:

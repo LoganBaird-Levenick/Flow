@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,8 @@ class CellResult:
     variables: list[str] = field(default_factory=list)
     duration: float = 0
     fresh: bool = False  # the REPL was started for this cell
+    held: list[dict[str, str]] = field(default_factory=list)  # clicks that the user decides on
+    reports: list[dict[str, Any]] = field(default_factory=list)  # what report() was called with
 
 
 def _reason(response: httpx.Response) -> str:
@@ -73,9 +75,38 @@ class Sandbox:
 
     # -- browsers -------------------------------------------------------------------------
 
-    async def create_browser(self, logins: bool = False) -> str:
-        response = await self.request("POST", "/browsers", json={"logins": logins}, timeout=90)
+    async def create_browser(self, logins: bool = False, sites: Sequence[str] = ()) -> str:
+        body = {"logins": logins, "sites": list(sites)}
+        response = await self.request("POST", "/browsers", json=body, timeout=90)
         return response.json()["id"]
+
+    async def sign_in(self, id: str, login: dict[str, str]) -> dict[str, str]:
+        """Type a saved password into a page. Closes the REPLs of this browser."""
+        path = f"/browsers/{quote(id, safe='')}/sign_in"
+        return (await self.request("POST", path, json=login, timeout=120)).json()
+
+    async def decide(self, id: str, held: str, allowed: bool) -> bool:
+        """Carry out a click that was held back, or drop it."""
+        path = f"/browsers/{quote(id, safe='')}/held/{quote(held, safe='')}"
+        return (await self.request("POST", path, json={"allowed": allowed})).json()["done"]
+
+    # -- the user's browser ---------------------------------------------------------------
+
+    async def settings(self) -> dict[str, Any]:
+        return (await self.request("GET", "/settings")).json()
+
+    async def change_settings(self, values: dict[str, Any]) -> dict[str, Any]:
+        return (await self.request("PUT", "/settings", json=values, timeout=90)).json()
+
+    async def sites(self) -> list[dict[str, Any]]:
+        return (await self.request("GET", "/cookies")).json()
+
+    async def add_cookies(self, cookies: list[dict[str, Any]]) -> dict[str, int]:
+        body = {"cookies": cookies}
+        return (await self.request("PUT", "/cookies", json=body, timeout=120)).json()
+
+    async def forget_site(self, site: str) -> None:
+        await self.request("DELETE", f"/cookies/{quote(site, safe='')}", timeout=90)
 
     async def remove_browser(self, id: str) -> None:
         await self.request("DELETE", f"/browsers/{quote(id, safe='')}")
@@ -98,12 +129,13 @@ class Sandbox:
         timeout: float = 120,
         limit: int = 12_000,
         observe: bool = True,
+        guard: bool = False,
         on_output: Callable[[str], Awaitable[None]] | None = None,
     ) -> CellResult:
         """Run a cell. Cancelling the call interrupts the cell."""
         body = {
             "code": code, "browser": browser, "timeout": timeout, "limit": limit,
-            "observe": observe,
+            "observe": observe, "guard": guard,
         }  # fmt: skip
         result = CellResult()
         parts: list[str] = []
@@ -127,6 +159,10 @@ class Sandbox:
                                 await on_output(event["text"])
                         case "image":
                             result.images.append((event["mime"], event["data"]))
+                        case "held":
+                            result.held.append({k: event[k] for k in ("id", "label", "url")})
+                        case "report":
+                            result.reports.append({k: event[k] for k in ("value", "alert")})
                         case "done":
                             result.status = event["status"]
                             result.state = event.get("state")

@@ -25,8 +25,10 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from .desktop import MAIN, BrowserError, Browsers, DesktopConfig, identity_of
+from .desktop import MAIN, Browser, BrowserError, Browsers, DesktopConfig, identity_of
 from .kernels import KernelConfig, KernelPool
+from .settings import SEARCH_ENGINES, SettingsError
+from .signin import Login
 
 log = logging.getLogger("flow.sandbox")
 
@@ -45,12 +47,22 @@ class Api:
         async def failed(_: Request, error: Exception) -> JSONResponse:
             return JSONResponse({"error": str(error)}, 409)
 
+        async def refused(_: Request, error: Exception) -> JSONResponse:
+            return JSONResponse({"error": str(error)}, 400)
+
         return Starlette(
             routes=[
                 Route("/health", self.health),
                 Route("/browsers", self.create_browser, methods=["POST"]),
                 Route("/browsers/{id}", self.remove_browser, methods=["DELETE"]),
                 Route("/browsers/{id}/screenshot", self.screenshot),
+                Route("/browsers/{id}/sign_in", self.sign_in, methods=["POST"]),
+                Route("/browsers/{id}/held/{held}", self.decide, methods=["POST"]),
+                Route("/settings", self.get_settings),
+                Route("/settings", self.put_settings, methods=["PUT"]),
+                Route("/cookies", self.get_sites),
+                Route("/cookies", self.put_cookies, methods=["PUT"]),
+                Route("/cookies/{site}", self.forget_site, methods=["DELETE"]),
                 Route("/kernels/{name}/execute", self.execute, methods=["POST"]),
                 Route("/kernels/{name}/interrupt", self.interrupt, methods=["POST"]),
                 Route("/kernels/{name}", self.remove, methods=["DELETE"]),
@@ -59,7 +71,7 @@ class Api:
                 Route("/files/{path:path}", self.put_file, methods=["PUT"]),
                 Route("/files/{path:path}", self.delete_file, methods=["DELETE"]),
             ],
-            exception_handlers={BrowserError: failed},
+            exception_handlers={BrowserError: failed, SettingsError: refused},
         )
 
     async def health(self, _: Request) -> JSONResponse:
@@ -85,7 +97,9 @@ class Api:
 
     async def create_browser(self, request: Request) -> JSONResponse:
         body = await request.json()
-        browser = await self._browsers().create(logins=bool(body.get("logins")))
+        browser = await self._browsers().create(
+            logins=bool(body.get("logins")), sites=body.get("sites") or ()
+        )
         return JSONResponse(browser.describe(), 201)
 
     async def remove_browser(self, request: Request) -> Response:
@@ -98,33 +112,94 @@ class Api:
         browser = self._browsers().get(request.path_params["id"])
         return Response(await browser.screenshot(), media_type="image/jpeg")
 
+    async def sign_in(self, request: Request) -> JSONResponse:
+        """Type a saved password into a page, with none of the agent's code around."""
+        browser = self._browsers().get(request.path_params["id"])
+        body = await request.json()
+        fields = ("site", "username", "password", "url", "code")
+        login = Login(**{name: str(body.get(name) or "") for name in fields})
+        if not browser.free.is_set():
+            raise BrowserError("Flow is signing in here already.")
+        browser.free.clear()
+        try:
+            await self.pool.remove_all(browser.kernel_config)
+            return JSONResponse(await browser.sign_in(login))
+        finally:
+            browser.free.set()
+
+    async def decide(self, request: Request) -> JSONResponse:
+        """Let a click happen that was held back, or drop it."""
+        browser = self._browsers().get(request.path_params["id"])
+        allowed = bool((await request.json()).get("allowed"))
+        done = False
+        if browser.guard:
+            done = await browser.guard.decide(request.path_params["held"], allowed)
+        return JSONResponse({"done": done})
+
+    # -- the user's settings and logins ---------------------------------------------------
+
+    async def get_settings(self, _: Request) -> JSONResponse:
+        browsers = self._browsers()
+        return JSONResponse({**browsers.settings, "search_engines": list(SEARCH_ENGINES)})
+
+    async def put_settings(self, request: Request) -> JSONResponse:
+        body = await request.json()
+        bookmarks = body.pop("bookmarks", None)
+        added = await self._browsers().change_settings(body, bookmarks)
+        return JSONResponse({**self._browsers().settings, "bookmarks_added": added})
+
+    async def get_sites(self, _: Request) -> JSONResponse:
+        return JSONResponse(await self._main_browser().known_sites())
+
+    async def put_cookies(self, request: Request) -> JSONResponse:
+        cookies = (await request.json())["cookies"]
+        added = await self._main_browser().add_cookies(cookies)
+        return JSONResponse({"added": added, "refused": len(cookies) - added})
+
+    async def forget_site(self, request: Request) -> JSONResponse:
+        removed = await self._main_browser().forget(request.path_params["site"])
+        return JSONResponse({"removed": removed})
+
+    def _main_browser(self) -> Browser:
+        return self._browsers().get(MAIN)
+
     # -- REPLs ----------------------------------------------------------------------------
 
     async def execute(self, request: Request) -> StreamingResponse:
         name = request.path_params["name"]
         body = await request.json()
-        config = None
+        browser = None
         if self.browsers is not None:
-            config = self.browsers.get(str(body.get("browser") or MAIN)).kernel_config
+            browser = self.browsers.get(str(body.get("browser") or MAIN))
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
         async def pump() -> None:
             # Runs to the end even if the client goes away, which keeps the pipes in step.
+            guard = None
             try:
+                if browser is not None:
+                    await browser.free.wait()
+                    if body.get("guard"):
+                        guard = await browser.watch(queue.put_nowait)
                 async for event in self.pool.execute(
                     name,
                     str(body["code"]),
                     timeout=float(body.get("timeout", 120)),
                     limit=int(body.get("limit", 12_000)),
                     observe=bool(body.get("observe", True)),
-                    config=config,
+                    config=browser.kernel_config if browser else None,
                 ):
+                    if event["type"] == "done" and guard:
+                        await guard.disarm()
+                        guard = None
                     queue.put_nowait(event)
             except Exception as error:
                 log.exception("cell failed")
                 queue.put_nowait({"type": "output", "text": f"Sandbox error: {error}"})
                 queue.put_nowait({"type": "done", "status": "died", "state": None, "duration": 0})
             finally:
+                if guard:
+                    await guard.disarm()
                 queue.put_nowait(None)
 
         task = asyncio.create_task(pump())

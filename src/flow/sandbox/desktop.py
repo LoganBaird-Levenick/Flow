@@ -17,16 +17,20 @@ import pwd
 import secrets
 import shutil
 import signal
+import subprocess
 import urllib.request
-from collections.abc import Awaitable, Callable, Sequence
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from websockets.asyncio.client import connect as connect_websocket
-from websockets.exceptions import WebSocketException
-
+from . import settings as browser_settings
+from .devtools import FAILURES, devtools
+from .guard import Guard
 from .kernels import KernelConfig
+from .settings import DEFAULTS, belongs, site_of
+from .signin import Login, sign_in
 
 log = logging.getLogger("flow.desktop")
 
@@ -78,47 +82,8 @@ class DesktopConfig:
     lan: bool = False
 
 
-def chrome_policy(config: DesktopConfig) -> dict[str, Any]:
-    """Enterprise policy: enforced by the browser itself, whoever is driving it."""
-    policy: dict[str, Any] = {
-        # Save downloads where both the human and the REPL can find them.
-        "DownloadDirectory": str(config.workspace / "downloads"),
-        "PromptForDownloadLocation": False,
-        # Keep the browser quiet, both on screen and on the network.
-        "AutofillAddressEnabled": False,
-        "AutofillCreditCardEnabled": False,
-        "BackgroundModeEnabled": False,
-        "BookmarkBarEnabled": False,
-        "BrowserSignin": 0,
-        "DefaultBrowserSettingEnabled": False,
-        "DefaultGeolocationSetting": 2,
-        "DefaultNotificationsSetting": 2,
-        "MetricsReportingEnabled": False,
-        "NewTabPageLocation": "about:blank",
-        "PasswordManagerEnabled": False,
-        "PromotionsEnabled": False,
-        "SearchSuggestEnabled": False,
-        "ShowHomeButton": False,
-        # Agents do try to click past certificate warnings. Devices at home often have
-        # certificates of their own, so it stays possible where those can be reached.
-        "SSLErrorOverrideAllowed": config.lan,
-        "SyncDisabled": True,
-        "TranslateEnabled": False,
-        "UrlKeyedAnonymizedDataCollectionEnabled": False,
-        "DefaultSearchProviderEnabled": True,
-        "DefaultSearchProviderName": "DuckDuckGo",
-        "DefaultSearchProviderSearchURL": "https://duckduckgo.com/?q={searchTerms}",
-    }
-    if config.blocked_domains:
-        policy["URLBlocklist"] = list(config.blocked_domains)
-    if config.allowed_domains:
-        policy["URLBlocklist"] = ["*"]
-        policy["URLAllowlist"] = ["about:blank", *config.allowed_domains]
-    return policy
-
-
 def chrome_command(
-    config: DesktopConfig, sandboxed: bool, profile: Path, port: int = CDP_PORT
+    config: DesktopConfig, sandboxed: bool, profile: Path, port: int = CDP_PORT, theme: str = ""
 ) -> list[str]:
     width, height = config.screen.split("x")
     command = [
@@ -136,6 +101,8 @@ def chrome_command(
         "--disable-backgrounding-occluded-windows",
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
+        # A page that somebody left would keep what was typed into it, such as a password.
+        "--disable-back-forward-cache",
         "--force-device-scale-factor=1",
         f"--window-size={width},{height}",
         "--window-position=0,0",
@@ -143,6 +110,8 @@ def chrome_command(
     ]
     if config.proxy:
         command.append(f"--proxy-server={config.proxy}")
+    if theme == "dark":
+        command.append("--force-dark-mode")  # for Chrome itself. Pages follow the policy.
     if not sandboxed:
         command += ["--no-sandbox", "--test-type"]  # --test-type hides the warning bar
     return [*command, "about:blank"]
@@ -157,13 +126,15 @@ class Service:
         command: Callable[[], Sequence[str]],
         *,
         identity: Identity,
-        env: dict[str, str],
+        env: Callable[[], dict[str, str]],
+        folder: Path | None = None,
         before: Callable[[], None] | None = None,
     ) -> None:
         self.name = name
         self.command = command
         self.identity = identity
         self.env = env
+        self.folder = folder
         self.before = before
         self.process: asyncio.subprocess.Process | None = None
         self.task: asyncio.Task[None] | None = None
@@ -181,7 +152,8 @@ class Service:
                     self.before()
                 self.process = await asyncio.create_subprocess_exec(
                     *self.command(),
-                    env=self.env,
+                    env=self.env(),
+                    cwd=self.folder,
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.PIPE,
@@ -234,21 +206,30 @@ class BrowserError(Exception):
 class Browser:
     """One Chrome window on a display of its own."""
 
-    def __init__(self, config: DesktopConfig, number: int, sandboxed: bool) -> None:
+    def __init__(
+        self, config: DesktopConfig, number: int, sandboxed: bool,
+        settings: dict[str, Any] | None = None, sites: tuple[str, ...] = (),
+    ) -> None:  # fmt: skip
         self.config = config
         self.number = number
         self.sandboxed = sandboxed
+        self.settings = settings or dict(DEFAULTS)
+        self.sites = sites  # the only ones it may open. Empty: all
         self.main = number == 0
         self.id = MAIN if self.main else secrets.token_hex(6)
         suffix = "" if self.main else str(number)
         self.identity = identity_of(f"browser{suffix}")
-        self.agent = identity_of(f"agent{suffix}")
+        # The firewall keeps users called "offline" away from the network, so that code in the
+        # REPL cannot reach what the browser may not open.
+        self.agent = identity_of(f"{'offline' if sites else 'agent'}{suffix}")
         self.folder = config.browsers_dir / (MAIN if self.main else str(number))
         self.profile = config.profile_dir if self.main else self.folder / "profile"
         self.port = CDP_PORT + number
         self.display = f":{number + 1}"
         self.xauthority = self.folder / "xauthority"
         self.vnc_socket = config.control_dir / "vnc" / self.id / "vnc.sock"
+        # Chrome looks for policy in its working directory. See docker/Dockerfile.
+        self.policy = config.policy_dir / str(number) if config.policy_dir else None
         self.kernel_config = KernelConfig(
             workspace=config.workspace,
             home=self.folder / "home",
@@ -258,23 +239,33 @@ class Browser:
             groups=self.agent.groups,
         )
         self.services: list[Service] = []
+        self.new_bookmarks: dict[str, Any] = {}
+        self.bookmarks_added = 0
+        self.guard: Guard | None = None
+        self.free = asyncio.Event()  # cells may run
+        self.free.set()
 
     def describe(self) -> dict[str, Any]:
-        return {"id": self.id, "number": self.number, "main": self.main}
+        return {
+            "id": self.id, "number": self.number, "main": self.main, "sites": list(self.sites)
+        }  # fmt: skip
 
     # -- life -----------------------------------------------------------------------------
 
     async def start(self) -> None:
         self._prepare_folders()
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            "HOME": str(self.profile),
-            "XDG_RUNTIME_DIR": str(self.profile),
-            "LANG": "C.UTF-8",
-            "TZ": os.environ.get("TZ", "UTC"),
-            "DISPLAY": self.display,
-            "XAUTHORITY": str(self.xauthority),
-        }
+        self.write_policy()
+
+        def env() -> dict[str, str]:
+            return {
+                "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                "HOME": str(self.profile),
+                "XDG_RUNTIME_DIR": str(self.profile),
+                "LANG": "C.UTF-8",
+                "TZ": self.settings["timezone"] or os.environ.get("TZ", "UTC"),
+                "DISPLAY": self.display,
+                "XAUTHORITY": str(self.xauthority),
+            }
 
         def service(
             name: str,
@@ -282,7 +273,9 @@ class Browser:
             before: Callable[[], None] | None = None,
         ) -> None:
             label = f"{name} of browser {self.number}"
-            new = Service(label, command, identity=self.identity, env=env, before=before)
+            new = Service(
+                label, command, identity=self.identity, env=env, folder=self.policy, before=before
+            )
             self.services.append(new)
             new.start()
 
@@ -298,13 +291,26 @@ class Browser:
             service("window manager", lambda: ["openbox", "--config-file", OPENBOX_CONFIG])
         service("Chrome", self._chrome_command, self._prepare_profile)
 
-        async def chrome_is_up() -> bool:
+        await self._chrome_is_up()
+
+    async def _chrome_is_up(self) -> None:
+        async def answers() -> bool:
             return await self.version() is not None
 
-        if not await until(chrome_is_up, 40):
+        if not await until(answers, 40):
             raise BrowserError("Chrome did not come up.")
 
+    async def restart_chrome(self) -> None:
+        """For settings that Chrome reads when it starts."""
+        chrome = next(s for s in self.services if s.name.startswith("Chrome"))
+        await chrome.stop()
+        chrome.start()
+        await asyncio.sleep(0.3)  # until the old one has let go of its port
+        await self._chrome_is_up()
+
     async def stop(self) -> None:
+        if self.guard:
+            await self.guard.close()
         for service in reversed(self.services):
             await service.stop(5 if self.main else 1)  # Chrome needs time to save a profile
         self.services.clear()
@@ -347,9 +353,26 @@ class Browser:
                         shutil.rmtree(path) if path.is_dir() else path.unlink()
         shutil.rmtree(self.vnc_socket.parent, ignore_errors=True)
         shutil.rmtree(self.folder, ignore_errors=True)
+        if self.policy:
+            shutil.rmtree(self.policy, ignore_errors=True)
+
+    def write_policy(self) -> None:
+        """Chrome notices a change within seconds."""
+        if self.policy is None or self.config.policy_dir is None:
+            return
+        self.policy.mkdir(exist_ok=True)
+        self.policy.chmod(0o755)
+        for extra in self.config.policy_dir.glob("*.json"):  # from whoever runs the container
+            shutil.copyfile(extra, self.policy / extra.name)
+        partial = self.policy / "flow.new"
+        rules = browser_settings.policy(self.config, self.settings, self.sites)
+        partial.write_text(json.dumps(rules, indent=2))
+        partial.chmod(0o644)
+        partial.replace(self.policy / "flow.json")
 
     def _chrome_command(self) -> list[str]:
-        command = chrome_command(self.config, self.sandboxed, self.profile, self.port)
+        theme = self.settings["theme"]
+        command = chrome_command(self.config, self.sandboxed, self.profile, self.port, theme)
         if not self.main:
             command.insert(-1, "--disk-cache-size=60000000")
         return command
@@ -380,15 +403,34 @@ class Browser:
         # Left behind when a container is killed; they name a host that no longer exists.
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
             (self.profile / name).unlink(missing_ok=True)
-        folder = self.profile / "Default"
-        with contextlib.suppress(FileExistsError):
-            folder.mkdir(mode=0o700)  # succeeds only for a new profile
-            # No window buttons: without a task bar, a minimized window would be gone.
-            preferences = folder / "Preferences"
-            preferences.write_text(json.dumps({"browser": {"custom_chrome_frame": False}}))
-            if self.identity.uid is not None:
-                for path in (folder, preferences):
-                    os.chown(path, self.identity.uid, self.identity.gid or -1)
+        change = browser_settings.preferences
+        self._change("Preferences", lambda current: change(current, self.settings))
+        if self.new_bookmarks:
+            new, self.new_bookmarks = self.new_bookmarks, {}
+
+            def add(current: dict[str, Any]) -> dict[str, Any]:
+                current, self.bookmarks_added = browser_settings.add_bookmarks(current, new)
+                return current
+
+            self._change("Bookmarks", add)
+
+    def _change(self, name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Change a JSON file in the profile, as the user it belongs to.
+
+        That user could put a link in its place. Root must not follow it.
+        """
+        path = str(self.profile / "Default" / name)
+
+        def run(script: str, text: str | None = None) -> str:
+            return subprocess.run(
+                ["sh", "-c", script, "sh", path],
+                input=text, capture_output=True, text=True, timeout=10,
+                **self.identity.popen_args(),
+            ).stdout  # fmt: skip
+
+        current = browser_settings.read_json(run('cat -- "$1"'))
+        write = 'umask 077; mkdir -p "${1%/*}"; cat > "$1.new" && mv -f -- "$1.new" "$1"'
+        run(write, json.dumps(change(current)))
 
     # -- DevTools -------------------------------------------------------------------------
 
@@ -411,30 +453,107 @@ class Browser:
     async def screenshot(self) -> bytes:
         """The active tab as a JPEG image."""
         try:
-            pages = [t for t in await self._get("/json/list") if t["type"] == "page"]
-            shot = await _devtools(
-                pages[0]["webSocketDebuggerUrl"],
+            shot = await devtools(
+                (await self.pages())[0]["webSocketDebuggerUrl"],
                 "Page.captureScreenshot",
                 {"format": "jpeg", "quality": 60, "optimizeForSpeed": True},
             )
             return base64.b64decode(shot["data"])
-        except (OSError, ValueError, KeyError, IndexError, WebSocketException) as error:
+        except FAILURES as error:
             raise BrowserError(f"There is no picture of this browser: {error}") from None
 
-    async def copy_logins(self, source: Browser) -> None:
-        """Take over the cookies of another browser."""
-        origin = (await source._get("/json/version"))["webSocketDebuggerUrl"]
-        cookies = (await _devtools(origin, "Storage.getCookies", {}))["cookies"]
-        if not cookies:
-            return
-        target = (await self._get("/json/version"))["webSocketDebuggerUrl"]
+    async def pages(self) -> list[dict[str, Any]]:
+        """The tabs, the active one first."""
+        return [t for t in await self._get("/json/list") if t["type"] == "page"]
+
+    async def address(self) -> str:
+        """Where DevTools takes commands for the whole browser."""
+        return (await self._get("/json/version"))["webSocketDebuggerUrl"]
+
+    # -- cookies --------------------------------------------------------------------------
+
+    async def cookies(self) -> list[dict[str, Any]]:
+        return (await devtools(await self.address(), "Storage.getCookies"))["cookies"]
+
+    async def add_cookies(self, cookies: Iterable[dict[str, Any]]) -> int:
+        """Returns how many of them Chrome accepted."""
         prepared = [cookie_for_import(cookie) for cookie in cookies]
+        if not prepared:
+            return 0
+        address = await self.address()
         try:
-            await _devtools(target, "Storage.setCookies", {"cookies": prepared})
+            await devtools(address, "Storage.setCookies", {"cookies": prepared})
+            return len(prepared)
         except ValueError:  # one that Chrome does not like spoils the whole batch
+            done = 0
             for cookie in prepared:
                 with contextlib.suppress(ValueError):
-                    await _devtools(target, "Storage.setCookies", {"cookies": [cookie]})
+                    await devtools(address, "Storage.setCookies", {"cookies": [cookie]})
+                    done += 1
+            return done
+
+    async def copy_logins(self, source: Browser) -> None:
+        """Take over the cookies of another browser, as far as this one may use them."""
+        await self.add_cookies(
+            cookie for cookie in await source.cookies()
+            if not self.sites or any(belongs(cookie["domain"], site) for site in self.sites)
+        )  # fmt: skip
+
+    async def known_sites(self) -> list[dict[str, Any]]:
+        """Where this browser has cookies. A login is most likely among those marked `login`."""
+        sites: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for cookie in await self.cookies():
+            sites[site_of(cookie["domain"])].append(cookie)
+        return [
+            {
+                "site": site, "cookies": len(cookies),
+                # A site keeps the proof of a login where its own scripts cannot read it.
+                "login": any(c["httpOnly"] and len(c["value"]) >= 16 for c in cookies),
+                "expires": max((c.get("expires", -1) for c in cookies), default=-1),
+            }
+            for site, cookies in sorted(sites.items())
+        ]  # fmt: skip
+
+    async def forget(self, site: str) -> int:
+        """Delete the cookies and other data of a site. That signs the user out here."""
+        everything = await self.cookies()
+        kept = [c for c in everything if site_of(c["domain"]) != site_of(site)]
+        gone = [c for c in everything if site_of(c["domain"]) == site_of(site)]
+        page = (await self.pages())[0]["webSocketDebuggerUrl"]
+        for cookie in gone:
+            where = {name: cookie[name] for name in ("name", "domain", "path")}
+            if key := cookie.get("partitionKey"):
+                where["partitionKey"] = key
+            await devtools(page, "Network.deleteCookies", where)
+        for host in {c["domain"].lstrip(".") for c in gone} | {site}:
+            await devtools(
+                page, "Storage.clearDataForOrigin",
+                {"origin": f"https://{host}", "storageTypes": "local_storage,indexeddb,websql,"
+                 "service_workers,cache_storage"},
+            )  # fmt: skip
+        return len(everything) - len(kept)
+
+    # -- the agent ------------------------------------------------------------------------
+
+    async def sign_in(self, login: Login) -> dict[str, Any]:
+        """Sign in while no code of the agent can watch. Its REPLs have been closed before."""
+        if self.agent.uid is not None:
+            await asyncio.to_thread(_kill_all, {self.agent.uid})
+        try:
+            return await sign_in(await self.address(), await self.pages(), login)
+        except FAILURES as error:
+            raise BrowserError(f"The browser does not respond: {error}") from None
+
+    async def watch(self, on_held: Callable[[dict[str, Any]], None]) -> Guard:
+        """Begin to hold back what the user wants to decide."""
+        if self.guard:
+            await self.guard.close()
+        try:
+            self.guard = Guard(await self.address(), on_held)
+            await self.guard.arm()
+        except FAILURES as error:
+            raise BrowserError(f"The browser does not respond: {error}") from None
+        return self.guard
 
 
 def xauthority(display: str, secret: bytes) -> bytes:
@@ -458,18 +577,6 @@ def cookie_for_import(cookie: dict[str, Any]) -> dict[str, Any]:
         scheme = "https" if cookie.get("secure") else "http"
         result["url"] = f"{scheme}://{cookie['domain']}{cookie.get('path', '/')}"
     return result
-
-
-async def _devtools(url: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    async with asyncio.timeout(10), connect_websocket(url, max_size=None) as socket:
-        await socket.send(json.dumps({"id": 1, "method": method, "params": params}))
-        async for message in socket:
-            reply = json.loads(message)
-            if reply.get("id") == 1:
-                if "error" in reply:
-                    raise ValueError(reply["error"].get("message", "unknown error"))
-                return reply["result"]
-    raise ValueError("Chrome closed the connection")
 
 
 def _listener(port: int) -> int | None:
@@ -515,23 +622,24 @@ class Browsers:
         self.sandboxed = False
         self.maximum = min(config.max_browsers or browsers_that_fit(), MAX_BROWSERS)
         self.browsers: dict[str, Browser] = {}
+        self.settings = dict(DEFAULTS)
         self._numbers: set[int] = set()
+        self._changing = asyncio.Lock()
 
     async def start(self) -> None:
         config = self.config
         self.sandboxed = await self._choose_sandbox()
         if config.policy_dir is not None:
             config.policy_dir.mkdir(parents=True, exist_ok=True)
-            (config.policy_dir / "flow.json").write_text(
-                json.dumps(chrome_policy(config), indent=2)
-            )
         # What is left of the other browsers when the container was stopped.
         for root in (config.browsers_dir, config.control_dir / "vnc"):
             root.mkdir(parents=True, exist_ok=True)
             for path in root.iterdir():
                 if path.name != MAIN:
                     shutil.rmtree(path) if path.is_dir() else path.unlink()
-        main = Browser(config, 0, self.sandboxed)
+        with contextlib.suppress(OSError):
+            self.settings |= browser_settings.read_json(self._settings_file.read_text())
+        main = Browser(config, 0, self.sandboxed, self.settings)
         self.browsers[MAIN] = main
         self._numbers.add(0)
         try:
@@ -547,19 +655,63 @@ class Browsers:
             raise BrowserError("This browser is closed.")
         return self.browsers[id]
 
-    async def create(self, logins: bool = False) -> Browser:
+    # -- settings -------------------------------------------------------------------------
+
+    @property
+    def _settings_file(self) -> Path:
+        return self.config.browsers_dir / MAIN / "settings.json"  # only root writes there
+
+    async def change_settings(
+        self, values: dict[str, Any], bookmarks: dict[str, Any] | None = None
+    ) -> int:
+        """Use new settings in all browsers. Returns the number of new bookmarks."""
+        changed = browser_settings.clean(values)
+        async with self._changing:
+            main = self.browsers[MAIN]
+            restart = bool(bookmarks) or any(
+                changed.get(name, self.settings[name]) != self.settings[name]
+                for name in browser_settings.NEED_RESTART
+            )
+            self.settings.update(changed)  # the browsers share this dictionary
+            partial = self._settings_file.with_suffix(".new")
+            partial.write_text(json.dumps(self.settings))
+            partial.replace(self._settings_file)
+            for browser in self.browsers.values():
+                await asyncio.to_thread(browser.write_policy)
+            if not restart:
+                return 0
+            main.new_bookmarks, main.bookmarks_added = bookmarks or {}, 0
+            await main.restart_chrome()
+            return main.bookmarks_added
+
+    def _allowed(self, sites: Iterable[str]) -> tuple[str, ...]:
+        """The sites of a task, within what is allowed for all of them."""
+        everywhere, never = self.config.allowed_domains, self.config.blocked_domains
+        chosen = tuple(
+            site for site in dict.fromkeys(sites)
+            if (not everywhere or any(belongs(site, other) for other in everywhere))
+            and not any(belongs(site, other) for other in never)
+        )  # fmt: skip
+        if sites and not chosen:
+            raise BrowserError("The settings of this installation do not allow any of the sites.")
+        return chosen
+
+    # -- life -----------------------------------------------------------------------------
+
+    async def create(self, logins: bool = False, sites: Sequence[str] = ()) -> Browser:
+        sites = self._allowed(sites)
         free = [n for n in range(1, self.maximum) if n not in self._numbers]
         if not free:
             raise BrowserError(f"No more than {self.maximum} browsers fit into the sandbox.")
         number = free[0]
         self._numbers.add(number)
-        browser = Browser(self.config, number, self.sandboxed)
+        browser = Browser(self.config, number, self.sandboxed, self.settings, tuple(sites))
         try:
             await browser.start()
             if logins:
                 try:
                     await browser.copy_logins(self.browsers[MAIN])
-                except (OSError, ValueError, WebSocketException) as error:
+                except FAILURES as error:
                     log.warning("could not copy the logins: %s", error)
         except BaseException:
             await browser.stop()

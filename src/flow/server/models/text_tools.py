@@ -47,8 +47,30 @@ Find the current price of product B on example.com. Report the price and the URL
 ```
 """
 
+SIGN_IN = """
+To sign in to a site with a login that the user has saved, use a block with the name of the \
+site, and the user name after a space if there are several logins for it:
+
+```sign_in
+example.com
+```
+"""
+
+SAVE_SCRIPT = """
+To save the script of a routine, use a block of this form:
+
+```save_script
+goto("https://example.com")
+report(page.locator("h1").inner_text())
+```
+"""
+
+EXTRAS = {"delegate": DELEGATE, "sign_in": SIGN_IN, "save_script": SAVE_SCRIPT}
+
 BLOCK = re.compile(
-    r"^[ \t]*```[ \t]*(python|py|ask_user|delegate)[^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.M | re.S
+    r"^[ \t]*```[ \t]*(python|py|ask_user|delegate|sign_in|save_script)\b[^\n]*\n"
+    r"(.*?)(?:^[ \t]*```|\Z)",
+    re.M | re.S,
 )
 THINK = re.compile(r"\A\s*<think(?:ing)?>(.*?)(?:</think(?:ing)?>|\Z)", re.S)
 
@@ -71,8 +93,7 @@ class TextTools:
     ) -> AsyncIterator[Delta | Reply]:
         if tools:
             system += INSTRUCTIONS
-            if any(tool.name == "delegate" for tool in tools):
-                system += DELEGATE
+            system += "".join(EXTRAS.get(tool.name, "") for tool in tools)
         async for event in self.inner.stream(system, [_to_text(m) for m in messages], []):
             if isinstance(event, Reply) and tools:
                 event = parse(event)
@@ -93,9 +114,12 @@ def _to_text(message: Message) -> Message:
                     parts = call.arguments.get("parts")
                     parts = [p for p in parts if isinstance(p, dict)] if parts else []
                     body = "\n".join(f"# {p.get('title', '')}\n{p.get('task', '')}" for p in parts)
+                case "sign_in":
+                    names = (call.arguments.get(k) for k in ("site", "account"))
+                    body = " ".join(str(name) for name in names if name)
                 case _:
                     body = call.arguments.get("code", "")
-            language = call.name if call.name in ("ask_user", "delegate") else "python"
+            language = call.name if call.name in ("ask_user", *EXTRAS) else "python"
             block = f"```{language}\n{body}\n```"
             text = f"{text}\n\n{block}" if text else block
         return Message("assistant", text=text)
@@ -120,8 +144,11 @@ def parse(reply: Reply) -> Reply:
         pairs = zip(sections[::2], sections[1::2], strict=False)
         parts = [{"title": title.strip(), "task": task.strip()} for title, task in pairs]
         call = ToolCall(id, "delegate", {"parts": parts})
+    elif match[1] == "sign_in":
+        site, _, account = body.strip().partition(" ")
+        call = ToolCall(id, "sign_in", {"site": site, "account": account.strip()})
     else:
-        call = ToolCall(id, "python", {"code": body})
+        call = ToolCall(id, "python" if match[1] == "py" else match[1], {"code": body})
     # Whatever follows the block is usually an imagined result, so it is dropped.
     message = Message("assistant", text=text[: match.start()].strip(), tool_calls=(call,))
     return replace(

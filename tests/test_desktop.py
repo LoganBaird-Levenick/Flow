@@ -4,22 +4,26 @@ import json
 
 import pytest
 
-from flow.sandbox import desktop
+from flow.sandbox import desktop, settings
 from flow.sandbox.desktop import (
     Browser,
     BrowserError,
     Browsers,
     DesktopConfig,
     chrome_command,
-    chrome_policy,
     cookie_for_import,
     xauthority,
 )
+from flow.sandbox.settings import DEFAULTS, SettingsError, add_bookmarks
 
 
 @pytest.fixture(autouse=True)
 def without_users(monkeypatch):
     monkeypatch.setattr(desktop, "identity_of", lambda user: desktop.Identity())
+
+
+def chrome_policy(config, sites=(), **changes):
+    return settings.policy(config, DEFAULTS | changes, sites)
 
 
 def config(tmp_path, **options) -> DesktopConfig:
@@ -28,8 +32,8 @@ def config(tmp_path, **options) -> DesktopConfig:
     )
 
 
-def test_a_new_profile_gets_settings_and_an_old_one_keeps_its_own(tmp_path):
-    browser = Browser(config(tmp_path), 0, True)
+def test_settings_and_bookmarks_go_into_the_profile(tmp_path):
+    browser = Browser(config(tmp_path), 0, True, DEFAULTS | {"zoom": 120})
     profile = tmp_path / "profile"
     profile.mkdir()
     (profile / "SingletonLock").symlink_to("an-old-container-27")
@@ -37,9 +41,90 @@ def test_a_new_profile_gets_settings_and_an_old_one_keeps_its_own(tmp_path):
     assert not (profile / "SingletonLock").is_symlink()
     preferences = profile / "Default" / "Preferences"
     assert json.loads(preferences.read_text())["browser"] == {"custom_chrome_frame": False}
-    preferences.write_text("mine")
+    preferences.write_text('{"mine": 1, "browser": {"x": 2}}')
+    browser.new_bookmarks = {"bar": [{"title": "A", "url": "https://a.test/"}]}
     browser._prepare_profile()
-    assert preferences.read_text() == "mine"
+    saved = json.loads(preferences.read_text())
+    assert saved["mine"] == 1 and saved["browser"]["x"] == 2
+    assert saved["partition"]["default_zoom_level"]["x"] == pytest.approx(1)
+    bar = json.loads((profile / "Default" / "Bookmarks").read_text())["roots"]["bookmark_bar"]
+    assert [node["url"] for node in bar["children"]] == ["https://a.test/"]
+    assert browser.bookmarks_added == 1 and not browser.new_bookmarks
+
+
+def test_bookmarks_are_merged():
+    folder = {"title": "F", "children": [{"title": "B", "url": "https://b.test/"}]}
+    new = {
+        "bar": [{"title": "", "url": "https://a.test/"}, folder],
+        "other": [{"title": "x", "url": "javascript:alert(1)"}, {"title": "E", "children": []}],
+    }
+    current, added = add_bookmarks({}, new)
+    assert added == 2 and current["roots"]["other"]["children"] == []
+    folder["children"].append({"title": "C", "url": "https://c.test/"})
+    current, added = add_bookmarks(json.loads(json.dumps(current)), new)
+    assert added == 1
+    bar = current["roots"]["bookmark_bar"]["children"]
+    assert [node["name"] for node in bar] == ["https://a.test/", "F"]
+    assert [node["name"] for node in bar[1]["children"]] == ["B", "C"]
+
+
+def test_settings_are_checked():
+    good = {
+        "languages": ["pt-BR", "de", "de"], "timezone": "Europe/Berlin", "start_page": "a.test",
+        "zoom": "110", "unknown": 1, "bookmark_bar": 1,
+    }  # fmt: skip
+    assert settings.clean(good) == {
+        "languages": ["pt-BR", "de"], "timezone": "Europe/Berlin", "zoom": 110,
+        "start_page": "https://a.test", "bookmark_bar": True,
+    }  # fmt: skip
+    for bad in (
+        {"languages": ["x; rm"]}, {"timezone": "Mars/Base"}, {"theme": "pink"}, {"zoom": 9},
+        {"search": "https://evil.test"}, {"start_page": "file:///etc/passwd"},
+    ):  # fmt: skip
+        with pytest.raises(SettingsError):
+            settings.clean(bad)
+
+
+async def test_new_settings_reach_all_browsers(tmp_path, monkeypatch):
+    restarts = []
+
+    async def start(self):
+        self.write_policy()
+
+    async def restart(self):
+        restarts.append(self.settings["zoom"])
+
+    monkeypatch.setattr(Browser, "start", start)
+    monkeypatch.setattr(Browser, "restart_chrome", restart)
+    own = config(tmp_path, max_browsers=3)
+    object.__setattr__(own, "policy_dir", tmp_path / "policies")
+    browsers = Browsers(own)
+    await browsers.start()
+    (tmp_path / "browsers" / "main").mkdir()
+    await browsers.create(sites=["a.test"])
+
+    def policy(number):
+        return json.loads((tmp_path / "policies" / str(number) / "flow.json").read_text())
+
+    await browsers.change_settings({"languages": ["fr"]})
+    assert policy(0)["ForcedLanguages"] == policy(1)["ForcedLanguages"] == ["fr"]
+    assert "URLAllowlist" not in policy(0)
+    assert policy(1)["URLAllowlist"] == ["about:blank", "a.test"]
+    assert restarts == []
+    await browsers.change_settings({"zoom": 150})
+    assert restarts == [150]
+    again = Browsers(own)
+    await again.start()
+    assert again.settings["languages"] == ["fr"] and again.settings["zoom"] == 150
+
+
+async def test_a_task_cannot_widen_what_the_installation_allows(tmp_path):
+    browsers = Browsers(config(tmp_path, allowed_domains=("a.test",)))
+    assert browsers._allowed(["x.a.test", "b.test"]) == ("x.a.test",)
+    with pytest.raises(BrowserError, match="do not allow"):
+        await browsers.create(sites=["b.test"])
+    browsers = Browsers(config(tmp_path, blocked_domains=("bad.test",)))
+    assert browsers._allowed(["www.bad.test", "b.test"]) == ("b.test",)
 
 
 def test_site_lists_become_policy(tmp_path):

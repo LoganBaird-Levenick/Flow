@@ -29,12 +29,15 @@ repl_network=${FLOW_REPL_NETWORK:-on}
 if [[ -n ${FLOW_ALLOWED_DOMAINS:-} ]]; then repl_network=off; fi
 
 # Browser n belongs to the users browser<n> and agent<n>, or browser and agent for the first
-# one. It listens on port 9222 + n. See desktop.py.
+# one. It listens on port 9222 + n. See desktop.py. The REPL of a task that may open certain
+# sites only runs as offline<n> instead, and never gets to the network.
 agents="1002, 1301-1315"
+offline="1401-1415"
 own_browser_only() {
   local n user
   for n in {0..15}; do
     user=$((n == 0 ? 1002 : 1300 + n))
+    [[ $n == 0 ]] || user+=", $((1400 + n))"
     echo "oifname lo tcp dport $((9222 + n)) meta skuid { root, $user } accept"
   done
   echo "oifname lo tcp dport 9222-9237 reject with tcp reset"
@@ -71,11 +74,10 @@ table inet flow_guard {
   chain output {
     type filter hook output priority filter; policy accept;
 $(own_browser_only)
-$(if [[ $repl_network == off ]]; then
+$(if [[ $repl_network == off ]]; then offline+=", $agents"; fi
     # Loopback stays open for the connection to Chrome. 127.0.0.11 is Docker's name server.
-    echo "meta skuid { $agents } ip daddr != 127.0.0.1 reject"
-    echo "meta skuid { $agents } ip6 daddr != ::1 reject"
-  fi)
+    echo "meta skuid { $offline } ip daddr != 127.0.0.1 reject"
+    echo "meta skuid { $offline } ip6 daddr != ::1 reject")
     oifname "lo" accept
     ct state established,related accept
     icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept

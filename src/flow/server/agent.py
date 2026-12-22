@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
 from . import prompts
@@ -17,8 +18,10 @@ from .models.base import without_native
 from .models.text_tools import TextTools
 from .sandbox import CellResult, Sandbox, SandboxError
 from .sessions import Session
+from .steps import Steps
 
 if TYPE_CHECKING:
+    from .routines import Routines
     from .team import Team
 
 log = logging.getLogger("flow.agent")
@@ -80,14 +83,22 @@ class Agent:
         connect: Callable[[], Awaitable[ChatModel]],
         fleet: Fleet,
         team: Team,
+        steps: Steps,
+        routines: Routines,
         max_steps: int = 150,
     ) -> None:
         self.session = session
         self.sandbox = sandbox
         self.fleet = fleet
         self.team = team
+        self.steps = steps
+        self.routines = routines
         self.leads = session.browsers > 1
-        self.system, self.tools = prompts.for_agent(leads=self.leads)
+        self.system, self.tools = prompts.for_agent(
+            leads=self.leads,
+            signs_in=bool(steps.usable_logins()),
+            learns=bool(session.routine) and not session.parent,
+        )
         self.connect = connect
         self.max_steps = max_steps
         self.model: ChatModel
@@ -116,6 +127,8 @@ class Agent:
                 capabilities = await model.capabilities()
                 self.context_window = capabilities.context_window
                 self.vision = capabilities.vision
+                self.steps.limit = self.limit
+                self._keep_history_valid()
                 session.history.append(Message("user", await self._with_context(text)))
                 session.save()
                 trouble = await self._loop()
@@ -139,6 +152,17 @@ class Agent:
             if model is not None:
                 await model.close()
 
+    def _keep_history_valid(self) -> None:
+        """Reasoning is only accepted back with the same system prompt and tools.
+
+        Both change with an update of Flow, and when a task gets a new tool.
+        """
+        told = json.dumps([self.system, [asdict(tool) for tool in self.tools]])
+        told = hashlib.sha256(told.encode()).hexdigest()[:16]
+        if self.session.told != told:
+            self.session.history = [without_native(m) for m in self.session.history]
+            self.session.told = told
+
     async def _with_context(self, text: str) -> str:
         """The user's message plus what they are looking at."""
         today = time.strftime("%A, %d %B %Y")
@@ -146,7 +170,23 @@ class Agent:
         notes = "".join(f"{note}\n" for note in self.session.notes)
         self.session.notes.clear()
         team = prompts.TEAM_NOTE.format(n=self.session.browsers) if self.leads else ""
-        return f"{text}\n\n<context>\nToday is {today}.\n{team}{notes}{state}\n</context>"
+        about = f"Today is {today}.\n{team}{self._limits()}{notes}"
+        return f"{text}\n\n<context>\n{about}{state}\n</context>"
+
+    def _limits(self) -> str:
+        """What this task may use."""
+        lines = ""
+        if self.session.sites:
+            sites = ", ".join(self.session.sites)
+            lines += (
+                f"You may open these sites only: {sites}. Everything else is blocked, for "
+                "Python as well. Do not try to get around it.\n"
+            )
+        if logins := self.steps.usable_logins():
+            names = sorted({entry.site for entry in logins})
+            more = f" and {len(names) - 60} more" if len(names) > 60 else ""
+            lines += f"There are saved logins for: {', '.join(names[:60])}{more}.\n"
+        return lines
 
     async def _page_state(self) -> str:
         result = await self._execute("observe()", observe=False)
@@ -346,6 +386,10 @@ class Agent:
                 return await self._ask_user(call)
             case "delegate" if self.leads:
                 return await self._delegate(call)
+            case "sign_in":
+                return await self._sign_in(call)
+            case "save_script" if self.session.routine:
+                return await self._save_script(call)
             case _:
                 hint = "Call `python` and use the function in its code."
                 return self._result(
@@ -377,7 +421,7 @@ class Agent:
     async def _run_python(self, call: ToolCall, code: str) -> Message:
         session = self.session
         session.emit("code", id=call.id, code=code, by="agent")
-        if session.approve:
+        if session.approve == "each":
             decision = await self._ask_approval(call)
             if decision is not None:
                 return decision
@@ -386,17 +430,12 @@ class Agent:
             timeout = min(max(float(call.arguments.get("timeout") or 120), 1), 900)
         except (TypeError, ValueError):
             timeout = 120
-        result = await self._execute(code, timeout=timeout, on_output=self._show_output)
-        images = [session.save_image(mime, data) for mime, data in result.images]
-        session.emit(
-            "result",
-            id=call.id,
-            status=result.status,
-            output=result.output,
-            state=result.state,
-            images=[name for _, name in images],
-            duration=result.duration,
-        )
+        result = await self._execute(code, timeout=timeout, guard=True)
+        images = self.steps.show_result(call.id, result)
+        state = f"<browser_state>\n{result.state}\n</browser_state>" if result.state else ""
+        notes = await self.steps.settle_held(result)
+        if notes:
+            state = await self._page_state()
 
         parts = [result.output.rstrip() or "(no output)"]
         if self.repl_lost:
@@ -409,8 +448,7 @@ class Agent:
         self.recent = [*self.recent[-2:], (code, result.output)]
         if len(self.recent) == 3 and len(set(self.recent)) == 1:
             parts.append("You have run this same code three times now. Try something else.")
-        if result.state:
-            parts.append(f"<browser_state>\n{result.state}\n</browser_state>")
+        parts += [*notes, state] if state else notes
         message = self._result(call, "\n\n".join(parts), is_error=result.status != "ok")
         return replace(message, images=tuple(i for i, _ in images)) if self.vision else message
 
@@ -426,26 +464,40 @@ class Agent:
         text = "The user did not allow this code to run." + (f" They said: {note}" if note else "")
         return self._result(call, text, is_error=True)
 
-    async def _show_output(self, text: str) -> None:
-        self.session.stream("output", text)
+    async def _sign_in(self, call: ToolCall) -> Message:
+        site = str(call.arguments.get("site") or "").strip()
+        if not site:
+            return self._result(call, 'The argument "site" is missing.', is_error=True)
+        await self.session.wait_while_paused()
+        account = str(call.arguments.get("account") or "").strip()
+        ok, text = await self.steps.sign_in(call.id, site, account)
+        state = await self._page_state()
+        if self.repl_lost:
+            self.repl_lost = False
+            text += " The REPL was restarted for this, so your variables are gone."
+        return self._result(call, f"{text}\n\n{state}", is_error=not ok)
+
+    async def _save_script(self, call: ToolCall) -> Message:
+        code = call.arguments.get("code")
+        if not isinstance(code, str) or not code.strip():
+            return self._result(call, 'The argument "code" is missing.', is_error=True)
+        self.session.emit("code", id=call.id, code=code, by="script")
+        if self.session.approve == "each":
+            decision = await self._ask_approval(call)
+            if decision is not None:
+                return decision
+        started = time.monotonic()
+        ok, text = await self.routines.save_script(self.session, code)
+        self.session.emit(
+            "result", id=call.id, status="ok" if ok else "error", output=text, state=None,
+            images=[], duration=time.monotonic() - started,
+        )  # fmt: skip
+        return self._result(call, text, is_error=not ok)
 
     async def _execute(
-        self,
-        code: str,
-        *,
-        timeout: float = 120,
-        observe: bool = True,
-        on_output: Callable[[str], Awaitable[None]] | None = None,
+        self, code: str, *, timeout: float = 120, observe: bool = True, guard: bool = False
     ) -> CellResult:
-        result = await self.sandbox.execute(
-            self.session.id,
-            code,
-            browser=self.session.browser,
-            timeout=timeout,
-            limit=self.limit,
-            observe=observe,
-            on_output=on_output,
-        )
+        result = await self.steps.execute(code, timeout=timeout, observe=observe, guard=guard)
         if result.fresh and self.session.variables:
             self.repl_lost = True
         self.session.variables = result.variables

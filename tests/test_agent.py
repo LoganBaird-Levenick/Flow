@@ -84,6 +84,8 @@ class FakeBrowsers:
         self.workspace = workspace
         self.browsers = {}
         self.log: list[str] = []
+        self.holds: list[dict] = []  # clicks that the next guarded cell makes
+        self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
         self._add("main")
 
     def _add(self, id: str) -> SimpleNamespace:
@@ -92,7 +94,25 @@ class FakeBrowsers:
         browser = self.browsers[id] = SimpleNamespace(id=id, kernel_config=config)
         browser.describe = lambda: {"id": id}
         browser.version = browser.screenshot = self._nothing
+        browser.free = asyncio.Event()
+        browser.free.set()
+        browser.guard = SimpleNamespace(disarm=self._nothing, decide=self._decide)
+
+        async def watch(on_held):
+            if self.holds:
+                on_held({"type": "held", **self.holds.pop(0)})
+            return browser.guard
+
+        async def sign_in(login):
+            self.log.append(f"sign in {login.site} {login.username} {login.password} {login.code}")
+            return self.sign_in_result
+
+        browser.watch, browser.sign_in = watch, sign_in
         return browser
+
+    async def _decide(self, held: str, allowed: bool) -> bool:
+        self.log.append(f"{'press' if allowed else 'drop'} {held}")
+        return allowed
 
     async def _nothing(self) -> bytes:
         return b"jpeg"
@@ -102,11 +122,12 @@ class FakeBrowsers:
             raise BrowserError("This browser is closed.")
         return self.browsers[id]
 
-    async def create(self, logins: bool) -> SimpleNamespace:
+    async def create(self, logins: bool, sites=()) -> SimpleNamespace:
         if len(self.browsers) >= self.maximum:
             raise BrowserError("full")
         id = f"b{len(self.log)}"
-        self.log.append(f"open {id}{' with logins' if logins else ''}")
+        for_sites = f" for {', '.join(sites)}" if sites else ""
+        self.log.append(f"open {id}{' with logins' if logins else ''}{for_sites}")
         return self._add(id)
 
     async def remove(self, id: str) -> None:
@@ -199,7 +220,7 @@ async def flow(sandbox, tmp_path, monkeypatch):
     )
     yield flow
     for session in flow.server.store.sessions.values():
-        await flow.server._stop(session)
+        await flow.server.stop_session(session)
     await flow.http.aclose()
 
 

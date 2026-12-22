@@ -34,18 +34,28 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from .. import __version__
 from . import models, prompts
 from .agent import Agent
+from .alerts import AlertError, Alerts
+from .automation import Automation
+from .check import Checks
 from .config import Settings
 from .fleet import MAIN, Fleet
+from .importer import ImportProblem
+from .mcp import Mcp
 from .models import ChatModel, Message, ModelConfig, ModelError
+from .personal import Personal, body_of, clean_sites
+from .routines import RoutineError, Routines
 from .sandbox import Sandbox, SandboxError
-from .sessions import Session, SessionStore
+from .sessions import Session, SessionStore, approval
+from .steps import Steps
 from .team import Team
+from .vault import Vault, VaultError
 
 log = logging.getLogger("flow.server")
 
 STATIC = Path(__file__).parent / "static"
 MAX_BROWSERS = 16
 COOKIE = "flow_token"
+IMPORT_PATH = "/api/import"
 SECURITY_HEADERS = {
     # Model output can be steered by web pages, so the UI must not load anything it names.
     "Content-Security-Policy": (
@@ -72,19 +82,24 @@ class Guard:
     To the browser, all ports of localhost are the same site, hence the look at the origin.
     """
 
-    def __init__(self, app: ASGIApp, token: str) -> None:
+    def __init__(self, app: ASGIApp, token: str, narrow: dict[str, str]) -> None:
         self.app = app
         self.token = token
+        self.narrow = narrow  # tokens that open a single path
 
     def _allowed(self, connection: HTTPConnection) -> bool:
+        path = connection.scope["path"]
+        header = connection.headers.get("authorization", "")
+        bearer = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
         origin = connection.headers.get("origin")
         if origin is not None and urlsplit(origin).netloc != connection.headers.get("host"):
-            return False
-        given = connection.cookies.get(COOKIE, "")
-        header = connection.headers.get("authorization", "")
-        if header.startswith("Bearer "):
-            given = header.removeprefix("Bearer ")
-        return hmac.compare_digest(given.encode(), self.token.encode())
+            # Flow's own extension. It has to show a token, which no web page can know.
+            extension = urlsplit(origin).scheme in ("chrome-extension", "moz-extension")
+            if not (extension and bearer and path == IMPORT_PATH):
+                return False
+        given = bearer or connection.cookies.get(COOKIE, "")
+        good = [self.token, *([self.narrow[path]] if path in self.narrow else [])]
+        return any([hmac.compare_digest(given.encode(), token.encode()) for token in good])
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -134,24 +149,38 @@ class Server:
         self.connect = connect
         self.store = SessionStore(settings.data_dir / "sessions")
         self.fleet = Fleet(sandbox)
-        self.team = Team(self.store, self.fleet, self._agent)
+        self.team = Team(self.store, self.fleet, self.agent)
+        self.vault = Vault(settings.data_dir)
+        self.alerts = Alerts(settings)
+        self.store.listener = self.alerts.watch
+        self.routines = Routines(self, self.alerts)
+        self.checks = Checks(self)
+        self.mcp = Mcp(self)
+        self.personal = Personal(self)
+        self.automation = Automation(self)
 
     # -- running the agent ----------------------------------------------------------------
 
-    def _agent(self, session: Session) -> Agent:
+    def steps(self, session: Session) -> Steps:
+        return Steps(session, self.sandbox, self.vault, self.routines, limit=20_000)
+
+    def agent(self, session: Session) -> Agent:
         async def connect() -> ChatModel:
             config = self.settings.model_for(session.model)
             if config is None:
                 raise ModelError("No model is set up yet. Add one in the settings.")
             return await self.connect(config)
 
-        return Agent(session, self.sandbox, connect, self.fleet, self.team, self.settings.max_steps)
+        return Agent(
+            session, self.sandbox, connect, self.fleet, self.team, self.steps(session),
+            self.routines, self.settings.max_steps,
+        )  # fmt: skip
 
     def start(self, session: Session, text: str) -> None:
         async def work() -> None:
             message = text
             while message:
-                await self._agent(session).run(message)
+                await self.agent(session).run(message)
                 # Messages that arrived while the last answer was being written.
                 message = "\n\n".join(session.inbox)
                 session.inbox.clear()
@@ -160,6 +189,31 @@ class Server:
         session.task = asyncio.create_task(work(), name=f"agent-{session.id}")
         # Only now may others have its browsers.
         session.task.add_done_callback(lambda _: self.fleet.wake())
+
+    def new_session(self, options: dict[str, Any], origin: str = "") -> Session:
+        browsers = options.get("browsers", 1)
+        if not isinstance(browsers, int) or not 1 <= browsers <= MAX_BROWSERS:
+            raise HTTPException(400, f"Choose between 1 and {MAX_BROWSERS} browsers.")
+        return self.store.create(
+            approve=approval(options.get("approve")), browsers=browsers,
+            logins=bool(options.get("logins", True)), sites=clean_sites(options.get("sites")),
+            model=str(options.get("model") or ""), origin=origin,
+        )  # fmt: skip
+
+    def say(self, session: Session, text: str) -> None:
+        """A message from the user, or from whoever gives the task."""
+        if not session.title:
+            first = text.splitlines()[0]
+            session.title = first if len(first) <= 60 else first[:59] + "…"
+        session.user_messages.append(text)
+        session.emit("user", text=text)
+        if session.pending:  # a remark instead of a yes or no is a no with a reason
+            session.answer({"approved": False, "text": text})
+        elif session.busy:
+            session.inbox.append(text)
+        else:
+            self.start(session, text)
+        session.save()
 
     def _session(self, request: Request) -> Session:
         session = self.store.get(request.path_params["id"])
@@ -243,21 +297,12 @@ class Server:
 
     # -- sessions -------------------------------------------------------------------------
 
-    async def list_sessions(self, _: Request) -> JSONResponse:
-        return JSONResponse(self.store.list())
+    async def list_sessions(self, request: Request) -> JSONResponse:
+        return JSONResponse(self.store.list(request.query_params.get("routine", "")))
 
     async def create_session(self, request: Request) -> JSONResponse:
-        body = await _body(request)
-        browsers = body.get("browsers", 1)
-        if not isinstance(browsers, int) or not 1 <= browsers <= MAX_BROWSERS:
-            raise HTTPException(400, f"Choose between 1 and {MAX_BROWSERS} browsers.")
-        session = self.store.create(
-            approve=bool(body.get("approve")),
-            browsers=browsers,
-            logins=bool(body.get("logins", True)),
-            model=str(body.get("model") or ""),
-        )
-        return JSONResponse(session.summary(), 201)
+        body = await body_of(request)
+        return JSONResponse(self.new_session(body).summary(), 201)
 
     async def get_session(self, request: Request) -> JSONResponse:
         session = self._session(request)
@@ -266,10 +311,10 @@ class Server:
         )
 
     async def patch_session(self, request: Request) -> JSONResponse:
-        session, body = self._session(request), await _body(request)
+        session, body = self._session(request), await body_of(request)
         if "approve" in body:
             for one in (session, *session.helpers):
-                one.approve = bool(body["approve"])
+                one.approve = approval(body["approve"])
         if title := str(body.get("title") or "").strip():
             session.title = title[:120]
         session.save()
@@ -279,7 +324,7 @@ class Server:
         session = self._session(request)
         if session.lead:
             raise HTTPException(409, "This is part of a task. Delete the task instead.")
-        await self._stop(session)
+        await self.stop_session(session)
         self.store.delete(session.id)
         await self.fleet.close_all(session)
         for one in (session, *session.helpers):
@@ -307,7 +352,7 @@ class Server:
 
     async def message(self, request: Request) -> JSONResponse:
         """A message from the user: a new task, a correction, or an answer."""
-        session, body = self._session(request), await _body(request)
+        session, body = self._session(request), await body_of(request)
         text = str(body.get("text") or "").strip()
         if not text:
             raise HTTPException(400, "The message is empty.")
@@ -316,33 +361,22 @@ class Server:
             return JSONResponse(session.summary())
         if session.lead and not session.busy:
             raise HTTPException(409, "This part is finished. Continue in the task itself.")
-        if not session.title:
-            first = text.splitlines()[0]
-            session.title = first if len(first) <= 60 else first[:59] + "…"
-        session.user_messages.append(text)
-        session.emit("user", text=text)
-        if session.pending:  # a remark instead of a yes or no is a no with a reason
-            session.answer({"approved": False, "text": text})
-        elif session.busy:
-            session.inbox.append(text)
-        else:
-            self.start(session, text)
-        session.save()
+        self.say(session, text)
         return JSONResponse(session.summary())
 
     async def answer(self, request: Request) -> JSONResponse:
         """The reply to a question or an approval request."""
-        session, body = self._session(request), await _body(request)
+        session, body = self._session(request), await body_of(request)
         if not session.answer(body):
             raise HTTPException(409, "The agent is not waiting for an answer.")
         return JSONResponse(session.summary())
 
     async def stop(self, request: Request) -> JSONResponse:
         session = self._session(request)
-        await self._stop(session)
+        await self.stop_session(session)
         return JSONResponse(session.summary())
 
-    async def _stop(self, session: Session) -> None:
+    async def stop_session(self, session: Session) -> None:
         if session.busy:
             assert session.task is not None
             session.task.cancel()
@@ -357,7 +391,7 @@ class Server:
         return JSONResponse(session.summary())
 
     async def resume(self, request: Request) -> JSONResponse:
-        session, body = self._session(request), await _body(request)
+        session, body = self._session(request), await body_of(request)
         if session.busy and not session.unpaused.is_set():
             note = str(body.get("text") or "").strip()
             session.emit("notice", level="info", text="The agent has the controls again.")
@@ -370,7 +404,7 @@ class Server:
 
     async def run_code(self, request: Request) -> JSONResponse:
         """The user runs a cell in the agent's REPL."""
-        session, body = self._session(request), await _body(request)
+        session, body = self._session(request), await body_of(request)
         code = str(body.get("code") or "")
         if not code.strip():
             raise HTTPException(400, "There is no code to run.")
@@ -498,13 +532,21 @@ class Server:
             detail = error.detail if isinstance(error, HTTPException) else str(error)
             return JSONResponse({"error": detail}, status)
 
+        async def refused(_: Request, error: Exception) -> Response:
+            return JSONResponse({"error": str(error)}, 400)
+
         @contextlib.asynccontextmanager
         async def lifespan(_: Starlette) -> AsyncIterator[None]:
-            tidying = asyncio.create_task(self.fleet.tidy_forever())
+            clocks = [
+                asyncio.create_task(self.fleet.tidy_forever()),
+                asyncio.create_task(self.routines.keep_time()),
+            ]
             yield
-            tidying.cancel()
+            for clock in clocks:
+                clock.cancel()
+            await self.checks.stop()
             for running in list(self.store.sessions.values()):
-                await self._stop(running)
+                await self.stop_session(running)
             await self.sandbox.close()
 
         return Starlette(
@@ -537,22 +579,24 @@ class Server:
                 Route("/api/files/{path:path}", self.put_file, methods=put),
                 Route("/api/files/{path:path}", self.delete_file, methods=delete),
                 WebSocketRoute("/api/browsers/{id}/vnc", self.vnc),
+                *self.personal.routes(),
+                *self.automation.routes(),
+                Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],
-            middleware=[Middleware(Guard, token=self.settings.token())],
+            middleware=[
+                Middleware(Guard, token=self.settings.token(), narrow={
+                    IMPORT_PATH: self.settings.token_for("import"),
+                    "/mcp": self.settings.token_for("mcp"),
+                })
+            ],
             exception_handlers={
                 HTTPException: failed, ModelError: failed, SandboxError: failed,
+                VaultError: refused, RoutineError: refused, AlertError: refused,
+                ImportProblem: refused,
             },
             lifespan=lifespan,
         )  # fmt: skip
-
-
-async def _body(request: Request) -> dict[str, Any]:
-    try:
-        data = await request.json()
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 def build() -> Starlette:

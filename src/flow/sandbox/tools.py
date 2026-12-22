@@ -370,9 +370,17 @@ def _brief(error: BaseException, max_lines: int = 12) -> str:
     return re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(lines))[:1500]
 
 
+def plain_data(value: Any) -> Any:
+    """Whatever code reports, as something that fits into JSON."""
+    if hasattr(value, "to_dict") and type(value).__name__ == "DataFrame":
+        value = value.to_dict("records")
+    return json.loads(json.dumps(value, default=str))
+
+
 def build_namespace(
-    session: BrowserSession, emit_image: Callable[[bytes, str], None], limit: Callable[[], int]
-) -> dict[str, Any]:
+    session: BrowserSession, emit_image: Callable[[bytes, str], None], limit: Callable[[], int],
+    emit: Callable[..., None] = lambda **_: None,
+) -> dict[str, Any]:  # fmt: skip
     """The names available in the REPL from the start."""
     bridge = session.bridge
     call = bridge.call
@@ -586,6 +594,13 @@ def build_namespace(
         else:
             print(value if isinstance(value, str) else repr(value))
 
+    def report(value: Any, alert: str | None = None) -> None:
+        """The result of a routine: a list of dicts, a text or a number.
+
+        Flow compares it with the last one. `alert` is a message for the user right now.
+        """
+        emit(type="report", value=plain_data(value), alert=str(alert) if alert else "")
+
     def el(element_id: int) -> Proxy:
         """The Playwright ElementHandle behind an id."""
         return Proxy(bridge, call(session.element, element_id))
@@ -617,7 +632,8 @@ def build_namespace(
 
     helpers = [
         goto, click, fill, select, hover, upload, press, type_text, click_at, scroll, back, observe,
-        read, links, screenshot, display, el, tabs, switch_tab, close_tab, accept_dialogs, wait,
+        read, links, screenshot, display, report, el, tabs, switch_tab, close_tab, accept_dialogs,
+        wait,
     ]  # fmt: skip
     return {
         **{helper.__name__: helper for helper in helpers},

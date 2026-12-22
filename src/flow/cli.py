@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import sys
+import time
 from typing import Any
 
 from . import __version__
@@ -100,9 +101,10 @@ def run(options: argparse.Namespace) -> int:
         after = client.call("GET", f"sessions/{session}")["events"]
     else:
         choices = {
-            "approve": options.approve,
+            "approve": "each" if options.approve else "never" if options.trust else "important",
             "browsers": options.browsers,
             "logins": not options.clean,
+            "sites": options.site,
         }
         session = client.call("POST", "sessions", choices)["id"]
     client.call("POST", f"sessions/{session}/message", {"text": task})
@@ -146,6 +148,12 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
             case "approval":
                 reply = terminal.ask("Run this code? [y/N, or say what to do instead]")
                 client.call("POST", path, decision(reply))
+            case "hold":
+                host = event["url"].split("/")[2] if "//" in event["url"] else "this page"
+                reply = terminal.ask(f"Press “{event['label']}” on {host}? [y/N, or say why not]")
+                client.call("POST", path, decision(reply))
+            case "sign_in":
+                terminal.line(f"─── signing in to {event['site']}", DIM)
             case "delegate":
                 titles = [f"  {n}. {p['title']}" for n, p in enumerate(event["parts"], 1)]
                 terminal.line("\n".join([f"─── {len(titles)} parts", *titles]))
@@ -195,11 +203,81 @@ class Helpers:
         if pending["kind"] == "ask":
             question = f"{helper['title']}: {pending['question']}"
             body: dict[str, Any] = {"text": self.terminal.ask(question) or "Done."}
+        elif pending["kind"] == "hold":
+            question = f"{helper['title']}: {pending['question']} [y/N, or say why not]"
+            body = decision(self.terminal.ask(question))
         else:
             question = f"{pending['code']}\n{helper['title']}: run this code? [y/N, or say what "
             body = decision(self.terminal.ask(question + "to do instead]"))
         with contextlib.suppress(CommandError):  # it has been answered in the UI
             self.client.call("POST", f"sessions/{helper['id']}/answer", body)
+
+
+def routines(options: argparse.Namespace) -> int:
+    """List the routines, or run one and print what it finds."""
+    client, terminal = Client(), Terminal()
+    known = client.call("GET", "routines")
+    if not options.name:
+        for routine in known:
+            last = routine["runs"][-1]["summary"].splitlines()[0] if routine["runs"] else "not yet"
+            paused = "" if routine["enabled"] else " (paused)"
+            print(f"{routine['id']}  {routine['title']}{paused}\n              last: {last}")
+        if not known:
+            print("There are no routines yet. Make one in the UI.")
+        return 0
+    wanted = options.name.lower()
+    found = [r for r in known if wanted == r["id"] or wanted in r["title"].lower()]
+    if len(found) != 1:
+        raise CommandError(f"{len(found)} routines match {options.name!r}. Use the id.")
+    session = client.call("POST", f"routines/{found[0]['id']}/run")["running"]
+    return follow(client, terminal, session, 0)
+
+
+def check(options: argparse.Namespace) -> int:
+    """Find out how well a model works."""
+    client, terminal = Client(), Terminal()
+    models = {m["id"]: m["label"] for m in client.call("GET", "status")["models"]}
+    body = {"quick": not options.full}
+    if options.model:
+        body["model"] = next((k for k, v in models.items() if options.model in (k, v)), "")
+        if not body["model"]:
+            raise CommandError(f"There is no such model. There are: {', '.join(models.values())}")
+    state = client.call("POST", "check", body)
+    terminal.line(f"{models[state['model']]}, {state['total']} tasks", DIM)
+    shown = 0
+    try:
+        while True:
+            state = client.call("GET", "check")
+            for result in state["results"][shown:]:
+                mark = "passed" if result["passed"] else "FAILED"
+                note = f"  {result['trouble']}" if result["trouble"] else ""
+                print(f"{mark}  {result['seconds']:6.1f} s  {result['name']}{note}", flush=True)
+            shown = len(state["results"])
+            if not state["running"]:
+                break
+            time.sleep(1)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            client.call("DELETE", "check")
+        raise
+    passed = sum(result["passed"] for result in state["results"])
+    print(f"{passed} of {state['total']} passed")
+    return 0 if passed == state["total"] else 1
+
+
+def bring_in(_: argparse.Namespace) -> int:
+    """Import passwords, cookies or bookmarks that another program has exported."""
+    text = sys.stdin.buffer.read().decode("utf-8", "replace")
+    for kind, count in Client().call("POST", "import/file", {"text": text}).items():
+        print(f"{kind}: {', '.join(f'{number} {what}' for what, number in count.items())}")
+    return 0
+
+
+def connect(_: argparse.Namespace) -> int:
+    """How other agents can use Flow."""
+    for name, text in Client().call("GET", "connections")["mcp"].items():
+        print(f"{name}:\n\n{text}\n")
+    return 0
 
 
 def serve(_: argparse.Namespace) -> int:
@@ -280,9 +358,31 @@ def main(argv: list[str] | None = None) -> int:
         help="work on up to N parts of the task at the same time",
     )  # fmt: skip
     task.add_argument("--clean", action="store_true", help="work without your logins")
-    task.add_argument("--approve", action="store_true", help="ask before running each cell")
+    task.add_argument(
+        "--site", action="append", default=[], metavar="SITE",
+        help="open only this site, and block all others. Can be given several times",
+    )  # fmt: skip
+    ask = task.add_mutually_exclusive_group()
+    ask.add_argument("--approve", action="store_true", help="ask before running each cell")
+    ask.add_argument(
+        "--trust", action="store_true",
+        help="do not ask before clicks that send, buy, publish or delete",
+    )  # fmt: skip
     task.add_argument("-q", "--quiet", action="store_true", help="print only the answer")
     task.set_defaults(action=run)
+    routine = commands.add_parser("routines", help="list your routines, or run one now")
+    routine.add_argument("name", nargs="?", help="its id, or a part of its name")
+    routine.set_defaults(action=routines)
+    exam = commands.add_parser("check", help="find out how well the model works")
+    exam.add_argument("model", nargs="?", help="default: the one in use")
+    exam.add_argument("--full", action="store_true", help="all ten tasks instead of four")
+    exam.set_defaults(action=check)
+    commands.add_parser(
+        "import", help="read exported passwords, cookies or bookmarks from stdin"
+    ).set_defaults(action=bring_in)
+    commands.add_parser("connect", help="show how other agents can use Flow, by MCP").set_defaults(
+        action=connect
+    )
     commands.add_parser("status", help="check all parts").set_defaults(action=status)
     commands.add_parser("url", help="print the address of the UI").set_defaults(action=show_url)
     commands.add_parser("serve", help="start the server").set_defaults(action=serve)

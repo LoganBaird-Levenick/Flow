@@ -57,7 +57,8 @@ RUN apt-get update \
     # Browser policy is written at start, and the root file system is read-only then.
     && rm -rf /etc/chromium/policies/managed \
     && mkdir -p /etc/chromium/policies \
-    && ln -s /run/flow/policies /etc/chromium/policies/managed
+    # Each browser is started in a folder with its own policy, and this leads there.
+    && ln -s /proc/self/cwd /etc/chromium/policies/managed
 
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --inexact --extra sandbox --no-install-project
@@ -68,6 +69,7 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/flow-sandbox
 
 # browser: a display and Chrome. agent: the REPLs. They share files through `workspace`. There
 # is a pair for every browser, so that an agent cannot get at the logins in another one.
+# offline: takes the place of agent if a task may open certain sites only. See the firewall.
 # flow: the server's group. It may open the control sockets, and nobody else may.
 RUN groupadd --gid 10001 flow \
     && groupadd --gid 1100 workspace \
@@ -76,6 +78,7 @@ RUN groupadd --gid 10001 flow \
     && for n in $(seq 15); do \
         useradd --uid $((1200 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/profile" "browser$n" \
         && useradd --uid $((1300 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "agent$n" \
+        && useradd --uid $((1400 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "offline$n" \
         || exit 1; \
     done
 ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies

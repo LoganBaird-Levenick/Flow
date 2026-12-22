@@ -99,7 +99,7 @@ class Kernel:
         self.namespace: dict[str, Any] = {
             "__name__": "__main__",
             "__builtins__": builtins,
-            **build_namespace(self.session, self._emit_image, lambda: self.limit),
+            **build_namespace(self.session, self._emit_image, lambda: self.limit, self.send),
             "__flow_await": self._await,
             "__flow_awaitable": self._awaitable,
             "__flow_cm": self._context_manager,

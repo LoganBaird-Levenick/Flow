@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import secrets
@@ -25,6 +26,9 @@ class Settings:
     max_steps: int = 150
     models: list[ModelConfig] = field(default_factory=list)
     active: str = ""
+    alerts: dict[str, Any] = field(default_factory=dict)  # see alerts.py
+    checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
+    public_port: int = 7860  # where the user reaches it
 
     @property
     def file(self) -> Path:
@@ -39,6 +43,7 @@ class Settings:
             host=env.get("FLOW_HOST", "127.0.0.1"),
             port=int(env.get("FLOW_PORT", "7860")),
             max_steps=int(env.get("FLOW_MAX_STEPS") or 150),
+            public_port=int(env.get("FLOW_PUBLIC_PORT") or env.get("FLOW_PORT") or 7860),
         )
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         if settings.file.exists():
@@ -49,6 +54,8 @@ class Settings:
                 for entry in data.get("models", [])
             ]
             settings.active = data.get("active", "")
+            settings.alerts = data.get("alerts", {})
+            settings.checks = data.get("checks", {})
         settings._add_from_environment()
         return settings
 
@@ -77,7 +84,10 @@ class Settings:
             self.active = self.models[0].id if self.models else ""
 
     def save(self) -> None:
-        data = {"active": self.active, "models": [asdict(m) for m in self.models]}
+        data = {
+            "active": self.active, "models": [asdict(m) for m in self.models],
+            "alerts": self.alerts, "checks": self.checks,
+        }  # fmt: skip
         partial = self.file.with_suffix(".part")
         partial.touch(mode=0o600)
         partial.write_text(json.dumps(data, indent=2))
@@ -134,6 +144,8 @@ class Settings:
         )
         if current:
             self.models[self.models.index(current)] = config
+            if (current.model, current.base_url) != (name, base_url):
+                self.checks.pop(current.id, None)
         else:
             self.models.append(config)
         self.active = self.active or config.id
@@ -142,6 +154,7 @@ class Settings:
 
     def remove_model(self, id: str) -> None:
         self.models = [m for m in self.models if m.id != id]
+        self.checks.pop(id, None)
         if self.active == id:
             self.active = self.models[0].id if self.models else ""
         self.save()
@@ -154,6 +167,7 @@ class Settings:
             data["has_key"] = bool(self.with_key(config).api_key)
             del data["api_key"]
             data["label"] = config.label
+            data["check"] = self.checks.get(config.id)
             models.append(data)
         return {"active": self.active, "models": models}
 
@@ -166,3 +180,7 @@ class Settings:
             path.touch(mode=0o600)
             path.write_text(secrets.token_urlsafe(24))
         return path.read_text().strip()
+
+    def token_for(self, purpose: str) -> str:
+        """A token that is good for one thing only, for programs that need no more."""
+        return hmac.new(self.token().encode(), purpose.encode(), "sha256").hexdigest()[:40]
