@@ -126,6 +126,7 @@ function facts(routine) {
 }
 
 /** A result as a table, a list or a text. */
+const words = (name) => name.replace(/_+/g, " ").trim() || name; // release_date
 export function table(value) {
   const rows = Array.isArray(value) ? value : null;
   const cell = (item) => {
@@ -135,12 +136,12 @@ export function table(value) {
   if (rows?.length && rows.every((row) => row && typeof row === "object" && !Array.isArray(row))) {
     const names = [...new Set(rows.flatMap(Object.keys))];
     return h("div", { className: "md" }, h("div", { className: "scroll" }, h("table", {},
-      h("thead", {}, h("tr", {}, names.map((name) => h("th", {}, name)))),
+      h("thead", {}, h("tr", {}, names.map((name) => h("th", {}, words(name))))),
       h("tbody", {}, rows.slice(0, 100).map((row) => h("tr", {}, names.map((name) => h("td", {}, cell(row[name])))))))),
       rows.length > 100 ? h("p", { className: "hint" }, `and ${rows.length - 100} more`) : null);
   }
   if (rows) return rows.length ? h("div", { className: "md" }, h("ul", {}, rows.slice(0, 100).map((row) => h("li", {}, cell(row))))) : h("p", { className: "hint" }, "Nothing found.");
-  if (value && typeof value === "object") return h("div", { className: "md" }, h("table", {}, h("tbody", {}, Object.entries(value).map(([name, item]) => h("tr", {}, h("th", {}, name), h("td", {}, cell(item)))))));
+  if (value && typeof value === "object") return h("div", { className: "md" }, h("table", {}, h("tbody", {}, Object.entries(value).map(([name, item]) => h("tr", {}, h("th", {}, words(name)), h("td", {}, cell(item)))))));
   return markdown(String(value));
 }
 

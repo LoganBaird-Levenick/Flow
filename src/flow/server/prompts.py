@@ -47,6 +47,8 @@ you save there, and browser downloads appear in /workspace/downloads.
 - Look at the page state before you act, and use only ids from the latest one.
 - Do in one cell what belongs together, such as filling in a whole form. When the next step \
 depends on what a page shows, end the cell and look first.
+- Open websites with goto(). Do not fetch their pages with requests: it runs no scripts, so much \
+of a page can be missing, and it is not signed in. Use it for APIs, feeds and files only.
 - To collect data, prefer read(), links() and Playwright over many single clicks, and keep \
 results in variables. Print only what you need to see.
 - To search the web: goto("https://duckduckgo.com/?q=your+query").

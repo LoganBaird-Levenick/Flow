@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, replace
@@ -39,6 +40,13 @@ STATUS_NOTES = {
     "All variables are gone.",
     "died": "The REPL process ended unexpectedly. All variables are gone.",
 }
+# Small models tend to scrape pages the way it was done before there were scripts in them.
+FETCHES = re.compile(r"\b(requests|httpx2?)\.get\(|\burlopen\(")
+READS_HTML = re.compile(r"BeautifulSoup\(|html\.parser|\blxml\b")
+NOT_THE_BROWSER = (
+    "(This page did not come from the browser. Whatever its scripts add is missing here, and you "
+    "are not signed in. To see it as it is, use goto(url), then read() or the page state.)"
+)
 
 
 def estimate_tokens(messages: Sequence[Message]) -> int:
@@ -108,6 +116,7 @@ class Agent:
         self.measured = 0  # how many history messages that number covers
         self.repl_lost = False  # the REPL restarted and the model does not know yet
         self.recent: list[tuple[str, str]] = []  # latest cells and their output
+        self.hinted = False  # that pages belong into the browser
 
     @property
     def limit(self) -> int:
@@ -445,6 +454,10 @@ class Agent:
             parts.append(note)
         if images and not self.vision:
             parts.append("(The image was shown to the user. You cannot see images; use read().)")
+        scrapes = FETCHES.search(code) and READS_HTML.search(code) and not result.state
+        if scrapes and not self.hinted:
+            self.hinted = True
+            parts.append(NOT_THE_BROWSER)
         self.recent = [*self.recent[-2:], (code, result.output)]
         if len(self.recent) == 3 and len(set(self.recent)) == 1:
             parts.append("You have run this same code three times now. Try something else.")

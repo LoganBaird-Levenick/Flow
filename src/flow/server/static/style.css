@@ -166,7 +166,7 @@ dialog h2 { font-size: 18px; font-weight: 640; letter-spacing: -.01em; } dialog 
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .row > input, .row > textarea { flex: 1; min-width: 120px; } .row.end { justify-content: flex-end; }
 .problem { color: var(--bad); } .success { color: var(--good); }
 pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
-.panel.pad > .md table { width: 100%; margin: 0; } .panel.pad > .md tr:last-child td { border: 0; }
+.panel.pad > .md table { width: 100%; margin: 0; } .panel.pad > .md tbody tr:last-child :is(td, th) { border: 0; }
 .snippet { position: relative; } .snippet pre { padding: 13px 48px 13px 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--code); max-height: 320px; overflow: auto; } .snippet button { position: absolute; top: 5px; right: 5px; }
 
 /* Home */

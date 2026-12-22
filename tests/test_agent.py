@@ -538,3 +538,12 @@ async def test_trying_a_model_makes_a_real_request(flow, first, status, expected
     assert response.status_code == status
     assert response.json().items() >= expected.items()
     assert flow.model.seen
+
+
+async def test_pages_belong_into_the_browser(flow):
+    scrape = "from bs4 import BeautifulSoup\nif 0: BeautifulSoup(requests.get('x').text)"
+    api = "if 0: requests.get('https://api.test').json()"
+    await flow.begin("Look", code(api), code(scrape), code(scrape), say("Done"))
+    await flow.finish()
+    results = [message.text for message in flow.model.seen[-1] if message.role == "tool"]
+    assert ["use goto(url)" in text for text in results] == [False, True, False]
