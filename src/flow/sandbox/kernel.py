@@ -78,6 +78,13 @@ class AwaitTolerant(ast.NodeTransformer):
         return ast.copy_location(ast.With(items=node.items, body=node.body), node)
 
 
+OWN_BROWSER = re.compile(r"sync_playwright|\.launch\(|playwright\W+install|webdriver")
+OWN_BROWSER_HINT = (
+    "Note: Chrome is already open and connected. Do not start another browser. Use goto(url), "
+    "click(id), fill(id, text), read() and the other functions, or the Playwright object `page`."
+)
+
+
 class Kernel:
     def __init__(self, request_fd: int, event_fd: int, cdp_url: str) -> None:
         self.requests = os.fdopen(request_fd, encoding="utf-8")
@@ -251,6 +258,8 @@ class Kernel:
         try:
             self.bridge.call(self.session.begin_cell)
             status = self.run_cell(request["code"])
+            if OWN_BROWSER.search(request["code"]):  # a habit of small models in particular
+                print(OWN_BROWSER_HINT)
             if request.get("observe", True) and status != "interrupted":
                 state = self.describe_browser()
         except KeyboardInterrupt:

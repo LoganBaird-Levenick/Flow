@@ -208,6 +208,7 @@ async def serve() -> None:
             allowed_domains=split_list(setting("ALLOWED_DOMAINS")),
             blocked_domains=split_list(setting("BLOCKED_DOMAINS")),
             proxy=setting("PROXY"),
+            lan=bool(setting("ALLOW_LAN")),
             identity=browser,
         )
     )

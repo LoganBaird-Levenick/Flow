@@ -254,7 +254,7 @@
     } else if (!silent && !hidden) {
       const heading = /^H([1-6])$/.exec(el.tagName);
       if (heading) line += "#".repeat(+heading[1]) + " ";
-      else if (el.tagName === "LI") line += "- ";
+      else if (el.tagName === "LI" && block) line += "- ";
       else if (style.display === "table-cell") suffix = " | ";
     }
 

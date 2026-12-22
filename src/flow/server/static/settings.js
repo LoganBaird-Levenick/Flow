@@ -4,6 +4,7 @@ import { $, api, attempt, h } from "./dom.js";
 const LOCAL = "http://host.docker.internal";
 const PRESETS = [
   { name: "Ollama", provider: "ollama", base_url: `${LOCAL}:11434` },
+  { name: "Ollama, bundled with Flow", provider: "ollama", base_url: "http://ollama:11434" },
   { name: "LM Studio", provider: "openai", base_url: `${LOCAL}:1234/v1` },
   { name: "llama.cpp server", provider: "openai", base_url: `${LOCAL}:8080/v1` },
   { name: "vLLM", provider: "openai", base_url: `${LOCAL}:8000/v1` },
@@ -71,7 +72,9 @@ function showList() {
 }
 
 function showForm(model) {
-  const matching = PRESETS.findIndex((p) => p.provider === model.provider && p.base_url === (model.base_url || ""));
+  let matching = PRESETS.findIndex((p) => p.provider === model.provider && p.base_url === (model.base_url || ""));
+  if (matching < 0 && model.provider === "openai") matching = PRESETS.length - 1; // some other server
+  if (matching < 0) matching = Math.max(0, PRESETS.findIndex((p) => p.provider === model.provider));
   const field = (label, input, hint, wide) => h("label", { className: wide ? "wide" : "" }, label, input, hint ? h("span", { className: "hint" }, hint) : null);
   const option = (value, label, selected) => h("option", { value, selected }, label);
 
@@ -88,7 +91,7 @@ function showForm(model) {
   const tools = choice(model.tools === "auto" ? "" : model.tools, { "": "Automatic", native: "Native tool calls", text: "Plain text (works with every model)" });
   const effort = h("input", { value: model.effort || "", placeholder: "Default", list: "efforts" });
   const status = h("p", { className: "hint", role: "status" });
-  const provider = () => PRESETS[preset.value]?.provider || model.provider || "openai";
+  const provider = () => PRESETS[preset.value].provider;
 
   function apply(p) {
     url.value = p.base_url;
@@ -117,7 +120,7 @@ function showForm(model) {
   const save = async (event) => {
     event.preventDefault();
     status.className = "hint";
-    status.textContent = "Connecting…";
+    status.textContent = "Trying the model. A local one may need a minute to load…";
     try {
       const data = await api("POST", "models", {
         id: model.id, provider: provider(), base_url: url.value, model: name.value, api_key: key.value || null,
@@ -155,6 +158,5 @@ function showForm(model) {
       h("button", { className: "primary" }, "Save and use"),
       h("button", { type: "button", className: "quiet", onclick: showList }, "Back"),
       model.id ? h("button", { type: "button", className: "danger", onclick: remove }, "Remove") : null)));
-  if (matching < 0) preset.value = String(model.provider ? PRESETS.length - 1 : 0);
   if (!model.provider) apply(PRESETS[0]); else load();
 }

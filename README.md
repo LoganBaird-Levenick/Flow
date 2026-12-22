@@ -5,15 +5,15 @@ of your choice carries it out in a real Chrome window that you can watch and tak
 
 ![Flow at work: the live browser on the left, the conversation on the right](docs/screenshot.png)
 
-- **Real Chrome, in a container.** Not a headless copy: the same window for you and the agent, with
-  tabs, downloads and logins that stay between sessions.
+- **Real Chrome, in a container.** Chromium, to be exact, the open-source build. It is not headless:
+  you and the agent share one window, with tabs, downloads and logins that stay between sessions.
 - **A Python REPL instead of a list of tools.** The agent works by writing Python in a persistent,
   sandboxed session. Variables survive between steps, so it can loop over pages, clean up data with
   pandas, plot it and save files, in one go rather than click by click.
 - **Any model.** Local ones through Ollama, LM Studio, llama.cpp, vLLM or anything else that speaks
   the OpenAI protocol, or a cloud provider. Models without tool calling or vision work too.
-- **On your device.** No account and no telemetry. With a local model, nothing leaves your machine
-  except the visits to the websites themselves.
+- **On your device.** No account, and Flow has no telemetry. With a local model, the only traffic is
+  to the websites themselves, and to Google for the safety lists and components that Chrome updates.
 - **You stay in charge.** Take over the mouse, correct the agent while it works, have it ask before
   every step, or run your own code in its session.
 

@@ -160,6 +160,12 @@ async def test_openai_capabilities_from_llama_cpp():
     assert capabilities.context_window == 32768 and capabilities.vision
 
 
+def test_openai_address_without_a_path():
+    for given in ("http://localhost:8000", "http://localhost:8000/", "http://localhost:8000/v1/"):
+        model = OpenAICompatible(ModelConfig("x", "openai", "m", base_url=given))
+        assert model.base_url == "http://localhost:8000/v1"
+
+
 async def test_openai_capabilities_from_model_list_and_overrides():
     listing = {"data": [{"id": "other", "context_length": 1}, {"id": "m", "max_model_len": 8192}]}
     server = Server({"/v1/models": lambda _: httpx.Response(200, json=listing)})

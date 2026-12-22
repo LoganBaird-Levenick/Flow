@@ -70,8 +70,11 @@ Give links to the sources of facts you found."""
 PYTHON = Tool(
     name="python",
     description=(
-        "Run Python in the persistent REPL. Returns what the code printed, the value of the "
-        "last expression, and the new page state if the browser was used."
+        "Run Python in the persistent REPL. It is connected to the open Chrome window: "
+        "goto(url), click(id), fill(id, text), read(), links(), screenshot(), `page` and the "
+        "others are ready to use, so never import Playwright or launch a browser. Returns what "
+        "the code printed, the value of the last expression, and the new page state if the "
+        "browser was used."
     ),
     parameters={
         "type": "object",

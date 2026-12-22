@@ -395,6 +395,16 @@ async def test_only_the_token_opens_the_door(flow):
     assert (await stranger.get("/api/sessions", headers=bearer)).status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [("http://localhost", 200), ("http://localhost:3000", 401), ("null", 401)],
+)
+async def test_other_web_apps_on_localhost_are_kept_out(flow, origin, status):
+    """Browsers send them the same cookies, whatever their port."""
+    response = await flow.http.get("/api/sessions", headers={"Origin": origin})
+    assert response.status_code == status
+
+
 async def test_keys_never_leave_the_server(flow):
     body = {"provider": "openai", "model": "m", "base_url": "https://a.test/v1", "api_key": "sk-1"}
     created = (await flow.http.post("/api/models", json=body)).json()
@@ -425,3 +435,19 @@ def test_environment_model(tmp_path, monkeypatch):
     monkeypatch.setenv("FLOW_CONTEXT_WINDOW", "8192")
     model = Settings.load().model
     assert (model.provider, model.model, model.context_window) == ("ollama", "qwen3:8b", 8192)
+
+
+@pytest.mark.parametrize(
+    ("first", "status", "expected"),
+    [
+        (say("ready"), 200, {"context_window": 100_000, "vision": False, "tools": True}),
+        (ModelError("no tools", tools_unsupported=True), 200, {"tools": False}),
+        (ModelError("The key is wrong."), 502, {"error": "The key is wrong."}),
+    ],
+)
+async def test_trying_a_model_makes_a_real_request(flow, first, status, expected):
+    flow.model = Script(first)
+    response = await flow.http.post("/api/models/x/test")
+    assert response.status_code == status
+    assert response.json().items() >= expected.items()
+    assert flow.model.seen

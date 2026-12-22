@@ -12,6 +12,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2 as httpx
 
@@ -48,6 +49,8 @@ class OpenAICompatible:
     ) -> None:
         self.config = config
         self.base_url = (config.base_url or DEFAULT_BASE_URL).rstrip("/")
+        if not urlsplit(self.base_url).path:  # http://localhost:8000: a common slip
+            self.base_url += "/v1"
         headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
         self.http = httpx.AsyncClient(headers=headers, timeout=TIMEOUT, transport=transport)
         self._capabilities: Capabilities | None = None

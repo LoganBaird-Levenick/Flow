@@ -9,8 +9,10 @@ import json
 import logging
 import mimetypes
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
@@ -30,10 +32,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import models
+from . import models, prompts
 from .agent import Agent
 from .config import Settings
-from .models import ChatModel, ModelConfig, ModelError
+from .models import ChatModel, Message, ModelConfig, ModelError
 from .sandbox import Sandbox, SandboxError
 from .sessions import Session, SessionStore
 
@@ -64,6 +66,7 @@ class Guard:
 
     The server listens on localhost, where any web page can send requests to it. The token
     sits in a SameSite=Strict cookie, so requests that other sites cause do not carry it.
+    To the browser, all ports of localhost are the same site, hence the look at the origin.
     """
 
     def __init__(self, app: ASGIApp, token: str) -> None:
@@ -71,6 +74,9 @@ class Guard:
         self.token = token
 
     def _allowed(self, connection: HTTPConnection) -> bool:
+        origin = connection.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != connection.headers.get("host"):
+            return False
         given = connection.cookies.get(COOKIE, "")
         header = connection.headers.get("authorization", "")
         if header.startswith("Bearer "):
@@ -147,6 +153,7 @@ class Server:
                 message = "\n\n".join(session.inbox)
                 session.inbox.clear()
 
+        session.set_status("running")  # already true for whoever asks before the task runs
         session.task = asyncio.create_task(work(), name=f"agent-{session.id}")
 
     def _session(self, request: Request) -> Session:
@@ -189,7 +196,7 @@ class Server:
         return JSONResponse(self.settings.public())
 
     async def test_model(self, request: Request) -> JSONResponse:
-        """Connect to a model and report what it can do."""
+        """Have a model say something, and report what it can do."""
         id = request.path_params["id"]
         config = next((m for m in self.settings.models if m.id == id), None)
         if config is None:
@@ -197,6 +204,18 @@ class Server:
         model = await self.connect(self.settings.with_key(config))
         try:
             capabilities = await model.capabilities()
+            # Only a real request shows whether the address, the key and the name are right.
+            hello = [Message("user", "Reply with the word ready.")]
+            try:
+                async with contextlib.aclosing(
+                    model.stream("This is a connection test.", hello, prompts.TOOLS)
+                ) as reply:
+                    async for _ in reply:
+                        break
+            except ModelError as error:
+                if not error.tools_unsupported:
+                    raise
+                capabilities = replace(capabilities, tools=False)
         finally:
             await model.close()
         return JSONResponse(vars(capabilities))

@@ -47,6 +47,7 @@ class DesktopConfig:
     allowed_domains: tuple[str, ...] = ()
     blocked_domains: tuple[str, ...] = ()
     proxy: str = ""
+    lan: bool = False
     identity: Identity = field(default_factory=Identity)
 
     @property
@@ -61,7 +62,10 @@ def chrome_policy(config: DesktopConfig) -> dict[str, Any]:
         "DownloadDirectory": str(config.workspace / "downloads"),
         "PromptForDownloadLocation": False,
         # Keep the browser quiet, both on screen and on the network.
+        "AutofillAddressEnabled": False,
+        "AutofillCreditCardEnabled": False,
         "BackgroundModeEnabled": False,
+        "BookmarkBarEnabled": False,
         "BrowserSignin": 0,
         "DefaultBrowserSettingEnabled": False,
         "DefaultGeolocationSetting": 2,
@@ -71,6 +75,10 @@ def chrome_policy(config: DesktopConfig) -> dict[str, Any]:
         "PasswordManagerEnabled": False,
         "PromotionsEnabled": False,
         "SearchSuggestEnabled": False,
+        "ShowHomeButton": False,
+        # Agents do try to click past certificate warnings. Devices at home often have
+        # certificates of their own, so it stays possible where those can be reached.
+        "SSLErrorOverrideAllowed": config.lan,
         "SyncDisabled": True,
         "TranslateEnabled": False,
         "UrlKeyedAnonymizedDataCollectionEnabled": False,
@@ -246,7 +254,7 @@ class Desktop:
             log.error("the display server did not come up")
         if shutil.which("openbox"):
             service("window-manager", lambda: ["openbox", "--config-file", OPENBOX_CONFIG])
-        service("chrome", lambda: chrome_command(config, self.sandboxed), self._clean_profile)
+        service("chrome", lambda: chrome_command(config, self.sandboxed), self._prepare_profile)
 
         async def chrome_is_up() -> bool:
             return await self.version() is not None
@@ -284,10 +292,19 @@ class Desktop:
             path.unlink(missing_ok=True)
         self.config.vnc_socket.unlink(missing_ok=True)
 
-    def _clean_profile(self) -> None:
+    def _prepare_profile(self) -> None:
         # Left behind when a container is killed; they name a host that no longer exists.
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
             (self.config.profile_dir / name).unlink(missing_ok=True)
+        folder = self.config.profile_dir / "Default"
+        with contextlib.suppress(FileExistsError):
+            folder.mkdir(mode=0o700)  # succeeds only for a new profile
+            # No window buttons: without a task bar, a minimized window would be gone.
+            preferences = folder / "Preferences"
+            preferences.write_text(json.dumps({"browser": {"custom_chrome_frame": False}}))
+            if self.config.identity.uid is not None:
+                for path in (folder, preferences):
+                    os.chown(path, self.config.identity.uid, self.config.identity.gid or -1)
 
     async def _choose_sandbox(self) -> bool:
         """Chrome's own sandbox needs user namespaces, which some hosts forbid."""

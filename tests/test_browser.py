@@ -201,6 +201,15 @@ for _ in range(4):
     assert result["output"].count("Second") == 4
 
 
+async def test_starting_another_browser_gets_a_hint(pool):
+    code = """
+from playwright.sync_api import sync_playwright
+sync_playwright().start().chromium.launch()
+"""
+    result = await run(pool, code)
+    assert result["status"] == "error" and "Chrome is already open" in result["output"]
+
+
 async def test_page_that_redirects_by_script(pool, site):
     result = await run(pool, f"goto('{site}/redirect.html')")
     assert result["status"] == "ok", result["output"]

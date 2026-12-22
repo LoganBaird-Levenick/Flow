@@ -59,7 +59,7 @@ button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; s
 .screen { flex: 1; min-height: 0; border-radius: 8px; overflow: hidden; }
 .screen > div { background: none !important; }
 .screen canvas { border-radius: 6px; box-shadow: 0 1px 3px #0003, 0 8px 30px #0002; }
-.screen.locked canvas { outline: 2px solid var(--accent); outline-offset: -2px; }
+.screen.locked canvas { outline: 2px solid var(--accent) !important; outline-offset: -2px; } /* noVNC sets it inline */
 .screen-note { position: absolute; inset: auto 0 50%; margin: 0 auto; width: fit-content; max-width: 46ch; padding: 10px 16px; border-radius: var(--radius); background: var(--raised); box-shadow: 0 4px 20px #0002; text-align: center; }
 
 .log { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 8px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
@@ -161,6 +161,7 @@ dialog::backdrop { background: #0006; }
 .dialog-body h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .model { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); margin-bottom: 6px; }
 .model input { accent-color: var(--accent); } .model > label { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.model > span { flex: 1; } .dialog-body p { margin-top: 0; }
 .model small, .hint { color: var(--muted); font-size: 12.5px; } .model span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .model small { display: block; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .fields label { display: grid; gap: 4px; font-size: 13px; align-content: start; } .fields .wide { grid-column: 1 / -1; }

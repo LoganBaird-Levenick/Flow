@@ -26,7 +26,8 @@ only the control process and the display server in the sandbox can open. Keys ar
 plain text in the `data` volume, readable only for the server's user, and never sent to the page.
 
 **The user interface.** It listens on `127.0.0.1` only and needs a token, which is kept in a
-`SameSite=Strict` cookie, so other websites you visit cannot use it. A strict content security
+`SameSite=Strict` cookie, so other websites you visit cannot use it. Requests from other programs'
+pages on `localhost` are refused as well. A strict content security
 policy and a renderer without HTML make sure that what a model writes cannot run scripts or load
 images, which could carry data away.
 
@@ -49,6 +50,10 @@ settings below reduce this, but do not rule it out.
 to a folder of yours, share only what it may lose. Be as careful with files it made as with any
 download.
 
+**What Chrome tells Google.** Usage reports, sign-in, sync and search suggestions are switched off.
+Chrome still downloads its components, certificate lists and Safe Browsing lists from Google, because
+they protect you.
+
 **What you send to a model provider.** With a cloud model, page contents, files the agent reads and
 screenshots go to the provider.
 
@@ -67,7 +72,8 @@ In `.env`:
 
 And in the other direction, `FLOW_ALLOW_LAN=192.168.1.20` lets the sandbox reach single addresses or
 ranges of your network, for example to work with a device's web interface. `all` turns this
-protection off.
+protection off. Either also makes it possible to click past certificate warnings, because such devices
+often have certificates of their own. Without it, Chrome refuses, whoever clicks.
 
 ## Chrome's own sandbox
 
