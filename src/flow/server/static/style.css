@@ -304,7 +304,7 @@ summary.hint { cursor: pointer; margin-bottom: 12px; } .steps { display: grid; g
   .veil { position: fixed; inset: 0; z-index: 11; background: #06100e73; } .menu-open .veil { display: block; }
   .sidebar nav > a, .sidebar nav > button, .side-end > a { min-height: 42px; } .sidebar kbd { display: none; } .latest a { min-height: 38px !important; }
   .page.task { grid-template-columns: minmax(0, 1fr); grid-template-rows: 44% 56%; } .side { border-left: 0; border-top: 1px solid var(--line); } .desk { padding: 8px; }
-  .bar { flex-wrap: wrap; gap: 6px 10px; padding: 7px 12px; min-height: 0; } .stage .bar h1 { flex: 1 1 100%; } .controls .narrow-off { display: none; } .side .bar:has(h2:only-child) { display: none; }
+  .bar { flex-wrap: wrap; gap: 6px 10px; padding: 7px 12px; min-height: 0; } .stage .bar h1 { flex: 1 1 100%; } .side .bar:has(h2:only-child) { display: none; }
   .home .column { padding-top: 8px; } .fleet { padding-right: 14px; } .fleet p { min-height: 44px; padding-right: 150px; } .chip { max-width: 170px; } .fields, .panel.fields { grid-template-columns: minmax(0, 1fr); } .facts-list div { grid-template-columns: 1fr; gap: 0; } .files .when { display: none; }
   .task-row .mosaic { width: 84px; } .task-row .task-card-text { padding: 8px 10px; } .toasts { left: 12px; right: 12px; bottom: 12px; justify-items: stretch; } .callout { flex-wrap: wrap; } .callout p { flex-basis: 70%; }
 }

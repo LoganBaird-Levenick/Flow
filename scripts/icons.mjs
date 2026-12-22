@@ -5,14 +5,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const NAMES = `
-app-window arrow-left arrow-up bell bell-ring book-open bookmark briefcase-business calendar-clock camera
-check chevron-down chevron-right circle-check circle-exclamation-point circle-question-mark circle-x clipboard-paste clock cloud
-cookie copy cpu download ellipsis external-link eye eye-off file file-code file-spreadsheet file-text folder gauge
-globe hand house image inbox key-round keyboard languages layout-grid link list-checks loader-circle
-lock log-in log-out mail menu message-square monitor moon mouse-pointer-click newspaper palette panel-left
-paperclip pause pencil play plug plus puzzle receipt repeat rotate-cw scale search server settings shield-check
-shield-off smartphone square sun table-2 tag terminal text-cursor-input trash undo-2 upload user-round users
-webhook x zoom-in
+app-window arrow-left arrow-up bell bell-ring book-open bookmark briefcase-business check chevron-down
+chevron-right circle-check circle-exclamation-point circle-question-mark circle-x clipboard-paste clock
+cloud cookie copy cpu download ellipsis eye eye-off file file-code file-spreadsheet file-text folder
+gauge globe hand house image inbox key-round layout-grid list-checks loader-circle lock log-out mail menu
+message-square monitor moon newspaper palette panel-left paperclip pause pencil play plug plus puzzle
+receipt repeat scale search server settings shield-check shield-off smartphone square sun table-2 tag
+terminal trash upload user-round users webhook x
 `.trim().split(/\s+/);
 
 const folder = process.argv[2];

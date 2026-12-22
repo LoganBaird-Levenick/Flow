@@ -9,7 +9,7 @@ export const APPROVALS = [
 ];
 export const approvalPicker = (value, onchange) => picker({ label: "When Flow asks you", options: APPROVALS, value, onchange });
 
-export const LOGINS = [
+const LOGINS = [
   { value: true, icon: "user-round", short: "With my logins", label: "With my logins", hint: "Sites where you are signed in, and saved logins" },
   { value: false, icon: "globe", short: "Without logins", label: "Without logins", hint: "In a clean browser that no site knows" },
 ];

@@ -4,7 +4,7 @@ import { $, api, attempt, button, copy, dropZone, h, icon, toast } from "./dom.j
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What an import has done, in words. */
-export function importWords(result) {
+function importWords(result) {
   const parts = [];
   if (result.passwords) {
     const { added, updated, skipped } = result.passwords;
@@ -50,4 +50,4 @@ export const showBring = attempt(async (box) => {
       h("p", {}, "Extensions cannot read saved passwords. Export them from your browser or password manager instead: in Chrome, under Google Password Manager, Settings, Export passwords."), zone)));
 });
 
-export const bringing = () => $("import-code");
+const bringing = () => $("import-code");
