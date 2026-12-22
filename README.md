@@ -117,7 +117,7 @@ orders that are hidden in a page. Measured so far, on four CPU cores without a g
 
 | Model | Right | |
 |---|---|---|
-| Qwen3.5 4B | 8 of 10 | One wrong sum, and one task ran out of time (7 minutes) |
+| Qwen3.5 4B | 8 of 10, twice | Not always the same ones. Of four misses, three ran out of time (7 minutes) |
 | Qwen3 1.7B | 1 of the first 6 | Then stopped. Too small for this |
 
 ## Several browsers
