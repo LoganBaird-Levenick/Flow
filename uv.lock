@@ -525,6 +525,7 @@ sandbox = [
     { name = "pypdf" },
     { name = "pyseccomp" },
     { name = "requests" },
+    { name = "tzdata" },
 ]
 server = [
     { name = "anthropic" },
@@ -558,6 +559,7 @@ requires-dist = [
     { name = "pyseccomp", marker = "extra == 'sandbox'", specifier = ">=0.1.2" },
     { name = "requests", marker = "extra == 'sandbox'" },
     { name = "starlette", specifier = ">=1.0" },
+    { name = "tzdata", marker = "extra == 'sandbox'" },
     { name = "tzdata", marker = "extra == 'server'" },
     { name = "uvicorn", specifier = ">=0.40" },
     { name = "websockets", specifier = ">=15" },
