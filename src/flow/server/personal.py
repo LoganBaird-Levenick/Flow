@@ -145,7 +145,7 @@ class Personal:
             if isinstance(bookmarks, dict):
                 result["bookmarks"] = {"added": saved["bookmarks_added"]}
             if isinstance(settings, dict):
-                result["settings"] = sorted(settings)
+                result["settings"] = sorted(name for name in settings if name in saved)
         if cookies:
             result["cookies"] = await sandbox.add_cookies(cookies)
         return result

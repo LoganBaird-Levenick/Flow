@@ -4,17 +4,25 @@ An open-source agentic browser that runs on your own machine. Say what you want 
 many browsers to use. An AI model of your choice does the work in real Chrome windows that you can
 watch and take over at any time.
 
-![The start page: a text box for the task, and a row of small windows to choose the number of browsers](docs/home.png)
+![The start page: a text box for the task, with chips for the model, logins, approval, sites and repetition below it](docs/home.png)
 
-![A task with three browsers side by side, and the plan next to them](docs/screenshot.png)
+![A task that waits: the agent wants to press "Buy now", and the user is asked first](docs/screenshot.png)
+
+![A routine: the latest result as a table, what has changed, and the runs so far](docs/routine.png)
 
 - **One browser or a whole team.** With several browsers, the agent splits the task into parts,
   helpers work on them at the same time, and the results are put together into one answer. You can
   also run several tasks next to each other.
 - **Real Chrome, in a container.** Chromium, to be exact, the open-source build. It is not headless:
   you see what the agent sees, live, and can click and type in the same window.
-- **Your logins, if you want.** Sign in to a site once under **Browser**, and choose for each task
-  whether it may use your logins.
+- **Your browser, brought over.** An extension copies the logins, bookmarks and settings that you
+  choose from your Chrome, Edge or Brave. Or save passwords in Flow: it signs in for the agent,
+  which never gets to see them. You choose for each task whether it may use your logins.
+- **Routines.** Let a task repeat, every hour or every Monday at eight. The agent writes a script the
+  first time. After that the script runs by itself, in seconds and without a model, and the agent
+  comes back only to repair it. You hear about it when something has changed.
+- **It asks before it matters.** Clicks that buy, send, publish or delete wait for you, no matter
+  what the model thinks. You can also have it ask at each step, or limit a task to certain sites.
 - **A Python REPL instead of a list of tools.** The agent works by writing Python in a persistent,
   sandboxed session. Variables survive between steps, so it can loop over pages, clean up data with
   pandas, plot it and save files, in one go rather than click by click.
@@ -22,8 +30,10 @@ watch and take over at any time.
   the OpenAI protocol, or a cloud provider. Models without tool calling or vision work too.
 - **On your device.** No account, and Flow has no telemetry. With a local model, the only traffic is
   to the websites themselves, and to Google for the safety lists and components that Chrome updates.
-- **You stay in charge.** Take over the mouse, correct the agent while it works, have it ask before
-  every step, or run your own code in its session.
+  Alerts to your phone or mailbox go through the service that you set up for them.
+- **For other agents too.** Flow speaks MCP, so Claude Code and other programs can use its browsers.
+- **You stay in charge.** Take over the mouse, correct the agent while it works, or run your own code
+  in its session.
 
 ## Quick start
 
@@ -41,16 +51,54 @@ git clone https://github.com/LoganBaird-Levenick/Flow.git && cd Flow
 The first start builds the images, which takes a few minutes. Then open the link it prints and
 choose a model. The link contains an access token; `./flow url` prints it again.
 
+## Your browser, your logins
+
+A task **With my logins** works in a browser that is signed in where you are. There are three ways to
+get there, all under **Browser** and **Logins**:
+
+- **Bring them over.** The extension in the folder `extension` copies what you select from Chrome,
+  Edge, Brave or another browser built on Chromium: the cookies of single sites, bookmarks, and
+  languages, time zone, zoom and theme. Open `chrome://extensions`, switch on developer mode, choose
+  **Load unpacked**, select the folder, and paste the code that Flow shows under **Browser → Bring
+  over**. From Firefox and Safari, export bookmarks and passwords and drop the files there.
+- **Save a user name and password.** When the agent meets a login page, it asks Flow to sign in.
+  Flow types the password into the page itself, only on the site it belongs to, and while no code of
+  the agent runs. If the site wants a code, Flow works it out when you saved the key for it, or asks
+  you. Exports of Chrome, Edge, Firefox, Safari, Bitwarden and 1Password can be imported.
+- **Sign in yourself** in the window under **Browser**, once. It stays signed in.
+
+Some sites tie a login to one device, or ask for a new one when the address changes. There, sign in
+yourself. Flow does not solve CAPTCHAs; it stops and asks you.
+
+**Browser → Settings** holds languages, time zone, zoom, theme, search engine and more. They apply to
+every browser that Flow opens.
+
+## Routines
+
+Change **Once** below the text box to a schedule, or choose **Make this a routine** in the menu of a
+finished task. The agent does the task once and saves a script that repeats it. From then on:
+
+- The script runs on schedule, without a model: quick, free, and the same way each time.
+- If a site has changed and the script fails or finds nothing, the agent does the task by hand and
+  repairs the script.
+- Flow compares the result with the last one and tells you what is new. Choose whether you want to
+  hear about every run, about changes, about a condition such as "below 300 euros", or only about
+  problems.
+
+Messages reach you as notifications of your browser, on your phone through [ntfy](https://ntfy.sh),
+by email or at a webhook. Set that up under **Settings → Alerts**. Routines run while Flow runs. One
+that was missed because the computer was off runs once afterwards.
+
 ## Models
 
-Flow finds model servers that run on your machine and offers them under **Models**. Cloud providers
+Flow finds model servers that run on your machine and offers them under **Settings → Models**. Cloud providers
 need an API key there, or in `.env`. Each task can use a different model.
 
 | Where | How |
 |---|---|
 | Ollama, bundled | `./flow up --ollama`, then `./flow pull qwen3-vl:8b`. Add `--gpu` for NVIDIA. |
 | Ollama, LM Studio, llama.cpp, vLLM on this machine | Start it so that it accepts connections from Docker, see below. |
-| Anthropic, OpenAI, Gemini, OpenRouter, Mistral, Groq, DeepSeek | Choose it under **Models** and enter a key. |
+| Anthropic, OpenAI, Gemini, OpenRouter, Mistral, Groq, DeepSeek | Choose it under **Settings → Models** and enter a key. |
 | Anything else with an OpenAI-compatible API | "Other OpenAI-compatible server" and its address. |
 
 On macOS and Windows, Docker can reach local servers as they are. On Linux they have to listen on
@@ -59,8 +107,18 @@ more than `127.0.0.1`, for example `OLLAMA_HOST=0.0.0.0 ollama serve` or
 
 **Which model?** Browsing takes many steps, and each one has to be right. Large models are clearly
 better at it. Among local ones, take the largest that fits your memory with a context window of at
-least 16,000 tokens, better 32,000 or more; models trained for tool use do best. Seeing images
-helps but is not required, because Flow describes pages as text.
+least 16,000 tokens, better 32,000 or more; models trained for tool use do best. For Ollama, Flow
+suggests one of those you have. Seeing images helps but is not required, because Flow describes
+pages as text.
+
+**Try it.** **Settings → Models → Check** gives a model ten small tasks with known answers, on pages
+that Flow serves itself: read a table, go through several pages, fill in a form, and not be fooled by
+orders that are hidden in a page. Measured so far, on four CPU cores without a graphics card:
+
+| Model | Right | |
+|---|---|---|
+| Qwen3.5 4B | 8 of 10 | One wrong sum, and one task ran out of time (7 minutes) |
+| Qwen3 1.7B | 1 of the first 6 | Then stopped. Too small for this |
 
 ## Several browsers
 
@@ -88,6 +146,12 @@ split runs in one browser, however many you allow.
 
 The answer goes to stdout and the progress to stderr, so it fits into scripts. `./flow run --help`
 lists the options, and `./flow status` checks the browser, the firewall and the model.
+
+## From other programs
+
+Flow is an [MCP](https://modelcontextprotocol.io) server. **Settings → Other programs** shows the
+command for Claude Code and the configuration for others. A program can hand over a whole task and
+wait for the answer, or run Python in a browser itself. The key it gets opens nothing but that.
 
 ## How it works
 
@@ -128,8 +192,10 @@ Flow limits what can go wrong, but **no model resists every such attempt**. What
 and do in its Chrome, a hostile page may be able to make it do. So:
 
 - Choose **Without logins** for tasks that do not need them, above all on sites you do not know.
-- Log in only to the accounts that your tasks need, and prefer separate ones.
-- Turn on **Approve each step** for anything delicate.
+- Bring over only the logins that your tasks need, and prefer separate accounts.
+- Name the **Sites** a task may open, if you know them.
+- Flow holds back clicks that buy, send, publish or delete until you agree. This stops mistakes. It
+  does not stop code that goes round the buttons, so choose **At each step** for anything delicate.
 - With a cloud model, the content of the pages goes to that provider.
 
 [docs/security.md](docs/security.md) explains what is protected, how, and what is not.
@@ -150,6 +216,6 @@ again. `./flow reset` deletes everything.
 ## License
 
 [MIT](LICENSE). The interface uses the typeface
-[Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) (SIL Open Font License). The
-images also contain Chromium, noVNC (MPL-2.0), TigerVNC, Openbox and other software under their own
+[Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) (SIL Open Font License) and the
+icons of [Lucide](https://lucide.dev) (ISC). The images also contain Chromium, noVNC (MPL-2.0), TigerVNC, Openbox and other software under their own
 licenses.

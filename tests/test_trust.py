@@ -166,7 +166,7 @@ async def test_files_say_what_they_are(flow, monkeypatch):  # noqa: F811
 
     async def change_settings(values):
         seen.update(values)
-        return {"bookmarks_added": 1}
+        return {**values, "bookmarks_added": 1}
 
     async def add_cookies(cookies):
         seen["cookies"] = cookies
