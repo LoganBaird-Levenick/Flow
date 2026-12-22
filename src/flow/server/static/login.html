@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in to Flow</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="door">
+  <main>
+    <img src="/static/icon.svg" alt="" width="52" height="52">
+    <h1>Sign in to Flow</h1>
+    <p class="callout" role="alert" {no_trouble}>{trouble}</p>
+
+    <form method="post" action="/login" {first}>
+      <p>This Flow is new and does not belong to anybody yet.</p>
+      <button class="primary" name="first" value="yes">Make it mine</button>
+    </form>
+
+    <form method="post" action="/login" {not_first}>
+      <label class="field"><span class="label">Code or access key</span>
+        <input name="code" value="{code}" required autofocus autocomplete="one-time-code" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <button class="primary">Sign in</button>
+    </form>
+
+    <div class="hint" {not_first}>
+      <p>Where to get a code:</p>
+      <ul>
+        <li>On a device that is signed in, under <b>Settings → Devices</b>.</li>
+        <li>On the computer that runs Flow, with <code>./flow phone</code>. There, <code>./flow url</code> prints a link that signs you in as well.</li>
+      </ul>
+    </div>
+  </main>
+</body>
+</html>

@@ -80,6 +80,16 @@ def test_routines_and_imports(client, capsys, monkeypatch):
     assert capsys.readouterr().out == "passwords: 2 added, 0 updated, 1 skipped\n"
 
 
+def test_a_code_for_the_phone(client, capsys):
+    made = {"address": "https://pc.test", "code": "ABCD-EFGH", "rows": ["101", "010", "111"]}
+    client.answers = {"devices/invitation": [made]}
+    assert cli.main(["phone", "pc.test"]) == 0
+    assert client.calls[0][2] == {"address": "pc.test"}
+    out = capsys.readouterr().out
+    assert out.splitlines()[1:3] == ["  ▀▄▀  ", "  ▀▀▀  "]  # two rows of dots to a line
+    assert "https://pc.test" in out and "ABCD-EFGH" in out
+
+
 def test_checks(client, capsys, monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _: None)
     models = {"models": [{"id": "m", "label": "Model"}]}

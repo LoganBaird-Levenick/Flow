@@ -6,7 +6,7 @@ import json
 import httpx2 as httpx
 import pytest
 
-from flow.server.app import COOKIE
+from flow.server.access import COOKIE
 from flow.server.models import Message, Reply, ToolCall
 from flow.server.models.text_tools import parse
 

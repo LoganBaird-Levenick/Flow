@@ -5,12 +5,13 @@
 ```
 src/flow/
   server/          the control plane, runs in the `server` container
-    app.py         web server: API, event streams, access control, VNC relay
+    app.py         web server: API, event streams, VNC relay
+    access.py      the door: who gets in; devices.py: their keys, and codes for new ones
     agent.py       the agent loop
     team.py        splits a task: helpers for its parts, and their reports
     fleet.py       which task works in which browser
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
-    alerts.py      tells the user, by ntfy, email or webhook
+    alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
     vault.py       saved passwords
     cipher.py      encrypts passwords and keys before they are written to the disk
     choices.py     what can be chosen for a task, and how each choice is checked
@@ -29,6 +30,7 @@ src/flow/
       controls.js    menus, dialogs, fields; icons.js: made by scripts/icons.mjs
       chat.js        a conversation, from its stream of events
       windows.js     live pictures of browsers
+      sw.js          shows alerts when Flow is not open
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket
     desktop.py     the browsers: starts, supervises and removes Xvnc, Openbox and Chrome
@@ -45,6 +47,7 @@ src/flow/
 docker/            Dockerfile, entrypoint with the firewall, seccomp profile
 extension/         copies logins, bookmarks and settings from the user's browser into Flow
 scripts/icons.mjs  picks the icons that the interface uses from Lucide
+scripts/app_icons.py   draws the icons for the home screen
 flow               starts and stops everything, on the user's computer
 install.sh         fetches what is needed for that, without the source
 server.json        the entry for the public list of MCP servers

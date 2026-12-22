@@ -10,14 +10,16 @@ import uuid
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .cipher import Cipher
 from .models import PROVIDERS, ModelConfig
+from .problems import Problem
 
 KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
-KEPT = ("active", "alerts", "checks", "keep_days")
+KEPT = ("active", "address", "alerts", "checks", "keep_days")
 
 
 @dataclass
@@ -29,6 +31,7 @@ class Settings:
     max_steps: int = 150
     models: list[ModelConfig] = field(default_factory=list)
     active: str = ""
+    address: str = ""  # where other devices open Flow, for example https://my-pc.tail1234.ts.net
     alerts: dict[str, Any] = field(default_factory=dict)  # see alerts.py
     checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
     keep_days: int = 0  # finished tasks are deleted after this time. 0: never
@@ -73,6 +76,16 @@ class Settings:
         for name in KEPT:
             if name in data:
                 setattr(self, name, data[name])
+        self.address = self.address or self.alerts.pop("address", "")  # where it used to be
+
+    def set_address(self, text: str) -> None:
+        """Where other devices open Flow. Empty: nowhere, only this computer does."""
+        text = text.strip()
+        parts = urlsplit(text if "://" in text or not text else f"https://{text}")
+        if text and (parts.scheme not in ("http", "https") or not parts.hostname):
+            raise Problem("Enter an address like https://my-pc.tail1234.ts.net.")
+        self.address = f"{parts.scheme}://{parts.netloc}" if text else ""
+        self.save()
 
     def export(self) -> dict[str, Any]:
         """Everything that is set here, with the secrets in plain text."""

@@ -1,15 +1,16 @@
 // Settings: models, how the user is told, what other programs can use, and this installation.
 import { actions, dialog, field, select, toggle } from "./controls.js";
-import { $, api, attempt, button, copy, h, icon, recall, remember, toast } from "./dom.js";
+import { alertItem, showDevices } from "./devices.js";
+import { $, api, attempt, button, copy, h, icon, toast } from "./dom.js";
 import { showInstallation } from "./installation.js";
 import { showModels } from "./models.js";
 
-const TABS = [["models", "Models", "cpu"], ["alerts", "Alerts", "bell"], ["programs", "Other programs", "plug"], ["system", "This installation", "server"]];
+const TABS = [["models", "Models", "cpu"], ["alerts", "Alerts", "bell"], ["devices", "Devices", "smartphone"], ["programs", "Other programs", "plug"], ["system", "This installation", "server"]];
 
 export function showSettings(tab, state) {
   tab = TABS.some(([name]) => name === tab) ? tab : "models";
   $("settings-tabs").replaceChildren(...TABS.map(([name, text, picture]) => h("a", { href: `#/settings/${name}`, "aria-current": name === tab ? "page" : null }, icon(picture), text)));
-  ({ models: () => showModels(state), alerts: showAlerts, programs: showPrograms, system: () => showInstallation(render, state) })[tab]();
+  ({ models: () => showModels(state), alerts: showAlerts, devices: () => showDevices(render), programs: showPrograms, system: () => showInstallation(render, state) })[tab]();
 }
 
 const render = (...sections) => $("settings").replaceChildren(...sections.flat().filter(Boolean));
@@ -25,21 +26,18 @@ const CHANNELS = {
 const showAlerts = attempt(async () => {
   const now = await api("GET", "alerts");
   const known = Object.fromEntries(now.channels.map((channel) => [channel.kind, channel]));
-  const address = h("input", { type: "url", value: now.address, placeholder: location.origin, onchange: attempt(async () => { await api("PUT", "alerts", { address: address.value }); toast("Saved"); }) });
   render(
     h("section", { className: "block" }, h("h2", {}, "How Flow reaches you"),
       h("p", {}, "When you are not looking at Flow. Routines tell you about changes this way too."),
       now.failure ? h("div", { className: "callout" }, icon("circle-exclamation-point"), h("p", {}, `The last message did not get through. ${now.failure}`)) : null,
       h("div", { className: "panel" },
-        h("div", { className: "item" }, icon("monitor"), h("span", {}, h("strong", {}, "This browser"), h("small", {}, "While Flow is open in a tab")), desktopSwitch()),
+        alertItem(),
         Object.entries(CHANNELS).map(([kind, channel]) => channelItem(kind, channel, known[kind])))),
     h("section", { className: "block" }, h("h2", {}, "When"),
       h("div", { className: "panel pad" },
         toggle("When a task needs you", now.events.question, (on) => tellAbout({ question: on }), "A question, or a click that you have to allow. After 20 seconds without an answer."),
         toggle("When a longer task is finished", now.events.finished, (on) => tellAbout({ finished: on }), "If it took more than a minute."),
-        h("p", { className: "hint" }, "Each routine has its own choice."))),
-    h("section", { className: "block" }, h("h2", {}, "Address in messages"),
-      field("Where you open Flow", address, "Messages link to the task. If you use Flow from other devices, enter the address that works there.")));
+        h("p", { className: "hint" }, "Each routine has its own choice. Messages link to the task; where a phone finds it is set up under ", h("a", { href: "#/settings/devices" }, "Devices"), "."))));
 });
 
 const tellAbout = attempt(async (events) => { await api("PUT", "alerts", { events }); });
@@ -61,11 +59,13 @@ function editChannel(kind, channel) {
     const secret = (name) => input(name, { type: "password", autocomplete: "new-password", placeholder: channel[`has_${name}`] ? "Saved. Leave empty to keep it." : "" });
     const security = select([["ssl", "TLS"], ["starttls", "STARTTLS"], ["none", "None"]], channel.security || "ssl");
     security.name = "security";
+    const answers = toggle("Buttons to allow or refuse", channel.answers ?? true, null, "A click that waits for you can be answered from the message. The answer travels through the same server, so whoever knows the topic could press them too.");
     const fields = {
       ntfy: () => [
         h("p", { className: "wide" }, "Install the ntfy app on your phone and subscribe to the topic that Flow shows after you save. Anyone who knows the topic can read the messages, so keep it to yourself."),
         field("Topic", input("topic", { placeholder: "Made up for you" }), "Leave it empty to get one that nobody can guess.", "wide"),
         field("Server", input("server", { placeholder: "https://ntfy.sh" }), "Your own server keeps the messages private."), field("Access token", secret("token"), "Only for protected topics."),
+        h("div", { className: "wide" }, answers),
       ],
       email: () => [
         field("Send to", input("to", { type: "email", required: true }), null, "wide"),
@@ -77,7 +77,7 @@ function editChannel(kind, channel) {
     }[kind]();
     const form = h("form", { className: "fields", onsubmit: attempt(async (event) => {
       event.preventDefault();
-      const saved = await api("PUT", "alerts", { kind, on: true, ...Object.fromEntries(new FormData(form)) });
+      const saved = await api("PUT", "alerts", { kind, on: true, answers: answers.input.checked, ...Object.fromEntries(new FormData(form)) });
       close();
       showAlerts();
       if (kind === "ntfy") dialog("Subscribe on your phone", () => subscribe(saved.channels.find((one) => one.kind === "ntfy")));
@@ -92,29 +92,6 @@ const subscribe = ({ server, topic }) => [
   h("div", { className: "snippet" }, h("pre", {}, topic), button("copy", "Copy the topic", { bare: true, onclick: () => copy(topic) })),
   h("footer", {}, h("button", { type: "button", className: "primary", onclick: attempt(async () => { await api("POST", "alerts/ntfy/test"); toast("Sent. It should be on your phone now."); }) }, "Send a test")),
 ];
-
-const desktopOn = () => recall("flow-notify", false) && globalThis.Notification?.permission === "granted";
-
-function desktopSwitch() {
-  const turn = toggle("", desktopOn(), async (on) => {
-    if (on && (!globalThis.Notification || await Notification.requestPermission() !== "granted")) {
-      turn.input.checked = false;
-      return toast(new Error("Your browser does not allow notifications from this page. You can change that next to the address."));
-    }
-    remember("flow-notify", on);
-  });
-  turn.input.setAttribute("aria-label", "Notifications of this browser");
-  return turn;
-}
-
-/** A notification of this browser, if the user wants them and is somewhere else. */
-export function notify(title, text, href) {
-  if (!desktopOn() || !document.hidden) return;
-  try {
-    const note = new Notification(title, { body: text, icon: "/static/icon.svg", tag: href });
-    note.onclick = () => { focus(); location.hash = href; note.close(); };
-  } catch { /* phones only allow them from a service worker */ }
-}
 
 // -- other programs -----------------------------------------------------------------------
 

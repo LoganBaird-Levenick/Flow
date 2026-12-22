@@ -8,6 +8,8 @@ import logging
 import secrets
 import smtplib
 import ssl
+import time
+from dataclasses import dataclass
 from email.message import EmailMessage
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,12 +18,14 @@ import httpx2 as httpx
 
 from .config import Settings
 from .problems import Problem
+from .push import Push
 from .sessions import Session
 
 log = logging.getLogger("flow.alerts")
 
 PATIENCE_S = 20  # for somebody who is there to answer
 LONG_TASK_S = 60  # a shorter one was hardly worth leaving
+SAFE_TOPIC = 16  # letters. A shorter one can be guessed, and with it a yes be given.
 SECRET = ("password", "token")
 FIELDS = {
     "ntfy": ("server", "topic", "token"),
@@ -50,6 +54,12 @@ def clean(data: dict[str, Any], current: dict[str, Any] | None) -> dict[str, Any
             channel["server"] = (channel["server"] or "https://ntfy.sh").rstrip("/")
             channel["topic"] = channel["topic"] or f"flow-{secrets.token_urlsafe(12)}"
             _check_url(channel["server"])
+            channel["answers"] = bool(data.get("answers"))
+            if channel["answers"] and not channel["token"] and len(channel["topic"]) < SAFE_TOPIC:
+                raise AlertError(
+                    "This topic is easy to guess, and whoever knows it could press the buttons. "
+                    "Leave it empty to get a safe one, or switch the buttons off."
+                )
         case "webhook":
             _check_url(channel["url"])
         case "email":
@@ -69,15 +79,30 @@ def _check_url(url: str) -> None:
         raise AlertError("The address must start with http:// or https://.")
 
 
+@dataclass
+class Question:
+    """One that was sent out, and can be answered from there."""
+
+    session: Session
+    id: str
+    code: str  # good for one answer to this question, and nothing else
+
+
 class Alerts:
     def __init__(
-        self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        settings: Settings,
+        push: Push | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.settings = settings
+        self.push = push
         self.transport = transport
         self.failure = ""  # of the last attempt, for the UI
+        self.questions: dict[str, Question] = {}  # by code
         self._waiting: dict[str, asyncio.Task[None]] = {}
         self._sending: set[asyncio.Task[None]] = set()
+        self._listening: asyncio.Task[None] | None = None
 
     @property
     def channels(self) -> list[dict[str, Any]]:
@@ -96,10 +121,7 @@ class Alerts:
             for channel in self.channels
         ]
         events = {name: self.wanted(name) for name in ("question", "finished")}
-        return {
-            "channels": channels, "events": events, "failure": self.failure,
-            "address": self.settings.alerts.get("address", ""),
-        }  # fmt: skip
+        return {"channels": channels, "events": events, "failure": self.failure}
 
     def put(self, data: dict[str, Any]) -> None:
         """Save one channel per kind, or the choice of events."""
@@ -113,11 +135,6 @@ class Alerts:
         if isinstance(events := data.get("events"), dict):
             known = self.settings.alerts.setdefault("events", {})
             known |= {k: bool(v) for k, v in events.items() if k in ("question", "finished")}
-        if "address" in data:
-            address = str(data["address"] or "").strip().rstrip("/")
-            if address:
-                _check_url(address)
-            self.settings.alerts["address"] = address
         self.settings.save()
 
     def remove(self, kind: str) -> None:
@@ -131,6 +148,10 @@ class Alerts:
         waiting = self._waiting.pop(session.id, None)
         if waiting:
             waiting.cancel()
+        self.questions = {c: q for c, q in self.questions.items() if q.session is not session}
+        if not self.questions and self._listening:
+            self._listening.cancel()
+            self._listening = None
         if session.origin == "check":
             return
         if session.status == "waiting" and session.pending and self.wanted("question"):
@@ -153,39 +174,62 @@ class Alerts:
     async def _ask(self, session: Session) -> None:
         await asyncio.sleep(PATIENCE_S)
         self._waiting.pop(session.id, None)
+        if session.pending is None:
+            return
         task = session.lead or session
         pending = task.summary()["pending"] or {}
-        question = pending.get("question") or "It wants to run some code."
-        self.send(f"Needs you: {task.title}", question, session, urgent=True)
+        text = pending.get("question") or "It wants to run some code."
+        question = None
+        if session.pending.kind in ("approve", "hold"):  # yes or no
+            question = Question(session, session.pending.id, secrets.token_urlsafe(12))
+            self.questions[question.code] = question
+        self.send(f"Needs you: {task.title}", text, session, urgent=True, question=question)
+
+    def answer(self, code: str, yes: bool) -> bool:
+        """An answer that came back from an alert."""
+        question = self.questions.pop(code, None)
+        if question is None:
+            return False
+        return question.session.answer({"approved": yes, "id": question.id})
 
     # -- how ------------------------------------------------------------------------------
 
-    def send(self, title: str, text: str, session: Session | None, urgent: bool = False) -> None:
-        task = asyncio.create_task(self.deliver(title, text, session, urgent))
+    def send(
+        self, title: str, text: str, session: Session | None, urgent: bool = False,
+        question: Question | None = None,
+    ) -> None:  # fmt: skip
+        task = asyncio.create_task(self.deliver(title, text, session, urgent, question))
         self._sending.add(task)
         task.add_done_callback(self._sending.discard)
 
-    def link(self, session: Session | None) -> str:
-        base = (
-            self.settings.alerts.get("address") or f"http://localhost:{self.settings.public_port}"
-        )
+    @staticmethod
+    def path(session: Session | None) -> str:
         if session is None:
-            return base
+            return "/"
         lead = session.lead or session
-        return f"{base}/#/task/{lead.id}" + (f"/{session.id}" if session.lead else "")
+        return f"/#/task/{lead.id}" + (f"/{session.id}" if session.lead else "")
+
+    def link(self, session: Session | None) -> str:
+        base = self.settings.address or f"http://localhost:{self.settings.public_port}"
+        return base + (self.path(session) if session else "")
 
     async def deliver(
-        self, title: str, text: str, session: Session | None, urgent: bool = False
-    ) -> None:
-        text = text.strip()
+        self, title: str, text: str, session: Session | None, urgent: bool = False,
+        question: Question | None = None,
+    ) -> None:  # fmt: skip
+        text, title = text.strip(), title[:200]
         text = text if len(text) <= 1500 else text[:1499] + "…"
+        failures = []
         for channel in [c for c in self.channels if c["on"]]:
             try:
-                await self._send_to(channel, title[:200], text, self.link(session), urgent)
-                self.failure = ""
+                await self._send_to(channel, title, text, self.link(session), urgent, question)
             except (AlertError, OSError, httpx.HTTPError, smtplib.SMTPException) as error:
-                self.failure = f"{channel['kind']}: {error}"
+                failures.append(f"{channel['kind']}: {error}")
                 log.warning("could not send an alert by %s: %s", channel["kind"], error)
+        if self.push:
+            answer = {"session": question.session.id, "id": question.id} if question else None
+            failures.append(await self.push.send(title, text, self.path(session), urgent, answer))
+        self.failure = " ".join(filter(None, failures))
 
     async def test(self, kind: str) -> None:
         channel = next((c for c in self.channels if c["kind"] == kind), None)
@@ -199,8 +243,9 @@ class Alerts:
             raise AlertError(f"That did not work: {error}") from None
 
     async def _send_to(
-        self, channel: dict[str, Any], title: str, text: str, link: str, urgent: bool
-    ) -> None:
+        self, channel: dict[str, Any], title: str, text: str, link: str, urgent: bool,
+        question: Question | None = None,
+    ) -> None:  # fmt: skip
         if channel["kind"] == "email":
             await asyncio.to_thread(_send_mail, channel, title, f"{text}\n\n{link}\n")
             return
@@ -211,8 +256,14 @@ class Alerts:
                 "topic": channel["topic"], "title": title, "message": text or title,
                 "click": link, "priority": 4 if urgent else 3,
             }  # fmt: skip
-            if channel["token"]:
-                headers["Authorization"] = f"Bearer {channel['token']}"
+            headers = _ntfy_headers(channel)
+            if question and channel.get("answers"):
+                body["actions"] = [
+                    _ntfy_button(channel, "Allow", f"{question.code} yes"),
+                    _ntfy_button(channel, "Refuse", f"{question.code} no"),
+                    {"action": "view", "label": "Open", "url": link},
+                ]
+                self._listen(channel)
         else:
             url = channel["url"]
             both = f"{title}\n{text}\n{link}"
@@ -227,6 +278,56 @@ class Alerts:
             })  # fmt: skip
         if response.status_code >= 300:
             raise AlertError(f"the server answered {response.status_code}")
+
+    # -- answers --------------------------------------------------------------------------
+
+    def _listen(self, channel: dict[str, Any]) -> None:
+        if self._listening is None or self._listening.done():
+            self._listening = asyncio.create_task(self._hear(channel))
+
+    async def _hear(self, channel: dict[str, Any]) -> None:
+        """Wait for what the buttons send, for as long as a question is open.
+
+        We ask the ntfy server for it, so nobody has to be able to reach this computer.
+        """
+        url = f"{channel['server']}/{_answers_topic(channel)}/json"
+        since = str(int(time.time()) - 5)
+        timeout = httpx.Timeout(20, read=90)  # it says something every 45 seconds
+        while self.questions:
+            try:
+                async with (
+                    httpx.AsyncClient(transport=self.transport, timeout=timeout) as client,
+                    client.stream(
+                        "GET", url, params={"since": since}, headers=_ntfy_headers(channel)
+                    ) as response,
+                ):
+                    if response.status_code >= 300:
+                        raise AlertError(f"the server answered {response.status_code}")
+                    async for line in response.aiter_lines():
+                        event = json.loads(line) if line.strip() else {}
+                        if event.get("event") == "message":
+                            since = str(event.get("id") or since)
+                            code, _, word = str(event.get("message") or "").partition(" ")
+                            self.answer(code, word == "yes")
+            except (AlertError, httpx.HTTPError, ValueError) as error:
+                self.failure = f"ntfy, waiting for an answer: {error}"
+            await asyncio.sleep(5)
+
+
+def _answers_topic(channel: dict[str, Any]) -> str:
+    return f"{channel['topic']}-answers"
+
+
+def _ntfy_headers(channel: dict[str, Any]) -> dict[str, str]:
+    return {"Authorization": f"Bearer {channel['token']}"} if channel["token"] else {}
+
+
+def _ntfy_button(channel: dict[str, Any], label: str, answer: str) -> dict[str, Any]:
+    return {
+        "action": "http", "label": label, "method": "POST", "clear": True,
+        "url": f"{channel['server']}/{_answers_topic(channel)}", "body": answer,
+        "headers": _ntfy_headers(channel),
+    }  # fmt: skip
 
 
 def _send_mail(channel: dict[str, Any], title: str, text: str) -> None:

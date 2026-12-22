@@ -17,6 +17,7 @@ Usage: ./flow <command>
   check [--full]          find out how well the model works
   connect                 show how Claude Code and other agents can use Flow
   mcp                     speak MCP over stdin and stdout, for programs that want a command
+  phone [ADDRESS]         open Flow on your phone: connects it by Tailscale, shows a code to scan
   url                     print the address of the UI, with the access token
   status                  check the browser, the firewall and the model
   pull MODEL              download a model into the bundled Ollama
@@ -102,6 +103,19 @@ case $command in
   logs) compose --profile '*' logs --follow --tail 200 "$@" ;;
   run|url|status|routines|check|connect) in_server "$command" "$@" ;;
   mcp) compose exec -T server flow mcp ;;
+  phone)
+    if [[ $# -eq 0 ]]; then
+      tailscale=$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)
+      [[ -x $tailscale ]] || die "Tailscale is not installed. It connects your devices with each other: https://tailscale.com/download
+      If you have another way, give the address: ./flow phone https://…"
+      port=$(compose port server 7860)
+      # Only for your own devices, and with a certificate. It stays that way after a restart.
+      "$tailscale" serve --bg "${port##*:}" || die "Tailscale could not do that, see above. On Linux it may need: sudo tailscale set --operator=\$USER"
+      name=$("$tailscale" status --json | sed -n 's/^ *"DNSName": "\(.*\)\.",*$/\1/p')
+      set -- "https://${name%%$'\n'*}" # the first one is this computer
+    fi
+    in_server phone "$1"
+    ;;
   import)
     [[ $# -eq 1 && -r $1 ]] || die "which file? For example: ./flow import passwords.csv"
     compose exec -T server flow import < "$1"

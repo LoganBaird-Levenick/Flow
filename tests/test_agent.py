@@ -16,7 +16,8 @@ from flow.sandbox.daemon import Api
 from flow.sandbox.desktop import BrowserError
 from flow.sandbox.kernels import KernelConfig, KernelPool
 from flow.sandbox.settings import DEFAULTS, clean
-from flow.server.app import COOKIE, Server
+from flow.server.access import COOKIE
+from flow.server.app import Server
 from flow.server.config import Settings
 from flow.server.models import (
     Capabilities,
@@ -474,7 +475,7 @@ async def test_only_the_token_opens_the_door(flow):
     stranger = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=flow.server.app()), base_url="http://localhost"
     )
-    for path in ("/", "/api/status", "/api/sessions", "/static/app.js", "/login?token=wrong"):
+    for path in ("/", "/api/status", "/api/sessions", "/files/a", "/login?token=wrong"):
         assert (await stranger.get(path)).status_code == 401
     assert (await stranger.post("/api/sessions", json={})).status_code == 401
     assert (await stranger.get("/healthz")).text == "ok"

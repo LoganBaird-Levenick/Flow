@@ -104,9 +104,24 @@ finished task. The agent does the task once and saves a script that repeats it. 
   hear about every run, about changes, about a condition such as "below 300 euros", or only about
   problems.
 
-Messages reach you as notifications of your browser, on your phone through [ntfy](https://ntfy.sh),
-by email or at a webhook. Set that up under **Settings → Alerts**. Routines run while Flow runs. One
-that was missed because the computer was off runs once afterwards.
+Messages reach you as notifications on every device you use Flow on, through
+[ntfy](https://ntfy.sh), by email or at a webhook. Set that up under **Settings → Alerts**. Routines
+run while Flow runs. One that was missed because the computer was off runs once afterwards.
+
+## On your phone
+
+Flow listens on your computer only. [Tailscale](https://tailscale.com/download) connects your own
+devices with each other, encrypted and closed to everybody else; it is free for personal use. Install
+it on the computer and the phone, sign in to the same account on both, and run
+
+```bash
+./flow phone
+```
+
+Scan the code that it shows. **Settings → Devices** on the phone then puts Flow on the home screen
+and switches on alerts, which arrive even when Flow is not open. A click that waits for you can be
+allowed or refused in the alert itself. Every device has a key of its own; sign it out there if you
+lose it.
 
 ## Models
 

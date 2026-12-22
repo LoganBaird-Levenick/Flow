@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import functools
 import os
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -18,14 +20,19 @@ CHROME_CANDIDATES = (
 )
 
 
-def find_chrome() -> str | None:
-    if found := next((path for c in CHROME_CANDIDATES if c and (path := shutil.which(c))), None):
-        return found
-    from playwright.sync_api import sync_playwright
+# In a process of its own, because Playwright refuses to do this next to a running event loop.
+PLAYWRIGHTS_OWN = """
+from playwright.sync_api import sync_playwright
+with sync_playwright() as playwright:
+    print(playwright.chromium.executable_path)
+"""
 
-    with sync_playwright() as playwright:  # the one of `playwright install chromium`
-        path = playwright.chromium.executable_path
-    return path if os.path.exists(path) else None
+
+@functools.cache
+def find_chrome() -> str | None:
+    asked = subprocess.run([sys.executable, "-c", PLAYWRIGHTS_OWN], capture_output=True, text=True)
+    candidates = (CHROME_CANDIDATES[0], asked.stdout.strip(), *CHROME_CANDIDATES[1:])
+    return next((path for c in candidates if c and (path := shutil.which(c))), None)
 
 
 @pytest.fixture(scope="session")
@@ -53,7 +60,7 @@ def chrome(tmp_path_factory: pytest.TempPathFactory) -> str:
         stderr=subprocess.DEVNULL,
     )
     url = f"http://127.0.0.1:{port}"
-    for _ in range(100):
+    for _ in range(300):
         try:
             urllib.request.urlopen(f"{url}/json/version", timeout=1).close()
             break

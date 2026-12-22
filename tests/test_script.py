@@ -24,7 +24,26 @@ case "$*" in
   *"flow url"*) echo "http://localhost:7860/login?token=t" ;;
   *"flow backup"*) echo "the backup" ;;
   *"flow restore"*) cat ;;
+  *"port server"*) echo "127.0.0.1:7861" ;;
 esac
+"""
+TAILSCALE = r"""#!/usr/bin/env bash
+echo "tailscale $*" >> "$LOG"
+[[ $1 == status ]] && cat <<'JSON'
+{
+  "Self": {
+    "HostName": "my-pc",
+    "DNSName": "my-pc.tail1.ts.net.",
+    "OS": "linux"
+  },
+  "Peer": {
+    "x": {
+      "DNSName": "phone.tail1.ts.net."
+    }
+  }
+}
+JSON
+exit 0
 """
 
 
@@ -88,6 +107,17 @@ def test_backups_by_the_script(script):
     assert "the backup" in script("restore", "my.backup", FLOW_BACKUP_PASSWORD="secret pass")
     assert "FLOW_BACKUP_PASSWORD" in script("backup", ok=False)
     assert "which file" in script("restore", "none", ok=False)
+
+
+def test_a_phone_by_tailscale(script):
+    script("phone", "https://flow.example.com")
+    assert "exec -T server flow phone https://flow.example.com" in script.calls[0]
+    fake = script.home / "bin" / "tailscale"
+    fake.write_text(TAILSCALE)
+    fake.chmod(0o755)
+    script("phone")
+    assert "tailscale serve --bg 7861" in script.calls
+    assert "exec -T server flow phone https://my-pc.tail1.ts.net |" in script.calls[-1]
 
 
 def test_updating_the_source(script, tmp_path):

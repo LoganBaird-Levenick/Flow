@@ -14,10 +14,11 @@ services:
     image: ${FLOW_IMAGES:-ghcr.io/loganbaird-levenick}/flow-server:${FLOW_VERSION:-latest}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FLOW_PORT:-7860}:7860"
+      - "${FLOW_LISTEN:-127.0.0.1}:${FLOW_PORT:-7860}:7860"
     environment:
       FLOW_PUBLIC_PORT: ${FLOW_PORT:-7860}
       FLOW_TOKEN:
+      FLOW_FIRST_VISITOR:
       FLOW_SECRET_KEY:
       FLOW_PROVIDER:
       FLOW_MODEL:

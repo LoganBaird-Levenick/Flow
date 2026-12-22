@@ -184,6 +184,8 @@ class Session:
     def answer(self, reply: dict[str, Any]) -> bool:
         if self.pending is None or self.pending.future.done():
             return False
+        if reply.get("id", self.pending.id) != self.pending.id:
+            return False  # meant for an earlier question, from an old message on a phone
         self.pending.future.set_result(reply)
         return True
 

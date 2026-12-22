@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 
 import pytest
 import uvicorn
@@ -419,3 +420,79 @@ async def test_fetching_a_model(ui, monkeypatch):
     arrived.set()
     await expect(ui.locator("#toasts")).to_contain_text("qwen3.5:9b is ready")
     await expect(ui.locator("#models input:checked + .icon + span")).to_contain_text("qwen3.5:9b")
+
+
+async def test_adding_a_phone(ui):
+    address = ui.url.split("#")[0]
+    await ui.goto(address + "#/settings/devices")
+    await expect(ui.get_by_text("Chrome on Linux")).to_be_visible()
+    await ui.get_by_text("Another way, with an address of your own").click()
+    await ui.get_by_label("Address").fill(address)
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.get_by_text("The address is")).to_be_visible()
+    await ui.get_by_role("button", name="Add a device").click()
+    await expect(ui.locator("img.qr")).to_be_visible()
+    code = await ui.locator("dialog .code").inner_text()
+
+    other = await ui.context.browser.new_context()
+    try:
+        phone = await other.new_page()
+        await phone.goto(address)
+        await phone.get_by_label("Code or access key").fill(code)
+        await phone.get_by_role("button", name="Sign in").click()
+        await expect(phone.get_by_role("heading", name="This device")).to_be_visible()
+        await expect(ui.locator("dialog")).to_have_count(0)  # noticed by itself
+        devices = ui.locator(".item", has_text="Chrome on Linux")
+        await expect(devices).to_have_count(2)
+
+        await ui.get_by_role("button", name="More about Chrome on Linux").last.click()
+        await ui.get_by_role("menuitem", name="Sign out").click()
+        await ui.get_by_role("dialog").get_by_role("button", name="Sign out").click()
+        await expect(devices).to_have_count(1)
+        await phone.reload()
+        await expect(phone.get_by_label("Code or access key")).to_be_visible()
+    finally:
+        await other.close()
+
+
+async def test_allowing_a_step_from_a_notification(ui):
+    """The part that runs in the browser when Flow is not open: sw.js."""
+    await ui.context.grant_permissions(["notifications"])
+    session = await ui.flow.begin("buy", code("1"), say("Bought."), approve=True)
+    await ui.flow.until("waiting")
+
+    cdp = await ui.context.new_cdp_session(ui)
+    known = asyncio.get_running_loop().create_future()
+
+    def on_registration(event):
+        for one in event["registrations"]:
+            if ui.url.startswith(one["scopeURL"]) and not known.done():
+                known.set_result(one["registrationId"])
+
+    cdp.on("ServiceWorker.workerRegistrationUpdated", on_registration)
+    await cdp.send("ServiceWorker.enable")
+    await ui.evaluate("navigator.serviceWorker.ready.then(() => 0)")
+    message = {
+        "web_push": 8030,
+        "notification": {"title": "Needs you", "body": "x", "navigate": ui.url, "tag": "t"},
+        "answer": {"session": session.id, "id": session.pending.id},
+    }
+    push = {"origin": ui.url.split("/#")[0], "registrationId": await known}
+    await cdp.send("ServiceWorker.deliverPushMessage", {**push, "data": json.dumps(message)})
+
+    shown = """async () => {
+        const registration = await navigator.serviceWorker.ready;
+        for (let i = 0; i < 100; i++) {
+            const [one] = await registration.getNotifications();
+            if (one) return { title: one.title, actions: one.actions.map((a) => a.title) };
+            await new Promise((done) => setTimeout(done, 50));
+        }
+    }"""
+    assert await ui.evaluate(shown) == {"title": "Needs you", "actions": ["Allow", "Refuse"]}
+    [worker] = [w for w in ui.context.service_workers if w.url.startswith(push["origin"])]
+    await worker.evaluate("""async () => {
+        const [notification] = await registration.getNotifications();
+        dispatchEvent(new NotificationEvent("notificationclick", { notification, action: "yes" }));
+    }""")
+    await ui.flow.finish()
+    assert ui.flow.events("decision")[0]["approved"]

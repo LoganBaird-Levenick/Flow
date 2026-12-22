@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hmac
 import json
 import logging
 import mimetypes
@@ -12,39 +11,33 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
-from starlette.requests import HTTPConnection, Request
-from starlette.responses import (
-    FileResponse,
-    JSONResponse,
-    PlainTextResponse,
-    RedirectResponse,
-    Response,
-    StreamingResponse,
-)
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
-from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import __version__
 from . import models, prompts
+from .access import IMPORT_PATH, Guard
 from .agent import Agent
 from .alerts import Alerts
 from .automation import Automation
 from .check import Checks
 from .choices import approval, chosen
 from .config import Settings
+from .devices import Devices
 from .fleet import MAIN, Fleet
 from .installation import Installation
 from .mcp import Mcp
 from .models import ChatModel, Message, ModelConfig, ModelError
 from .personal import Personal, body_of
 from .problems import Problem
+from .push import Push
 from .routines import Routines
 from .sandbox import Sandbox, SandboxError
 from .sessions import Session, SessionStore
@@ -55,87 +48,6 @@ from .vault import Vault
 log = logging.getLogger("flow.server")
 
 STATIC = Path(__file__).parent / "static"
-COOKIE = "flow_token"
-IMPORT_PATH = "/api/import"
-SECURITY_HEADERS = {
-    # Model output can be steered by web pages, so the UI must not load anything it names.
-    "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; "
-        "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
-        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Resource-Policy": "same-origin",
-}
-LOGIN_HELP = (
-    "Flow is running, but this browser is not signed in.\n\n"
-    "Open the link that `./flow url` prints. It contains the access token.\n"
-)
-
-
-class Guard:
-    """Lets only requests with the access token through, and adds security headers.
-
-    The server listens on localhost, where any web page can send requests to it. The token
-    sits in a SameSite=Strict cookie, so requests that other sites cause do not carry it.
-    To the browser, all ports of localhost are the same site, hence the look at the origin.
-    """
-
-    def __init__(self, app: ASGIApp, token: str, narrow: dict[str, str]) -> None:
-        self.app = app
-        self.token = token
-        self.narrow = narrow  # tokens that open a single path
-
-    def _allowed(self, connection: HTTPConnection) -> bool:
-        path = connection.scope["path"]
-        header = connection.headers.get("authorization", "")
-        bearer = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
-        origin = connection.headers.get("origin")
-        if origin is not None and urlsplit(origin).netloc != connection.headers.get("host"):
-            # Flow's own extension. It has to show a token, which no web page can know.
-            extension = urlsplit(origin).scheme in ("chrome-extension", "moz-extension")
-            if not (extension and bearer and path == IMPORT_PATH):
-                return False
-        given = bearer or connection.cookies.get(COOKIE, "")
-        good = [self.token, *([self.narrow[path]] if path in self.narrow else [])]
-        return any([hmac.compare_digest(given.encode(), token.encode()) for token in good])
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket"):
-            await self.app(scope, receive, send)
-            return
-        connection = HTTPConnection(scope)
-        if scope["type"] == "websocket":
-            if self._allowed(connection):
-                await self.app(scope, receive, send)
-            else:
-                await WebSocket(scope, receive, send).close(4401)
-            return
-
-        async def send_with_headers(message: Any) -> None:
-            if message["type"] == "http.response.start":
-                headers = [(k.lower().encode(), v.encode()) for k, v in SECURITY_HEADERS.items()]
-                message["headers"] = [*message["headers"], *headers]
-            await send(message)
-
-        if scope["path"] == "/healthz":
-            await PlainTextResponse("ok")(scope, receive, send)
-        elif scope["path"] == "/login":
-            given = connection.query_params.get("token", "")
-            if hmac.compare_digest(given.encode(), self.token.encode()):
-                response: Response = RedirectResponse("/", 303)
-                response.set_cookie(
-                    COOKIE, self.token, httponly=True, samesite="strict", max_age=365 * 86400
-                )
-            else:
-                response = PlainTextResponse(LOGIN_HELP, 401)
-            await response(scope, receive, send_with_headers)
-        elif self._allowed(connection):
-            await self.app(scope, receive, send_with_headers)
-        else:
-            await PlainTextResponse(LOGIN_HELP, 401)(scope, receive, send_with_headers)
 
 
 class Server:
@@ -152,7 +64,9 @@ class Server:
         self.fleet = Fleet(sandbox)
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
-        self.alerts = Alerts(settings)
+        self.devices = Devices(settings)
+        self.push = Push(settings, self.devices)
+        self.alerts = Alerts(settings, self.push)
         self.store.listener = self.alerts.watch
         self.routines = Routines(self, self.alerts)
         self.checks = Checks(self)
@@ -521,6 +435,12 @@ class Server:
     async def index(self, _: Request) -> FileResponse:
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
+    async def app_file(self, request: Request) -> FileResponse:
+        """What makes the page an app on a phone. Has to be at the top to be for all of it."""
+        return FileResponse(STATIC / Path(request.url.path).name, headers={
+            "Cache-Control": "no-cache"
+        })  # fmt: skip
+
     def app(self) -> Starlette:
         session = "/api/sessions/{id}"
         post, put, delete = ["POST"], ["PUT"], ["DELETE"]
@@ -553,6 +473,8 @@ class Server:
         return Starlette(
             routes=[
                 Route("/", self.index),
+                Route("/sw.js", self.app_file),
+                Route("/manifest.webmanifest", self.app_file),
                 Route("/api/status", self.status),
                 Route("/api/models", self.put_model, methods=post),
                 Route("/api/models/available", self.available_models, methods=post),
@@ -581,13 +503,15 @@ class Server:
                 Route("/api/files/{path:path}", self.put_file, methods=put),
                 Route("/api/files/{path:path}", self.delete_file, methods=delete),
                 WebSocketRoute("/api/browsers/{id}/vnc", self.vnc),
+                *self.push.routes(),
+                *self.devices.routes(),
                 *self.personal.routes(),
                 *self.automation.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],
             middleware=[
-                Middleware(Guard, token=self.settings.token(), narrow={
+                Middleware(Guard, token=self.settings.token(), devices=self.devices, narrow={
                     IMPORT_PATH: self.settings.token_for("import"),
                     "/mcp": self.settings.token_for("mcp"),
                 })

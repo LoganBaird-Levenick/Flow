@@ -18,6 +18,7 @@ server = [
     "anthropic>=2.0",
     "cryptography>=45",
     "httpx2>=2.10",
+    "segno>=1.6", # the code that a phone scans
     "tzdata", # the image has no time zones of its own
 ]
 # What runs next to Chrome. Holds no secrets.

@@ -1,6 +1,7 @@
 // Entry point: which page is shown, and what all of them need to know.
 import { leaveBrowser, showBrowser } from "./browser.js";
 import { picker } from "./controls.js";
+import { initDevices, notify } from "./devices.js";
 import { $, api, attempt, h, icon, keep, placeIcons, toast } from "./dom.js";
 import { initFiles, showFiles } from "./files.js";
 import { homeKnows, homeShows, initHome } from "./home.js";
@@ -8,7 +9,7 @@ import { showLogins } from "./logins.js";
 import { initModels } from "./models.js";
 import { openPalette } from "./palette.js";
 import { leaveRoutines, showRoutines } from "./routines.js";
-import { notify, showSettings } from "./settings.js";
+import { showSettings } from "./settings.js";
 import { initTask, leaveTask, showTask } from "./task.js";
 import { elapsed, plain, reconcile, refreshPhotos, row, stateOf } from "./tasks.js";
 import { liveViewIs } from "./windows.js";
@@ -179,6 +180,7 @@ const learn = attempt(async () => {
 });
 
 initFrame();
+initDevices();
 initFiles();
 initTask();
 initHome(know);

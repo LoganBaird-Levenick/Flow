@@ -51,6 +51,8 @@ jobs:
         run: for file in flow install.sh; do /bin/bash -n "$file"; done; /bin/bash --version | head -1
       - uses: astral-sh/setup-uv@v6
       - run: uv run --locked --extra server pytest tests/test_script.py
+        env: # plain `bash` is the one of WSL on Windows
+          FLOW_TEST_BASH: ${{ runner.os == 'Windows' && 'C:\Program Files\Git\bin\bash.exe' || 'bash' }}
 
   images:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

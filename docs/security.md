@@ -56,11 +56,19 @@ A task that you start **Without logins** never gets the main browser, and cannot
 it, or a new browser with a copy of all its cookies, and so do all helpers of that task. Only cookies
 are copied, so the few sites that keep a login elsewhere will ask for it again.
 
-**The user interface.** It listens on `127.0.0.1` only and needs a token, which is kept in a
-`SameSite=Strict` cookie, so other websites you visit cannot use it. Requests from other programs'
-pages on `localhost` are refused as well. A strict content security
-policy and a renderer without HTML make sure that what a model writes cannot run scripts or load
-images, which could carry data away.
+**The user interface.** It listens on `127.0.0.1` only. Each browser that you let in gets a key of
+its own, in a `SameSite=Strict` cookie, so other websites you visit cannot use it. Flow keeps only a
+hash of the key, and you can sign out any device under **Settings → Devices**. A code that lets in a
+new device is good once, for ten minutes, and void after five wrong tries. Requests from other
+programs' pages on `localhost` are refused as well. A strict content security policy and a renderer
+without HTML make sure that what a model writes cannot run scripts or load images, which could carry
+data away.
+
+**Alerts and answers.** Alerts on a device itself go through the push service of its browser's maker,
+encrypted for that browser, so the service sees when a message comes but not what it says. Messages
+through ntfy, email and webhooks can be read by whoever runs these. The buttons in an ntfy message
+carry a code that answers this one question. Whoever can read the topic can press them too, so Flow
+makes up a topic that nobody can guess, and refuses buttons for one that is easy to guess.
 
 **Chrome.** It uses its own sandbox when the host allows user namespaces. `./flow status` tells you.
 If it does not, a renderer exploit still ends up in the container, as an unprivileged user.
@@ -133,12 +141,17 @@ says so in the interface.
 
 ## Using Flow from another device
 
-Do not publish the port to a network. The connection is not encrypted, and the token gives full
-control. Use an SSH tunnel, which needs nothing but a login on the machine Flow runs on:
+Do not publish the port to a network. The connection is not encrypted, and whoever reads along can
+do everything in Flow. Two ways are safe:
 
-```bash
-ssh -N -L 7860:localhost:7860 you@that-machine
-```
+- `./flow phone` makes Flow reachable for the devices in your own Tailscale network, over https. It
+  runs `tailscale serve`, never `tailscale funnel`, which would open it to everybody.
+  `tailscale serve reset` takes it back.
+- An SSH tunnel needs nothing but a login on the machine that Flow runs on:
+
+  ```bash
+  ssh -N -L 7860:localhost:7860 you@that-machine
+  ```
 
 ## Reporting a problem
 

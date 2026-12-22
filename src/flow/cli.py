@@ -395,6 +395,28 @@ def url(settings: Any) -> str:
     return f"http://localhost:{port}/login?token={settings.token()}"
 
 
+def show_phone_code(options: argparse.Namespace) -> int:
+    """A code that signs in one more device, to scan with its camera or to type."""
+    given = {"address": options.address} if options.address else {}
+    invitation = Client().call("POST", "devices/invitation", given)
+    # Dark on light, whatever the colors of the terminal. Two rows of dots fit into one line.
+    rows = [f"00{row}00" for row in invitation["rows"]]
+    rows = ["0" * len(rows[0])] * 2 + rows + ["0" * len(rows[0])] * 2
+    if len(rows) % 2:
+        rows.append("0" * len(rows[0]))
+    for upper, lower in zip(rows[::2], rows[1::2], strict=True):
+        line = "".join(" ▄▀█"[2 * int(a) + int(b)] for a, b in zip(upper, lower, strict=True))
+        print(f"\x1b[30;107m{line}{RESET}" if sys.stdout.isatty() else line)
+    print(f"\nScan this with the camera of the phone, or open {invitation['address']}")
+    print(f"there and enter {invitation['code']}. It is good for ten minutes and one device.")
+    if "localhost" in invitation["address"]:
+        print(
+            "\nBut a phone cannot reach this address. See Settings → Devices, or give the one\n"
+            "that works from there: ./flow phone https://…"
+        )
+    return 0
+
+
 def show_url(_: argparse.Namespace) -> int:
     from .server.config import Settings
 
@@ -489,6 +511,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("status", help="check all parts").set_defaults(action=status)
     commands.add_parser("url", help="print the address of the UI").set_defaults(action=show_url)
     commands.add_parser("serve", help="start the server").set_defaults(action=serve)
+    phone = commands.add_parser("phone", help="show a code that signs in a phone")
+    phone.add_argument("address", nargs="?", help="where the phone reaches Flow")
+    phone.set_defaults(action=show_phone_code)
 
     options = parser.parse_args(argv)
     try:
