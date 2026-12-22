@@ -1,6 +1,9 @@
 // One task: its browsers side by side, or one of them large, next to the conversation.
 import { Conversation } from "./chat.js";
-import { $, api, attempt, autosize, h } from "./dom.js";
+import { approvalPicker, siteWords } from "./choices.js";
+import { actions, dialog, field, sure } from "./controls.js";
+import { $, api, attempt, autosize, button, h, icon, keep } from "./dom.js";
+import { makeRoutine } from "./routines.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { LiveView, columns } from "./windows.js";
 
@@ -9,6 +12,7 @@ const CAPTION = 30; // the height of a tile's caption, as in style.css
 const GAP = 12;
 
 let page = null;
+let approve = null;
 
 export function showTask(id, focus) {
   if (page?.id !== id) {
@@ -21,14 +25,6 @@ export function showTask(id, focus) {
 export function leaveTask() {
   page?.close();
   page = null;
-}
-
-/** Rebuild an element's content only if what it depends on has changed. */
-function keep(node, key, make) {
-  key = JSON.stringify(key);
-  if (node.key === key) return;
-  node.key = key;
-  node.replaceChildren(...[make()].flat().filter(Boolean));
 }
 
 /** One browser: a live picture of it, or what it showed last. */
@@ -45,7 +41,7 @@ class Tile {
   update({ session, number, title, large, alone, note }) {
     this.root.classList.toggle("large", large);
     this.root.dataset.state = stateOf(session)[0];
-    const doing = session.pending ? plain(session.pending.question) || "Waits for your approval"
+    const doing = session.pending ? plain(session.pending.question) || "Waits for your answer"
       : String(describe(session.step)) || (session.status === "running" ? "Thinking" : "");
     keep(this.caption, [number, title, stateOf(session), doing, alone], () => [
       number ? h("span", { className: "number" }, number) : null,
@@ -192,39 +188,64 @@ class TaskPage {
     keep($("task-title"), [task.title], () => task.title);
     $("task-title").title = task.title;
     const open = windows.length;
-    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large], () => [
+    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large, task.sites], () => [
       this.pausing ? h("span", { className: "state live" }, "Finishing this step…") : stateChip(shown),
       task.browsers > 1 && open && !large ? h("span", { className: "hint" }, `${open} of ${task.browsers} browsers open`) : null,
+      task.sites.length ? h("span", { className: "tag", title: `Opens only: ${task.sites.join(", ")}` }, icon("lock", "small"), siteWords(task.sites)) : null,
     ]);
 
     const own = views.find((view) => view.session === shown.id);
     const live = own?.browser && large ? this.tiles.get(own.key).live : null;
     const post = (action) => attempt(() => api("POST", `sessions/${shown.id}/${action}`));
-    keep($("task-controls"), [shown.id, shown.status, shown.started, shown.finished, this.pausing, Boolean(live), large, helpers.length], () => {
+    keep($("task-controls"), [shown.id, shown.status, shown.outcome, shown.started, shown.finished, this.pausing, Boolean(live), large, helpers.length, task.routine], () => {
       const working = shown.status === "running";
       return [
         shown.started ? clock(shown) : null,
         live && !working && shown.status !== "queued" ? live.pasteButton() : null,
-        live && working ? h("button", { className: "outline", disabled: this.pausing, onclick: attempt(async () => {
+        live && working ? button("hand", "Take over", { className: "outline", disabled: this.pausing, onclick: attempt(async () => {
           this.pausing = true;
           this.render();
           await api("POST", `sessions/${shown.id}/pause`);
-        }) }, "Take over") : null,
-        shown.status === "paused" ? h("button", { className: "primary", onclick: post("resume") }, "Hand back") : null,
-        shown.status !== "idle" ? h("button", { className: "danger", onclick: post("stop") }, shown === task ? "Stop" : "Stop this part") : null,
-        large && helpers.length ? h("a", { className: "button outline", href: `#/task/${task.id}` }, "All browsers") : null,
+        }) }) : null,
+        shown.status === "paused" ? button("play", "Hand back", { className: "primary", onclick: post("resume") }) : null,
+        shown.status !== "idle" ? button("square", shown === task ? "Stop" : "Stop this part", { className: "danger", onclick: post("stop") }) : null,
+        large && helpers.length ? h("a", { className: "button outline", href: `#/task/${task.id}` }, icon("layout-grid"), "All browsers") : null,
+        shown === task ? this.menu(task) : null,
       ];
     });
 
     const place = helpers.indexOf(shown) + 1;
-    keep($("side-head"), [shown.id, shown.title], () => (place
-      ? [h("a", { className: "button quiet", href: `#/task/${task.id}` }, "Back"), h("span", { className: "number" }, place), h("h2", {}, shown.title)]
-      : h("h2", {}, "Conversation")));
+    keep($("side-head"), [shown.id, shown.title, task.routine], () => (place
+      ? [h("a", { className: "button bare", href: `#/task/${task.id}`, "aria-label": "Back", title: "Back" }, icon("arrow-left")), h("span", { className: "number" }, place), h("h2", {}, shown.title)]
+      : [h("h2", {}, "Conversation"), task.routine ? h("a", { className: "button quiet end", href: `#/routines/${task.routine}` }, icon("repeat"), "Routine") : null]));
 
     // Helpers that wait for the user, so that nobody has to look for them.
     const asking = shown === task ? helpers.filter((helper) => helper.pending) : [];
     keep($("asks"), asking.map((helper) => [helper.id, helper.pending]), () => asking.map((helper) => h("a", { href: `#/task/${task.id}/${helper.id}` },
       h("strong", {}, `${helper.title} needs you`), h("span", {}, plain(helper.pending.question) || "It wants to run some code."))));
+  }
+
+  /** What can be done with a task as a whole. */
+  menu(task) {
+    const idle = task.status === "idle";
+    return actions(button("ellipsis", "More", { bare: true }), () => [
+      idle && task.outcome === "done" && !task.routine ? { icon: "repeat", label: "Make this a routine", run: () => makeRoutine(task) } : null,
+      { icon: "pencil", label: "Rename", run: () => dialog("Rename task", (close) => {
+        const title = h("input", { value: task.title, required: true, maxLength: 120 });
+        return h("form", { className: "fields", onsubmit: attempt(async (event) => {
+          event.preventDefault();
+          await api("PATCH", `sessions/${task.id}`, { title: title.value });
+          task.title = title.value.trim();
+          this.render();
+          close();
+        }) }, field("Name", title, null, "wide"), h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, "Cancel"), h("button", { className: "primary" }, "Save")));
+      }, { className: "narrow" }) },
+      { icon: "trash", label: "Delete", danger: true, run: attempt(async () => {
+        if (!await sure("Delete this task?", idle ? "Its conversation and answer will be gone. Files that it saved stay." : "It is still running. It will be stopped and deleted.", "Delete")) return;
+        await api("DELETE", `sessions/${task.id}`);
+        location.hash = "#/tasks";
+      }) },
+    ]);
   }
 
   renderComposer(task, shown) {
@@ -234,7 +255,7 @@ class TaskPage {
     $("part-over-link").href = `#/task/${task.id}`;
     $("message").placeholder = shown.pending?.session === shown.id && shown.pending.kind === "ask" ? "Answer the agent"
       : shown.status === "idle" ? "Ask for more, or for something else" : "Add something for the agent";
-    if (document.activeElement !== $("approve")) $("approve").checked = task.approve;
+    if (approve.value !== task.approve) approve.value = task.approve;
     $("meter").textContent = this.conversation.meter.text;
     $("meter").title = this.conversation.meter.title;
   }
@@ -271,7 +292,8 @@ export function initTask() {
   message.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
   });
-  $("approve").addEventListener("change", attempt(() => api("PATCH", `sessions/${page.id}`, { approve: $("approve").checked })));
+  approve = approvalPicker("important", attempt((value) => api("PATCH", `sessions/${page.id}`, { approve: value })));
+  $("composer-row").prepend(approve);
 
   const input = $("repl-input"), fitInput = autosize(input);
   const run = attempt(async () => {

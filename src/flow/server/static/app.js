@@ -1,38 +1,54 @@
 // Entry point: which page is shown, and what all of them need to know.
-import { $, api, attempt, h, toast } from "./dom.js";
+import { leaveBrowser, showBrowser } from "./browser.js";
+import { picker } from "./controls.js";
+import { $, api, attempt, h, icon, keep, placeIcons, toast } from "./dom.js";
 import { initFiles, showFiles } from "./files.js";
 import { homeKnows, homeShows, initHome } from "./home.js";
-import { initModels, showModels } from "./models.js";
+import { showLogins } from "./logins.js";
+import { initModels } from "./models.js";
+import { openPalette } from "./palette.js";
+import { leaveRoutines, showRoutines } from "./routines.js";
+import { notify, showSettings } from "./settings.js";
 import { initTask, leaveTask, showTask } from "./task.js";
-import { elapsed, reconcile, refreshPhotos, row } from "./tasks.js";
-import { LiveView, liveViewIs } from "./windows.js";
+import { elapsed, plain, reconcile, refreshPhotos, row, stateOf } from "./tasks.js";
+import { liveViewIs } from "./windows.js";
 
-const PAGES = { "": "home", tasks: "tasks", browser: "browser", files: "files", models: "models", task: "task" };
+const PAGES = new Set(["home", "tasks", "routines", "browser", "logins", "files", "settings", "task"]);
 
 let state = { active: "", models: [], sandbox: null };
 let tasks = [];
+let routines = null; // as soon as they are needed or something repeats
 let shown = ""; // the page
 let current = ""; // the task on the task page
 let atWork = null; // the ids of tasks that were at work the last time
+const asked = new Set(); // questions that the user has been told about
 
 // -- pages --------------------------------------------------------------------------------
 
-function navigate() {
+const place = () => {
   const [, name = "", id = "", part = ""] = location.hash.split("/");
-  const next = PAGES[name] || "home";
-  const moved = next !== shown;
+  if (name === "models") return ["settings", "models", ""]; // where it was at first
+  return [PAGES.has(name) ? name : "home", id, part];
+};
+
+function navigate() {
+  const [next, id, part] = place(), moved = next !== shown;
   shown = next;
   current = next === "task" ? id : "";
+  document.body.classList.remove("menu-open");
   for (const page of document.querySelectorAll("main > .page")) page.hidden = page.id !== `page-${next}`;
-  for (const link of document.querySelectorAll(".rail [data-page]")) {
-    if (link.dataset.page === next || (next === "task" && link.dataset.page === "tasks")) link.setAttribute("aria-current", "page");
+  for (const link of document.querySelectorAll(".sidebar [data-page]")) {
+    if (link.dataset.page === next) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   if (next === "task") showTask(id, part); else leaveTask();
+  if (next === "routines") showRoutines(id, routines); else leaveRoutines();
+  if (next !== "browser") leaveBrowser();
   if (next === "files") showFiles();
-  if (next === "models" && moved) { showModels(state); learn(); }
-  if (next !== "browser") closeBrowser();
+  if (next === "logins") showLogins();
+  if (next === "settings") { showSettings(id, state); if (moved) learn(); }
   if (next === "home" && matchMedia("(pointer: fine)").matches) $("task").focus({ preventScroll: true }); // no keyboard on phones
+  showLatest();
   refresh();
 }
 
@@ -42,30 +58,48 @@ let timer = 0;
 async function refresh() {
   clearTimeout(timer);
   try {
-    tasks = await api("GET", "sessions");
-    if (shown === "browser") await showBrowser();
+    [tasks, routines] = await Promise.all([api("GET", "sessions"), api("GET", "routines")]);
+    const [page, id] = place();
+    if (page === "browser") {
+      const { main_browser: main } = await api("GET", "status");
+      if (shown === "browser") showBrowser(place()[1], main);
+    }
+    if (page === "routines") showRoutines(id, routines);
     showTasks();
   } catch { /* the server restarts, or the network is gone: try again below */ }
   clearTimeout(timer);
-  timer = setTimeout(refresh, tasks.some((task) => task.status !== "idle") ? 2500 : 8000);
+  timer = setTimeout(refresh, tasks.some((task) => task.status !== "idle") || routines?.some((routine) => routine.running) ? 2500 : 8000);
+}
+
+function setCount(node, number, waiting, words) {
+  node.hidden = !number;
+  node.textContent = number;
+  node.classList.toggle("you", waiting > 0);
+  node.setAttribute("aria-label", waiting ? `${words}, ${waiting} waiting for you` : words);
 }
 
 function showTasks() {
   const busy = tasks.filter((task) => task.status !== "idle");
   const waiting = tasks.filter((task) => task.pending);
-  $("count").hidden = !busy.length;
-  $("count").textContent = busy.length;
-  $("count").classList.toggle("you", waiting.length > 0);
-  $("count").setAttribute("aria-label", waiting.length ? `${busy.length} at work, ${waiting.length} waiting for you` : `${busy.length} at work`);
+  setCount($("count"), busy.length, waiting.length, `${busy.length} at work`);
+  const calls = routines.filter((routine) => routine.needs_you).length, runs = routines.filter((routine) => routine.running).length;
+  setCount($("routine-count"), runs, calls, `${runs} running`);
 
-  // Say so if something is over that is not on the screen.
+  // Say so if something is over, or waits, that is not on the screen.
+  const away = (task) => task.id !== current || document.hidden;
   if (atWork) {
-    for (const task of tasks) if (atWork.has(task.id) && task.status === "idle" && (task.id !== current || document.hidden) && task.outcome !== "stopped") announce(task);
+    for (const task of tasks) if (atWork.has(task.id) && task.status === "idle" && away(task) && task.outcome !== "stopped") announce(task, task.outcome === "done" ? "Done" : "Did not finish", task.answer || task.trouble);
+  }
+  for (const task of waiting) {
+    if (asked.has(task.pending.id)) continue;
+    asked.add(task.pending.id);
+    if (atWork && away(task)) announce(task, "Needs you", task.pending.question || "It wants to run some code.");
   }
   atWork = new Set(busy.map((task) => task.id));
   const here = tasks.find((task) => task.id === current);
   document.title = `${waiting.length ? "● Needs you: " : ""}${(waiting[0] || here)?.title || "Flow"}${waiting.length || here ? " · Flow" : ""}`;
 
+  showLatest();
   if (shown === "home") homeShows(tasks);
   if (shown === "tasks") {
     const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -76,9 +110,19 @@ function showTasks() {
   }
 }
 
-function announce(task) {
-  const node = h("a", { className: "toast", href: `#/task/${task.id}`, onclick: () => node.remove() },
-    h("strong", {}, task.outcome === "done" ? "Done" : "Did not finish"), ` ${task.title}`);
+/** The latest tasks, in the sidebar. */
+function showLatest() {
+  const latest = tasks.slice(0, 12).map((task) => [task.id, task.title, ...stateOf(task), task.id === current]);
+  keep($("latest"), latest, () => (latest.length ? [h("h2", {}, "Latest"), ...latest.map(([id, title, kind, words, here]) => h("a", { href: `#/task/${id}`, title: `${title} (${words})`, "aria-current": here ? "page" : null },
+    h("i", { className: `dot ${kind}` }), h("span", {}, title)))] : []));
+}
+
+const LOOK = { Done: "circle-check", "Needs you": "hand" };
+
+function announce(task, words, text) {
+  const href = `#/task/${task.id}`;
+  notify(`${words}: ${task.title}`, plain(text).slice(0, 200), href);
+  const node = h("a", { className: "toast", href, onclick: () => node.remove() }, icon(LOOK[words] || "circle-x"), h("span", {}, h("strong", {}, words), ` ${task.title}`));
   $("toasts").append(node);
   setTimeout(() => node.remove(), 12000);
 }
@@ -87,29 +131,36 @@ setInterval(() => {
   for (const clock of document.querySelectorAll("time.clock")) if (clock.session) clock.textContent = elapsed(clock.session);
 }, 1000);
 
-// -- the user's own browser ---------------------------------------------------------------
+// -- the frame ----------------------------------------------------------------------------
 
-let view = null;
+function initFrame() {
+  placeIcons();
+  const root = document.documentElement, mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const store = (name, value) => { try { value ? localStorage.setItem(name, value) : localStorage.removeItem(name); } catch { /* private mode */ } };
 
-async function showBrowser() {
-  const { main_browser: { session } } = await api("GET", "status");
-  if (shown !== "browser") return;
-  if (!view) {
-    view = new LiveView("main");
-    $("browser-desk").replaceChildren(view.root);
-  }
-  view.locked = Boolean(session) && session.status !== "paused" && session.status !== "waiting";
-  const task = session && (session.parent || session.id);
-  $("browser-hint").replaceChildren(...(session
-    ? ["A task is using it: ", h("a", { href: `#/task/${task}` }, session.title)]
-    : ["Sign in to sites here. Tasks can then use these logins, if you let them."]));
-  if (!$("browser-controls").children.length) $("browser-controls").append(view.pasteButton());
-}
+  const theme = picker({ label: "Theme", value: root.dataset.theme || "", className: "bare", options: [
+    { value: "", icon: "monitor", label: "Like the system" }, { value: "light", icon: "sun", label: "Light" }, { value: "dark", icon: "moon", label: "Dark" },
+  ], onchange: (value) => { if (value) root.dataset.theme = value; else delete root.dataset.theme; store("flow-theme", value); } });
+  theme.id = "theme";
+  $("theme").replaceWith(theme);
 
-function closeBrowser() {
-  view?.close();
-  view = null;
-  $("browser-controls").replaceChildren();
+  $("fold").addEventListener("click", () => {
+    const narrow = root.dataset.sidebar !== "narrow";
+    if (narrow) root.dataset.sidebar = "narrow"; else delete root.dataset.sidebar;
+    $("fold").title = narrow ? "Unfold the sidebar" : "Fold the sidebar";
+    $("fold").setAttribute("aria-label", $("fold").title);
+    store("flow-sidebar", narrow ? "narrow" : "");
+  });
+  $("open-menu").addEventListener("click", () => document.body.classList.toggle("menu-open"));
+  $("veil").addEventListener("click", () => document.body.classList.remove("menu-open"));
+
+  const find = () => { document.body.classList.remove("menu-open"); openPalette(tasks); };
+  $("find-key").textContent = mac ? "⌘K" : "Ctrl K";
+  $("find").addEventListener("click", find);
+  addEventListener("keydown", (event) => {
+    if (event.key.toLowerCase() === "k" && (mac ? event.metaKey : event.ctrlKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); find(); }
+    if (event.key === "Escape") document.body.classList.remove("menu-open");
+  });
 }
 
 // -- start --------------------------------------------------------------------------------
@@ -123,10 +174,11 @@ function know(data) {
 const learn = attempt(async () => {
   const status = await api("GET", "status");
   liveViewIs(status.live_view);
-  know({ active: status.active, models: status.models, sandbox: status.sandbox });
-  if (!status.sandbox) toast("The sandbox is not running. See ./flow logs.");
+  know({ active: status.active, models: status.models, sandbox: status.sandbox, version: status.version });
+  if (!status.sandbox) toast(new Error("The sandbox is not running. See ./flow logs."));
 });
 
+initFrame();
 initFiles();
 initTask();
 initHome(know);
@@ -134,5 +186,6 @@ initModels(know);
 $("search").addEventListener("input", showTasks);
 await learn();
 addEventListener("hashchange", navigate);
+addEventListener("flow-changed", refresh);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 navigate();

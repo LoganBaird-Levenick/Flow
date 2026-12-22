@@ -1,4 +1,5 @@
 // Small helpers shared by all modules.
+import { ICONS } from "./icons.js";
 
 /** Create an element. Strings become text nodes, never HTML. */
 export function h(tag, props = {}, ...children) {
@@ -11,6 +12,34 @@ export function h(tag, props = {}, ...children) {
   }
   element.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
   return element;
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/** An icon of the Lucide set. It is decoration: whatever it says is in the text next to it. */
+export function icon(name, className = "") {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", `icon ${className}`.trim());
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attributes] of ICONS[name] || []) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, value);
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** Fill in the icons that index.html asks for. */
+export function placeIcons(root = document) {
+  for (const place of root.querySelectorAll("[data-icon]")) place.replaceWith(icon(place.dataset.icon, place.className));
+}
+
+/** A button with an icon and a text, or with an icon alone and a name for it. */
+export function button(name, text, props = {}) {
+  const { bare, ...rest } = props;
+  return h("button", { type: "button", ...rest, ...(bare ? { "aria-label": text, title: text, className: `bare ${rest.className || ""}` } : {}) },
+    name ? icon(name) : null, bare ? null : h("span", {}, text));
 }
 
 export const $ = (id) => document.getElementById(id);
@@ -31,8 +60,8 @@ export async function api(method, path, body) {
   return data;
 }
 
-export function toast(message) {
-  const node = h("div", { className: "toast" }, String(message.message || message));
+export function toast(message, name = message instanceof Error ? "circle-exclamation-point" : "circle-check") {
+  const node = h("div", { className: "toast" }, icon(name), h("span", {}, String(message.message || message)));
   $("toasts").append(node);
   setTimeout(() => node.remove(), 6000);
 }
@@ -52,4 +81,28 @@ export function autosize(area) {
 export function seconds(value) {
   if (value < 10) return `${value.toFixed(1)} s`;
   return value < 100 ? `${Math.round(value)} s` : `${Math.floor(value / 60)} min ${Math.round(value % 60)} s`;
+}
+
+/** Rebuild an element's content only if what it depends on has changed. */
+export function keep(node, key, make) {
+  key = JSON.stringify(key);
+  if (node.key === key) return;
+  node.key = key;
+  node.replaceChildren(...[make()].flat().filter(Boolean));
+}
+
+/** Read what was saved in this browser. */
+export const recall = (name, fallback) => { try { return JSON.parse(localStorage.getItem(name)) ?? fallback; } catch { return fallback; } };
+export const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* private mode */ } };
+
+export const copy = attempt(async (text) => {
+  await navigator.clipboard.writeText(text);
+  toast("Copied");
+});
+
+/** Let files be dropped on an element. */
+export function dropZone(area, take) {
+  for (const type of ["dragenter", "dragover"]) area.addEventListener(type, (event) => { event.preventDefault(); area.classList.add("drop"); });
+  for (const type of ["dragleave", "drop"]) area.addEventListener(type, (event) => { event.preventDefault(); area.classList.remove("drop"); });
+  area.addEventListener("drop", (event) => take(event.dataTransfer.files));
 }

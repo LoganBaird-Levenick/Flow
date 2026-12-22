@@ -10,21 +10,29 @@ import uvicorn
 from playwright.async_api import async_playwright, expect
 
 from .test_agent import TOKEN, ask, browsers, code, flow, sandbox, say  # noqa: F401
+from .test_routines import script as save
 from .test_team import WHERE, Crew, delegate
 
 
-@pytest.fixture
-async def ui(flow, chrome):  # noqa: F811
-    """A page that shows Flow. `ui.flow` is the server behind it."""
+@contextlib.asynccontextmanager
+async def serve(app):
+    """Run a server for real. Returns its address."""
     server = uvicorn.Server(
-        uvicorn.Config(flow.server.app(), port=0, log_level="error", timeout_graceful_shutdown=1)
+        uvicorn.Config(app, port=0, log_level="error", timeout_graceful_shutdown=1)
     )
     server.capture_signals = contextlib.nullcontext
     serving = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    async with async_playwright() as playwright:
+    yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+    server.should_exit = True
+    await serving
+
+
+@pytest.fixture
+async def ui(flow, chrome):  # noqa: F811
+    """A page that shows Flow. `ui.flow` is the server behind it."""
+    async with serve(flow.server.app()) as address, async_playwright() as playwright:
         browser = await playwright.chromium.connect_over_cdp(chrome)
         context = await browser.new_context(viewport={"width": 1300, "height": 850})
         context.set_default_timeout(8000)
@@ -36,11 +44,9 @@ async def ui(flow, chrome):  # noqa: F811
             lambda m: problems.append(m.text) if "Content Security Policy" in m.text else None,
         )
         page.flow = flow
-        await page.goto(f"http://127.0.0.1:{port}/login?token={TOKEN}")
+        await page.goto(f"{address}/login?token={TOKEN}")
         yield page
         await context.close()
-    server.should_exit = True
-    await serving
     assert problems == []
 
 
@@ -60,7 +66,8 @@ async def test_from_the_start_page_to_the_answer_of_a_team(ui):
     await expect(ui.get_by_role("radio")).to_have_count(4)  # as many as the sandbox allows
     await ui.get_by_role("radio", name="3 browsers").check()
     await expect(ui.locator("#fleet-count")).to_have_text("3 browsers")
-    await ui.get_by_label("Logins").select_option("Without logins")
+    await ui.get_by_role("button", name="Logins:").click()
+    await ui.get_by_role("menuitemradio", name="Without logins").click()
     await ui.get_by_role("button", name="Start").click()
 
     plan = ui.locator(".plan li")
@@ -82,10 +89,10 @@ async def test_from_the_start_page_to_the_answer_of_a_team(ui):
     await expect(ui.locator("#composer")).to_be_visible()
 
     # The choice of browsers is remembered, and the task is in the lists
-    await ui.get_by_role("link", name="New", exact=True).click()
+    await ui.get_by_role("link", name="New task").click()
     await ui.reload()
     await expect(ui.locator("#fleet-count")).to_have_text("3 browsers")
-    await expect(ui.get_by_label("Logins")).to_have_value("")
+    await expect(ui.get_by_role("button", name="Logins: Without logins")).to_be_visible()
     await expect(ui.locator("#recent .task-card")).to_contain_text("a wins")
 
 
@@ -140,7 +147,7 @@ async def test_attached_files_do_not_replace_others(ui, workspace):
     assert (workspace / "list (2).csv").read_text() == "new"
     assert "list (2).csv" in latest(ui).user_messages[0]
 
-    await ui.get_by_role("link", name="Files").click()
+    await ui.get_by_role("link", name="Files", exact=True).click()
     await expect(ui.locator("#files tbody tr")).to_have_count(2)
 
 
@@ -150,19 +157,22 @@ async def test_the_other_pages(ui):
     await ui.get_by_role("button", name="Start").click()
     await expect(ui.locator("#task-state")).to_contain_text("Done")
 
-    await ui.get_by_role("link", name="Tasks").click()
+    await ui.get_by_role("link", name="Tasks", exact=True).click()
     await ui.get_by_label("Search tasks").fill("something else")
     await expect(ui.locator(".task-row")).to_have_count(0)
     await ui.get_by_label("Search tasks").fill("42")
     await expect(ui.locator(".task-row")).to_have_count(1)
     await ui.get_by_role("button", name="Delete Find the number").click()
+    await ui.get_by_role("dialog").get_by_role("button", name="Delete").click()
     await expect(ui.locator("#task-list")).to_contain_text("No tasks yet")
     assert ui.flow.server.store.sessions == {}
 
-    await ui.get_by_role("link", name="Browser").click()
+    await ui.get_by_role("link", name="Browser", exact=True).click()
     await expect(ui.locator("#browser-hint")).to_contain_text("Sign in to sites here")
-    await ui.get_by_role("link", name="Models").click()
-    await expect(ui.locator("#models")).to_contain_text("Up to 4")
+    await ui.get_by_role("link", name="Settings").last.click()
+    await expect(ui.locator("#models .item")).to_have_count(1)
+    await ui.get_by_role("link", name="This installation").click()
+    await expect(ui.locator("#settings")).to_contain_text("Up to 4")
 
 
 async def test_without_a_model(ui):
@@ -171,6 +181,186 @@ async def test_without_a_model(ui):
     await expect(ui.locator("#no-model")).to_be_visible()
     await ui.get_by_label("Task", exact=True).fill("Do something")
     await ui.get_by_role("button", name="Set up a model").click()
-    await expect(ui.get_by_role("heading", name="Models")).to_be_visible()
-    await ui.get_by_role("link", name="New", exact=True).click()
+    await expect(ui.get_by_role("heading", name="Your models")).to_be_visible()
+    await ui.locator(".sidebar").get_by_role("link", name="New task").click()
     await expect(ui.get_by_label("Task", exact=True)).to_have_value("Do something")
+
+
+async def test_the_limits_of_a_task_and_a_click_that_is_held(ui, browsers):  # noqa: F811
+    browsers.holds = [{"id": "h1", "label": "Buy now", "url": "https://shop.test/cart"}]
+    ui.flow.model = Crew([code("click(3)"), say("ordered")])
+    await ui.get_by_role("button", name="Sites:").click()
+    await ui.get_by_label("Open only these sites").fill("https://shop.test/x\npay.test")
+    await ui.get_by_role("button", name="Apply").click()
+    await expect(ui.get_by_role("button", name="Sites: Only shop.test and 1 more")).to_be_visible()
+    await ui.get_by_label("Task", exact=True).fill("Buy it")
+    await ui.get_by_label("Task", exact=True).press("Enter")
+
+    card = ui.locator(".card")
+    await expect(card).to_contain_text("Press “Buy now”?")
+    await expect(card).to_contain_text("shop.test")
+    await expect(ui.locator("#task-state")).to_contain_text("Needs you")
+    await card.get_by_role("button", name="Allow").click()
+    await expect(ui.locator("#task-state")).to_contain_text("Done")
+    await expect(card).to_contain_text("You allowed it.")
+    assert "press h1" in browsers.log
+    assert latest(ui).sites == ["shop.test", "pay.test"]
+
+    await ui.get_by_role("button", name="When Flow asks you").last.click()
+    await ui.get_by_role("menuitemradio", name="At each step").click()
+    await expect(ui.get_by_role("button", name="Asks at each step")).to_be_visible()
+    assert latest(ui).approve == "each"
+
+
+async def test_an_example_that_repeats(ui):
+    script = "report([{'name': 'Lamp', 'price': 12}])"
+    ui.flow.model = Crew([save(script), say("Every day, then.")])
+    await ui.get_by_role("button", name="Watch a price").click()
+    task = ui.get_by_label("Task", exact=True)
+    assert await task.evaluate("(e) => e.value.slice(e.selectionStart, e.selectionEnd)") == (
+        "[link to a product]"
+    )
+    await ui.get_by_role("button", name="Start routine").click()  # not before it is filled in
+    await expect(ui.locator(".toast")).to_contain_text("in brackets")
+    await task.fill("Watch the lamp")
+    await ui.get_by_role("button", name="Start routine").click()
+
+    await expect(ui.get_by_role("heading", name="Watch the lamp")).to_be_visible()
+    await expect(ui.locator("#routines table")).to_contain_text("Lamp")
+    await expect(ui.locator(".run")).to_have_count(1)
+    [routine] = ui.flow.server.routines.store.routines.values()
+    assert routine.script == script and routine.schedule["time"] == "08:00"
+
+    await ui.get_by_role("button", name="Run now").click()
+    await expect(ui.locator(".run")).to_have_count(2)
+    await expect(ui.locator(".run").first).to_contain_text("by script")
+    await ui.get_by_role("button", name="Edit").click()
+    await ui.get_by_label("How often").select_option("every")
+    await ui.get_by_label("Interval").select_option("2 hours")
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.locator("aside .facts-list")).to_contain_text("Every 2 hours")
+    assert routine.schedule == {"every": 120}
+
+    await ui.get_by_role("link", name="Routines").last.click()
+    await ui.get_by_role("switch", name="Run “Watch the lamp”").uncheck()
+    await expect(ui.locator(".routine")).to_contain_text("Paused")
+    assert not routine.enabled
+
+
+async def test_a_finished_task_becomes_a_routine(ui):
+    ui.flow.model = Crew([say("There are 3."), save("report(3)"), say("Saved.")])
+    await ui.get_by_label("Task", exact=True).fill("Count them")
+    await ui.get_by_role("button", name="Start").click()
+    await expect(ui.locator("#task-state")).to_contain_text("Done")
+    await ui.get_by_role("button", name="More", exact=True).click()
+    await ui.get_by_role("menuitem", name="Make this a routine").click()
+    await ui.get_by_role("button", name="Make routine").click()
+    await expect(ui.locator("#log-slot")).to_contain_text("Saved.")
+    await ui.locator("#side-head").get_by_role("link", name="Routine").click()
+    await expect(ui.get_by_role("heading", name="Count them")).to_be_visible()
+
+
+async def test_logins(ui, browsers):  # noqa: F811
+    await ui.get_by_role("link", name="Logins", exact=True).click()
+    await ui.get_by_role("button", name="Add login").click()
+    dialog = ui.get_by_role("dialog")
+    await dialog.get_by_label("Site", exact=True).fill("https://www.shop.test/login")
+    await dialog.get_by_label("User name or email").fill("ada")
+    await dialog.get_by_label("Password", exact=True).fill("s3cret")
+    await dialog.get_by_role("button", name="Save").click()
+    item = ui.locator("#logins .item", has_text="shop.test")
+    await expect(item).to_contain_text("ada")
+    [entry] = ui.flow.server.vault.entries.values()
+    assert ui.flow.server.vault.reveal(entry)["password"] == "s3cret"
+    assert "s3cret" not in await ui.content()
+
+    # Changing something else keeps the password
+    await item.get_by_role("button", name="More about").click()
+    await ui.get_by_role("menuitem", name="Edit").click()
+    await dialog.get_by_label("User name or email").fill("grace")
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(item).to_contain_text("grace")
+    [entry] = ui.flow.server.vault.entries.values()
+    assert ui.flow.server.vault.reveal(entry)["password"] == "s3cret"
+
+    # Exports of other programs
+    async with ui.expect_file_chooser() as chooser:
+        await ui.get_by_role("button", name="Import passwords").click()
+    await (await chooser.value).set_files(
+        [
+            {
+                "name": "p.csv",
+                "mimeType": "text/csv",
+                "buffer": b"url,username,password\nhttps://b.test,b,pw",
+            }
+        ]
+    )
+    await expect(ui.locator("#toasts")).to_contain_text("1 login added")
+    await expect(ui.locator("#logins .item")).to_have_count(2)
+
+    browsers.cookies = [{"domain": ".mail.test", "name": "s", "value": "x"}]
+    await ui.reload()
+    signed_in = ui.locator("#logins .item", has_text="mail.test")
+    await expect(signed_in).to_contain_text("Probably signed in")
+    await signed_in.get_by_role("button", name="Sign out").click()
+    await dialog.get_by_role("button", name="Sign out").click()
+    await expect(signed_in).to_have_count(0)
+    assert browsers.cookies == []
+
+
+async def test_the_settings_of_the_browser(ui, browsers):  # noqa: F811
+    await ui.get_by_role("link", name="Browser", exact=True).click()
+    await ui.get_by_role("tab", name="Settings").click()
+    await ui.get_by_label("Languages").fill("de, en")
+    await ui.get_by_label("Zoom").select_option("125%")
+    await ui.get_by_role("radio", name="Dark").check()
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.locator(".toast")).to_contain_text("Saved")
+    saved = browsers.settings
+    assert (saved["languages"], saved["zoom"], saved["theme"]) == (["de", "en"], 125, "dark")
+    await ui.get_by_role("tab", name="Bring over").click()
+    await expect(ui.locator("#import-code")).to_contain_text("/#")
+
+
+async def test_alerts_and_connections(ui):
+    await ui.goto(ui.url.split("#")[0] + "#/settings/alerts")
+    await ui.locator(".item", has_text="Webhook").get_by_role("button", name="Set up").click()
+    await ui.get_by_label("Address", exact=True).fill("http://127.0.0.1:1/hook")
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.locator(".item", has_text="Webhook")).to_contain_text("127.0.0.1:1")
+    await expect(ui.locator(".toast")).to_contain_text("That did not work")  # nobody is there
+    await ui.get_by_role("switch", name="When a longer task is finished").uncheck()
+    await ui.get_by_role("link", name="Other programs").click()
+    await expect(ui.locator("#settings")).to_contain_text("claude mcp add")
+    assert not ui.flow.server.alerts.wanted("finished")
+
+
+async def test_finding_things_and_the_theme(ui):
+    await ui.keyboard.press("Control+k")
+    await ui.get_by_role("combobox", name="Search").fill("zoom")
+    await ui.keyboard.press("Enter")
+    await expect(ui.get_by_label("Zoom")).to_be_visible()
+    await ui.get_by_role("button", name="Theme").click()
+    await ui.get_by_role("menuitemradio", name="Dark").click()
+    await ui.reload()
+    assert await ui.evaluate("document.documentElement.dataset.theme") == "dark"
+    assert await ui.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(11, 17, 16)"
+
+
+async def test_on_a_phone(ui):
+    await ui.set_viewport_size({"width": 390, "height": 800})
+    await expect(ui.get_by_role("link", name="Routines")).to_be_hidden()
+    await ui.get_by_role("button", name="Menu").click()
+    await ui.get_by_role("link", name="Routines").click()
+    await expect(ui.get_by_text("Nothing repeats yet")).to_be_visible()
+    await expect(ui.get_by_role("link", name="Logins", exact=True)).to_be_hidden()
+    pages = ("", "tasks", "routines", "browser/settings", "browser/bring", "logins", "files")
+    for page in (*pages, "settings/models", "settings/alerts", "settings/programs"):
+        await ui.goto(ui.url.split("#")[0] + f"#/{page}")
+        await ui.wait_for_timeout(150)
+        # Nothing may be wider than the screen
+        wide = await ui.evaluate("""() => [document.documentElement, ...document.querySelectorAll(
+          "main > .page, .scroll")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) =>
+          [...e.querySelectorAll("*")].filter((c) => c.getBoundingClientRect().right > innerWidth)
+            .map((c) => c.outerHTML.slice(0, 80)).slice(0, 5))""")
+        assert not wide, (page, wide)

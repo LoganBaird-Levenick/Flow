@@ -7,68 +7,71 @@
   <title>Flow</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-  <nav class="rail" aria-label="Flow">
-    <a class="brand" href="#/" aria-label="Flow, start page">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 19c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 26c5 0 5-5 10-5s5 5 10 5 4-2 6-3"/></svg>
-    </a>
-    <a href="#/" data-page="home">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New
-    </a>
-    <a href="#/tasks" data-page="tasks">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Tasks
-      <span class="count" id="count" hidden></span>
-    </a>
-    <a href="#/browser" data-page="browser">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9.5h18M6.5 7.3h.01"/></svg>Browser
-    </a>
-    <a href="#/files" data-page="files">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6.5A1.5 1.5 0 0 1 5.5 5H10l2 2.5h6.5A1.5 1.5 0 0 1 20 9v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18Z"/></svg>Files
-    </a>
-    <a href="#/models" data-page="models" class="last">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h8M16 8h4M4 16h4M12 16h8"/><circle cx="14" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg>Models
-    </a>
-  </nav>
+  <header class="topbar">
+    <button type="button" class="bare" id="open-menu" aria-label="Menu" aria-controls="sidebar"><i data-icon="menu"></i></button>
+    <a class="brand" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0M4 21c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0"/></svg>Flow</a>
+    <a class="button bare" href="#/" aria-label="New task"><i data-icon="plus"></i></a>
+  </header>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="side-top">
+      <a class="brand" href="#/" aria-label="Flow, start page"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0M4 21c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0"/></svg><span>Flow</span></a>
+      <button type="button" class="bare" id="fold" aria-label="Fold the sidebar" title="Fold the sidebar"><i data-icon="panel-left"></i></button>
+    </div>
+    <nav aria-label="Flow">
+      <a href="#/" data-page="home" title="New task"><i data-icon="plus"></i><span>New task</span></a>
+      <button type="button" id="find" title="Search"><i data-icon="search"></i><span>Search</span><kbd id="find-key"></kbd></button>
+      <a href="#/tasks" data-page="tasks" title="Tasks"><i data-icon="list-checks"></i><span>Tasks</span><b class="count" id="count" hidden></b></a>
+      <a href="#/routines" data-page="routines" title="Routines"><i data-icon="repeat"></i><span>Routines</span><b class="count" id="routine-count" hidden></b></a>
+      <h2>Yours</h2>
+      <a href="#/browser" data-page="browser" title="Browser"><i data-icon="app-window"></i><span>Browser</span></a>
+      <a href="#/logins" data-page="logins" title="Logins"><i data-icon="key-round"></i><span>Logins</span></a>
+      <a href="#/files" data-page="files" title="Files"><i data-icon="folder"></i><span>Files</span></a>
+    </nav>
+    <nav class="latest" id="latest" aria-label="Latest tasks"></nav>
+    <div class="side-end">
+      <a href="#/settings" data-page="settings" title="Settings"><i data-icon="settings"></i><span>Settings</span></a>
+      <button type="button" class="bare" id="theme" aria-label="Theme"></button>
+    </div>
+  </aside>
+  <div class="veil" id="veil"></div>
 
   <main>
     <section class="page home" id="page-home" aria-labelledby="home-title" hidden>
       <div class="column">
         <h1 id="home-title">What should Flow do?</h1>
-        <p class="lead">It works in real browsers on this computer. Watch it, or step in at any time.</p>
         <form class="ask" id="ask">
-          <textarea id="task" rows="3" aria-label="Task" placeholder="Describe a task: look something up, compare, collect, fill in, book…"></textarea>
+          <textarea id="task" rows="3" aria-label="Task" placeholder="Look something up, compare, collect, fill in, keep an eye on…"></textarea>
           <ul class="attached" id="attached" aria-label="Attached files" hidden></ul>
-          <div class="options">
-            <button type="button" class="icon" id="attach" title="Attach files" aria-label="Attach files">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 11.5-7.3 7.3a4.5 4.5 0 0 1-6.4-6.4l7.8-7.8a3 3 0 0 1 4.3 4.3l-7.7 7.7a1.5 1.5 0 0 1-2.2-2.2l7-6.9"/></svg>
-            </button>
+          <div class="options" id="options">
+            <button type="button" class="bare" id="attach" title="Attach files" aria-label="Attach files"><i data-icon="paperclip"></i></button>
             <input type="file" id="attach-input" multiple hidden>
-            <label class="pill"><span class="sr">Model</span><select id="model"></select></label>
-            <label class="pill"><span class="sr">Logins</span>
-              <select id="logins" title="The logins of your browser. Other tasks and sites do not see them.">
-                <option value="yes">With my logins</option>
-                <option value="">Without logins</option>
-              </select>
-            </label>
-            <label class="pill check" title="Every piece of code waits for your approval before it runs"><input type="checkbox" id="ask-first">Approve each step</label>
-            <button class="primary start" id="start">Start</button>
           </div>
           <fieldset class="fleet">
             <legend class="sr">Number of browsers</legend>
-            <output id="fleet-count"></output>
             <div class="panes" id="panes"></div>
-            <span class="hint" id="fleet-hint"></span>
+            <p><output id="fleet-count"></output> <span class="hint" id="fleet-hint"></span></p>
           </fieldset>
+          <button class="primary start" id="start"><span>Start</span><i data-icon="arrow-up"></i></button>
         </form>
-        <p class="notice error" id="no-model" hidden>Flow needs a model first. It can be one on this computer, such as with Ollama or LM Studio, or one from a cloud provider. <a href="#/models">Set up a model</a></p>
-        <div class="ideas" id="ideas" role="group" aria-label="Examples"></div>
+        <div class="callout" id="no-model" hidden>
+          <i data-icon="cpu"></i>
+          <p><strong>Flow needs a model first.</strong> One that runs on this computer, such as with Ollama or LM Studio, or one from a cloud provider.</p>
+          <a class="button outline" href="#/settings/models">Set up a model</a>
+        </div>
       </div>
       <section class="shelf" id="now" aria-labelledby="now-title" hidden>
         <h2 id="now-title">Working now</h2>
         <div class="cards" id="now-list"></div>
+      </section>
+      <section class="shelf" id="starters" aria-labelledby="starters-title">
+        <h2 id="starters-title">Start from an example</h2>
+        <div class="ideas" id="ideas"></div>
       </section>
       <section class="shelf" id="recent" aria-labelledby="recent-title" hidden>
         <h2 id="recent-title">Recent</h2><a href="#/tasks">All tasks</a>
@@ -79,27 +82,38 @@
     <section class="page" id="page-tasks" aria-labelledby="tasks-title" hidden>
       <header class="page-head">
         <h1 id="tasks-title">Tasks</h1>
-        <input type="search" id="search" placeholder="Search tasks and answers" aria-label="Search tasks">
+        <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="Search tasks and answers" aria-label="Search tasks"></label>
       </header>
       <div class="list" id="task-list"></div>
+    </section>
+
+    <section class="page" id="page-routines" aria-labelledby="routines-title" hidden>
+      <div id="routines"></div>
     </section>
 
     <section class="page full" id="page-browser" aria-labelledby="browser-title" hidden>
       <header class="bar">
         <h1 id="browser-title">Your browser</h1>
-        <span class="hint" id="browser-hint"></span>
+        <div class="tabs" role="tablist" aria-label="Views" id="browser-tabs"></div>
         <div class="controls" id="browser-controls"></div>
       </header>
-      <div class="desk" id="browser-desk"></div>
+      <div class="desk" id="browser-desk" role="tabpanel" aria-label="Live view"></div>
+      <div class="scroll" id="browser-setup" role="tabpanel" hidden></div>
     </section>
+
+    <section class="page" id="page-logins" aria-labelledby="logins-title" hidden><div class="column wide" id="logins"></div></section>
 
     <section class="page" id="page-files" aria-labelledby="files-title" hidden>
       <header class="page-head"><h1 id="files-title">Files</h1><div id="files-tools"></div></header>
       <div class="files" id="files"></div>
     </section>
 
-    <section class="page" id="page-models" aria-labelledby="models-title" hidden>
-      <div class="column" id="models"></div>
+    <section class="page" id="page-settings" aria-labelledby="settings-title" hidden>
+      <div class="column wide">
+        <header class="page-head"><h1 id="settings-title">Settings</h1></header>
+        <nav class="tabs line" id="settings-tabs" aria-label="Settings"></nav>
+        <div id="settings"></div>
+      </div>
     </section>
 
     <section class="page full task" id="page-task" aria-labelledby="task-title" hidden>
@@ -109,8 +123,8 @@
           <div class="states" id="task-state"></div>
           <div class="controls" id="task-controls"></div>
           <div class="tabs" role="tablist" aria-label="Views">
-            <button role="tab" id="tab-watch" aria-controls="watch" aria-selected="true">Live</button>
-            <button role="tab" id="tab-repl" aria-controls="repl" aria-selected="false" tabindex="-1">Python</button>
+            <button type="button" role="tab" id="tab-watch" aria-controls="watch" aria-selected="true"><i data-icon="monitor"></i>Live</button>
+            <button type="button" role="tab" id="tab-repl" aria-controls="repl" aria-selected="false" tabindex="-1"><i data-icon="terminal"></i>Python</button>
           </div>
         </header>
         <div class="desk" id="watch" role="tabpanel" aria-labelledby="tab-watch"><div class="windows" id="windows"></div></div>
@@ -119,7 +133,7 @@
           <form class="prompt" id="repl-form">
             <label for="repl-input" aria-label="Python code">&gt;&gt;&gt;</label>
             <textarea id="repl-input" rows="1" spellcheck="false" autocapitalize="off" placeholder="Run Python in the agent's session"></textarea>
-            <button class="quiet" id="repl-run">Run</button>
+            <button class="outline" id="repl-run"><i data-icon="play"></i>Run</button>
           </form>
         </div>
       </div>
@@ -130,10 +144,9 @@
         <p class="part-over" id="part-over" hidden>This part is finished. <a id="part-over-link" href="#/">Continue in the main conversation</a></p>
         <form class="composer" id="composer">
           <textarea id="message" rows="1" aria-label="Message"></textarea>
-          <div class="composer-row">
-            <label class="check" title="Every piece of code waits for your approval before it runs"><input type="checkbox" id="approve">Approve each step</label>
+          <div class="composer-row" id="composer-row">
             <span class="meter" id="meter"></span>
-            <button class="primary" id="send">Send</button>
+            <button class="primary round" id="send" aria-label="Send" title="Send"><i data-icon="arrow-up"></i></button>
           </div>
         </form>
       </aside>

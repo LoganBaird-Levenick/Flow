@@ -1,5 +1,6 @@
-// The page for adding and choosing models.
-import { $, api, attempt, h } from "./dom.js";
+// Adding, choosing and checking models.
+import { actions, blank, dialog, field, select, sure } from "./controls.js";
+import { $, api, attempt, button, h, icon, seconds } from "./dom.js";
 
 const LOCAL = "http://host.docker.internal";
 const PRESETS = [
@@ -18,8 +19,9 @@ const PRESETS = [
   { name: "Other OpenAI-compatible server", provider: "openai", base_url: `${LOCAL}:8000/v1`, key: true },
 ];
 
-let state = { active: "", models: [], sandbox: null };
+let state = { active: "", models: [] };
 let changed = () => {};
+let timer = 0;
 
 export function initModels(onchange) { changed = onchange; }
 
@@ -28,61 +30,102 @@ function update(data) {
   changed(data);
 }
 
-export function showModels(data) {
-  state = { ...state, ...data };
-  showList();
-}
-
-function render(title, ...body) {
-  $("models").replaceChildren(h("header", { className: "page-head" }, h("h1", { id: "models-title" }, title)), ...body.flat().filter(Boolean));
-}
-
-/** What this installation consists of. */
-function machine() {
-  const { sandbox } = state;
-  if (!sandbox) return h("p", { className: "problem" }, "The sandbox is not running. See ./flow logs.");
-  const on = (value) => (value === "on" ? "On" : "Off");
-  const facts = [
-    ["Browser", sandbox.chrome.replace("Chrome/", "Chromium ")],
-    ["Browsers at the same time", `Up to ${sandbox.max_browsers}`, "Depends on the memory of the sandbox. Set FLOW_SANDBOX_MEMORY or FLOW_MAX_BROWSERS to change it."],
-    ["Browser's own sandbox", sandbox.chrome_sandbox ? "On" : "Not available", sandbox.chrome_sandbox ? "" : "This host does not allow it, so only the container separates web pages from the system. See docs/security.md."],
-    ["Your local network", sandbox.firewall === "on" ? "Out of reach for browsers and Python" : "Reachable"],
-    ["Internet access of Python", on(sandbox.repl_network)],
-  ];
-  return h("dl", { className: "facts-list" }, facts.map(([name, value, hint]) => h("div", {}, h("dt", {}, name), h("dd", {}, value, hint ? h("small", {}, hint) : null))));
-}
-
-function where(model) {
+const where = (model) => {
   const preset = PRESETS.find((p) => p.provider === model.provider && p.base_url === model.base_url);
   return preset ? preset.name : model.base_url || model.provider;
+};
+const isLocal = (model) => !PRESETS.find((p) => p.provider === model.provider && p.base_url === (model.base_url || ""))?.cloud;
+
+export function showModels(data) {
+  state = { ...state, ...data };
+  const found = h("div", { className: "panel" }, h("p", { className: "empty" }, "Looking for model servers on this computer…"));
+  $("settings").replaceChildren(
+    h("section", { className: "block" },
+      h("div", { className: "block-head" }, h("h2", {}, "Your models"), button("plus", "Add a model", { className: state.models.length ? "outline" : "primary", onclick: () => showForm({}) })),
+      h("p", {}, "The selected one is used for new tasks. You can choose another one for each task."),
+      h("div", { className: "panel", id: "models" }, state.models.length ? state.models.map(item)
+        : blank("cpu", "No model yet", "Flow works with any model: one that runs on this computer, or one from a cloud provider."))),
+    h("section", { className: "block", id: "check" }),
+    h("section", { className: "block" }, h("h2", {}, "Found on this computer"), found));
+  api("GET", "models/discover").then((servers) => found.replaceChildren(...(servers.length ? servers.map(server) : [h("p", { className: "empty" },
+    "None. Start Ollama, LM Studio, llama.cpp or vLLM so that it accepts connections from Docker, or run Flow with its own Ollama: ", h("code", {}, "./flow up --ollama"))])))
+    .catch((error) => found.replaceChildren(h("p", { className: "empty problem" }, error.message)));
+  followCheck();
 }
 
-function showList() {
-  const found = h("div", {}, h("p", { className: "hint" }, "Looking for model servers on this machine…"));
-  render("Models",
-    h("section", {},
-      state.models.length ? null : h("p", {}, "Flow works with any model. Choose one that runs on this machine, or one from a cloud provider."),
-      state.models.map((model) => h("div", { className: "model" },
-        h("label", {},
-          h("input", { type: "radio", name: "active", checked: model.id === state.active, onchange: attempt(async () => update(await api("POST", `models/${model.id}/activate`))) }),
-          h("span", {}, model.label, h("small", {}, `${where(model)}${model.id === "environment" ? ", set by the environment" : ""}`))),
-        model.id === "environment" ? null : h("button", { className: "quiet", onclick: () => showForm(model) }, "Edit"))),
-      h("button", { className: state.models.length ? "outline" : "primary", onclick: () => showForm({}) }, "Add a model")),
-    h("section", {}, h("h2", {}, "Found on this computer"), found),
-    h("section", {}, h("h2", {}, "This installation"), machine()));
-  api("GET", "models/discover").then((servers) => {
-    found.replaceChildren(...(servers.length ? servers.map((server) => h("div", { className: "model" },
-      h("span", {}, server.name, h("small", {}, server.models.length ? `${server.models.length} model${server.models.length > 1 ? "s" : ""}: ${server.models.slice(0, 4).join(", ")}${server.models.length > 4 ? "…" : ""}` : "no models installed yet")),
-      h("button", { className: "outline", disabled: !server.models.length, onclick: () => showForm({ provider: server.provider, base_url: server.base_url, model: server.models[0] }) }, "Use")))
-      : [h("p", { className: "hint" }, "None found. Start Ollama, LM Studio, llama.cpp or vLLM so that it accepts connections from Docker, or run Flow with its own Ollama: ./flow up --ollama")]));
-  }).catch((error) => found.replaceChildren(h("p", { className: "problem" }, error.message)));
+const redraw = () => showModels({});
+
+function item(model) {
+  const fixed = model.id === "environment", { check } = model;
+  return h("div", { className: "item" },
+    h("label", {},
+      h("input", { type: "radio", name: "active", checked: model.id === state.active, onchange: attempt(async () => update(await api("POST", `models/${model.id}/activate`))) }),
+      icon(isLocal(model) ? "cpu" : "cloud"),
+      h("span", {}, h("strong", {}, model.label), h("small", {}, `${where(model)}${fixed ? ", set by the environment" : ""}`))),
+    check ? h("span", { className: `tag${check.passed === check.total ? " good" : ""}`, title: check.failed.length ? `Did not pass: ${check.failed.join(", ")}` : "Passed all of them" }, `${check.passed} of ${check.total} test tasks`) : null,
+    actions(button("ellipsis", `More about ${model.label}`, { bare: true }), () => [
+      { icon: "gauge", label: "Check with 4 tasks", run: () => startCheck(model, true) },
+      { icon: "gauge", label: "Check with all 10 tasks", run: () => startCheck(model, false) },
+      fixed ? null : { icon: "pencil", label: "Edit", run: () => showForm(model) },
+      fixed ? null : { icon: "trash", label: "Remove", danger: true, run: attempt(async () => {
+        if (!await sure("Remove this model?", `Flow forgets ${model.label} and its key. The model itself stays where it is.`, "Remove")) return;
+        update(await api("DELETE", `models/${model.id}`));
+        redraw();
+      }) },
+    ]));
 }
+
+const server = (one) => h("div", { className: "item" }, icon("server"),
+  h("span", {}, h("strong", {}, one.name), h("small", {}, one.models.length ? `${one.models.length} model${one.models.length > 1 ? "s" : ""}: ${one.models.slice(0, 4).join(", ")}${one.models.length > 4 ? "…" : ""}` : "No models installed yet")),
+  h("button", { type: "button", className: "outline", disabled: !one.models.length, onclick: () => showForm({ provider: one.provider, base_url: one.base_url, model: one.models[0] }) }, "Use"));
+
+// -- checks -------------------------------------------------------------------------------
+
+const startCheck = attempt(async (model, quick) => {
+  await api("POST", "check", { model: model.id, quick });
+  followCheck();
+});
+
+/** Show how a check goes for as long as it runs. */
+async function followCheck() {
+  clearTimeout(timer);
+  const box = $("check");
+  if (!box?.isConnected) return;
+  let state_ = {};
+  try { state_ = await api("GET", "check"); } catch { /* shown as if there was none */ }
+  const wasRunning = box.dataset.running === "true";
+  box.dataset.running = String(Boolean(state_.running));
+  if (wasRunning && !state_.running) update(await api("GET", "status"));
+  if (wasRunning && !state_.running && $("check") === box) $("models").replaceChildren(...state.models.map(item));
+  showCheck(box, state_);
+  if (state_.running) timer = setTimeout(followCheck, 1500);
+}
+
+function showCheck(box, { model, total, results = [], now, running, trouble }) {
+  const name = state.models.find((one) => one.id === model)?.label || "the model";
+  const active = state.models.find((one) => one.id === state.active);
+  const passed = results.filter((result) => result.passed).length;
+  const bar = h("i");
+  bar.style.width = `${total ? (results.length / total) * 100 : 0}%`;
+  box.replaceChildren(
+    h("div", { className: "block-head" }, h("h2", {}, "Is it good enough?"),
+      running ? h("button", { type: "button", className: "danger outline", onclick: attempt(async () => { await api("DELETE", "check"); followCheck(); }) }, "Stop")
+        : active ? button("gauge", `Check ${active.label}`, { className: "outline", onclick: () => startCheck(active, true) }) : null),
+    h("p", {}, "Small models often lose the thread on real sites. Flow can try yours on small pages of its own that look like a shop: read a table, go through pages, fill in a form, and not be fooled by orders hidden in a page."),
+    ...(total ? [h("div", { className: "panel" },
+      h("div", { className: "item" }, h("span", {}, h("strong", {}, running ? `Checking ${name}: ${now}` : `${name}: ${passed} of ${results.length} right`), running ? h("div", { className: "meter-bar", role: "progressbar", "aria-valuenow": results.length, "aria-valuemax": total }, bar) : null)),
+      trouble ? h("div", { className: "item" }, icon("circle-exclamation-point"), h("span", { className: "problem" }, trouble)) : null,
+      results.map((result) => h("div", { className: "item" }, h("span", { className: `mark${result.passed ? "" : " bad"}` }, icon(result.passed ? "check" : "x")),
+        h("span", {}, h("strong", {}, result.name), result.passed ? null : h("small", { title: result.trouble || result.answer }, result.trouble || `Answered: ${result.answer}`)),
+        h("span", { className: "hint" }, seconds(result.seconds))))) ] : []));
+}
+
+// -- adding and changing ------------------------------------------------------------------
 
 function showForm(model) {
   let matching = PRESETS.findIndex((p) => p.provider === model.provider && p.base_url === (model.base_url || ""));
   if (matching < 0 && model.provider === "openai") matching = PRESETS.length - 1; // some other server
   if (matching < 0) matching = Math.max(0, PRESETS.findIndex((p) => p.provider === model.provider));
-  const field = (label, input, hint, wide) => h("label", { className: wide ? "wide" : "" }, label, input, hint ? h("span", { className: "hint" }, hint) : null);
   const option = (value, label, selected) => h("option", { value, selected }, label);
 
   const preset = h("select", { onchange: () => apply(PRESETS[preset.value]) },
@@ -93,12 +136,11 @@ function showForm(model) {
   const names = h("datalist", { id: "model-names" });
   const name = h("input", { value: model.model || "", list: "model-names", required: true, autocomplete: "off", spellcheck: false });
   const context = h("input", { type: "number", min: 2048, step: 1, value: model.context_window || "", placeholder: "Automatic" });
-  const choice = (value, labels) => h("select", {}, Object.entries(labels).map(([v, label]) => option(v, label, v === String(value ?? ""))));
+  const choice = (value, labels) => select(Object.entries(labels), value ?? "");
   const vision = choice(model.vision, { "": "Automatic", true: "Yes", false: "No" });
   const tools = choice(model.tools === "auto" ? "" : model.tools, { "": "Automatic", native: "Native tool calls", text: "Plain text (works with every model)" });
   const effort = h("input", { value: model.effort || "", placeholder: "Default", list: "efforts" });
-  const status = h("p", { className: "hint", role: "status" });
-  const done = h("a", { className: "button outline", href: "#/", hidden: true }, "Start a task");
+  const status = h("p", { className: "hint wide", role: "status" });
   const provider = () => PRESETS[preset.value].provider;
 
   function apply(p) {
@@ -110,7 +152,7 @@ function showForm(model) {
   async function load() {
     const ticket = ++latest;
     names.replaceChildren();
-    status.className = "hint";
+    status.className = "hint wide";
     status.textContent = "Fetching the list of models…";
     try {
       const list = await api("POST", "models/available", { id: model.id, provider: provider(), base_url: url.value, api_key: key.value || null });
@@ -127,7 +169,7 @@ function showForm(model) {
 
   const save = async (event) => {
     event.preventDefault();
-    status.className = "hint";
+    status.className = "hint wide";
     status.textContent = "Trying the model. A local one may need a minute to load…";
     try {
       const data = await api("POST", "models", {
@@ -139,32 +181,31 @@ function showForm(model) {
       update(data);
       const can = await api("POST", `models/${data.id}/test`);
       update(await api("POST", `models/${data.id}/activate`));
-      status.className = "success";
+      status.className = "success wide";
       status.textContent = `Ready: ${can.context_window.toLocaleString()} tokens of context, ${can.vision ? "sees images" : "text only"}, ${can.tools ? "native tool calls" : "plain-text tool use"}.`;
-      done.hidden = false;
+      later.textContent = "Done";
+      redraw();
     } catch (error) {
-      status.className = "problem";
+      status.className = "problem wide";
       status.textContent = error.message;
     }
   };
-  const remove = attempt(async () => { update(await api("DELETE", `models/${model.id}`)); showList(); });
-
-  render(model.id ? "Edit model" : "Add a model", h("form", { onsubmit: save, className: "fields" },
-    field("Where it runs", preset, null, true),
-    field("Address", url),
-    field("API key", key),
-    field("Model", name, null, true),
-    names, h("datalist", { id: "efforts" }, ["none", "low", "medium", "high"].map((value) => h("option", { value }))),
-    h("details", { className: "wide" }, h("summary", { className: "hint" }, "Details"),
-      h("div", { className: "fields" },
-        field("Context window (tokens)", context, "For Ollama this is also how much memory is reserved."),
-        field("Reasoning effort", effort),
-        field("Can see images", vision),
-        field("Tool use", tools))),
-    h("div", { className: "wide row" }, status, done),
-    h("div", { className: "wide row" },
-      h("button", { className: "primary" }, "Save and use"),
-      h("button", { type: "button", className: "quiet", onclick: showList }, "Back"),
-      model.id ? h("button", { type: "button", className: "danger", onclick: remove }, "Remove") : null)));
+  const later = h("button", { type: "button", className: "outline" }, "Cancel");
+  dialog(model.id ? "Edit model" : "Add a model", (close) => {
+    later.addEventListener("click", close);
+    return h("form", { onsubmit: save, className: "fields" },
+      field("Where it runs", preset, null, "wide"),
+      field("Model", name, null, "wide"),
+      field("Address", url), field("API key", key),
+      names, h("datalist", { id: "efforts" }, ["none", "low", "medium", "high"].map((value) => h("option", { value }))),
+      h("details", { className: "wide" }, h("summary", { className: "hint" }, "Details"),
+        h("div", { className: "fields" },
+          field("Context window (tokens)", context, "For Ollama this is also how much memory is reserved."),
+          field("Reasoning effort", effort),
+          field("Can see images", vision),
+          field("Tool use", tools))),
+      status,
+      h("footer", { className: "wide" }, later, h("button", { className: "primary" }, "Save and use")));
+  });
   if (!model.provider) apply(PRESETS[0]); else load();
 }

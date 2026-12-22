@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Bring over my browser · Flow</title>
+  <link rel="icon" href="icons/48.png">
+  <link rel="stylesheet" href="page.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body>
+  <main>
+    <p class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0M4 21c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0"/></svg>Flow</p>
+    <h1>Bring over my browser</h1>
+    <p class="lead">Copy what you choose from this browser into Flow, so that its tasks can work with your accounts and your settings.</p>
+
+    <form class="panel" id="connect">
+      <label for="code"><strong>Connection code</strong><small>In Flow, open Browser, Bring over, and copy the code.</small></label>
+      <div class="row">
+        <input id="code" autocomplete="off" spellcheck="false" placeholder="http://localhost:7860/#…" required>
+        <button class="primary" id="connect-button">Connect</button>
+      </div>
+      <p class="problem" id="connect-problem" role="alert" hidden></p>
+    </form>
+
+    <div class="panel connected" id="connected" hidden>
+      <svg class="icon good" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+      <p>Connected to <strong id="address"></strong></p>
+      <button class="quiet" id="disconnect">Disconnect</button>
+    </div>
+
+    <form id="choose" hidden>
+      <section>
+        <h2>Logins</h2>
+        <p class="hint">Flow gets the cookies of the sites you select, and is signed in there as you are here. A task that may use your logins can act in your name there, so select only what you need.</p>
+        <div class="panel" id="logins">
+          <button type="button" class="outline" id="show-sites"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.300a1 1 0 0 0 1.4 0l2.1-2.100a1 1 0 0 0 0-1.400L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>Show the sites I am signed in to</button>
+          <p class="hint" id="why">Your browser asks for permission first. The extension gives it back as soon as it is done.</p>
+          <div id="sites" hidden>
+            <div class="row"><input type="search" id="search" placeholder="Search sites" aria-label="Search sites"><span class="hint" id="selected" role="status"></span></div>
+            <ul id="list" aria-label="Sites"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Bookmarks and settings</h2>
+        <div class="panel lines">
+          <label class="toggle"><span><strong>Bookmarks</strong><small id="bookmark-count"></small></span><input type="checkbox" role="switch" id="take-bookmarks" checked></label>
+          <label class="toggle"><span><strong>Settings</strong><small id="settings-text"></small></span><input type="checkbox" role="switch" id="take-settings" checked></label>
+        </div>
+        <p class="hint">Saved passwords cannot be read by an extension. Export them from your browser, and import the file under Logins in Flow.</p>
+      </section>
+
+      <footer>
+        <p id="result" role="status"></p>
+        <button class="primary" id="bring">Bring over</button>
+      </footer>
+    </form>
+  </main>
+</body>
+</html>

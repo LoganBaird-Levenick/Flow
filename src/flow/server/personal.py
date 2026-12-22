@@ -148,6 +148,4 @@ class Personal:
                 result["settings"] = sorted(settings)
         if cookies:
             result["cookies"] = await sandbox.add_cookies(cookies)
-            hosts = {cookie["domain"].lstrip(".") for cookie in cookies}
-            result["cookies"]["sites"] = len(hosts)
         return result

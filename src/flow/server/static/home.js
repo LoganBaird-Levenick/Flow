@@ -1,25 +1,39 @@
 // The start page: say what to do, in how many browsers, and go.
-import { $, api, attempt, autosize, h, toast } from "./dom.js";
+import { approvalPicker, loginsPicker, NOTIFY, sitesPicker } from "./choices.js";
+import { field, picker, popover, select } from "./controls.js";
+import { $, api, attempt, autosize, button, dropZone, h, icon, recall, remember, toast } from "./dom.js";
+import { scheduleFields, scheduleWords, zone } from "./schedule.js";
 import { card, reconcile, refreshPhotos } from "./tasks.js";
 
+// What is in square brackets is for the user to fill in.
 const IDEAS = [
-  ["Compare the cheapest server with 4 GB of memory at Hetzner, DigitalOcean, OVHcloud and Scaleway. Put price, CPU and traffic in a table.", 4],
-  ["Find the latest release of Django, FastAPI, Flask, Starlette and Litestar, and sum up what is new in each.", 5],
-  ["Collect today's top 30 Hacker News stories with points and links in a CSV file.", 1],
-  ["Go through my GitHub notifications and list the ones that need an answer from me.", 1, true],
+  { icon: "tag", title: "Watch a price", text: "Watch the price of [link to a product]. Tell me when it costs less than [amount].", repeat: { time: "08:00" } },
+  { icon: "house", title: "Collect new listings", text: "Look on [link to your search] for new flats that fit: [what matters to you]. Give me title, price, size and link of each.", repeat: { time: "07:30" } },
+  { icon: "scale", title: "Compare offers", text: "Compare [product or service] at [four shops or providers]. Put price, delivery and conditions in a table, and say which one you would take.", browsers: 4 },
+  { icon: "table-2", title: "Fill in a spreadsheet", text: "The attached file has a list of [companies]. Look up the [website, address and phone number] of each and save everything as a new Excel file.", browsers: 4, files: true },
+  { icon: "receipt", title: "Download invoices", text: "Sign in to [site] and download the invoice of last month. Save it as a PDF, named after the date and the amount.", logins: true, repeat: { time: "09:00", day: 2 } },
+  { icon: "newspaper", title: "A morning briefing", text: "Read the front pages of [three news sites] and sum up the five most important stories, with links.", browsers: 3, repeat: { time: "07:00" } },
+  { icon: "book-open", title: "Research a question", text: "Find out [your question]. Read at least five good sources, say where they disagree, and link them.", browsers: 3 },
+  { icon: "inbox", title: "Go through notifications", text: "Go through my [GitHub] notifications and list the ones that need an answer from me.", logins: true },
+  { icon: "briefcase-business", title: "Find a job", text: "Look on [job site] for [job title] jobs in [place] that are new since yesterday. Give me title, company, salary and link.", repeat: { time: "08:00", days: [0, 1, 2, 3, 4] } },
 ];
 const LAST = "flow-choices";
+
+const facts = ({ repeat, browsers, logins }) => {
+  const text = [repeat ? scheduleWords(repeat) : null, browsers ? `${browsers} browsers` : null, logins ? "with your logins" : null].filter(Boolean).join(", ");
+  return text[0].toUpperCase() + text.slice(1);
+};
 
 let settings = { active: "", models: [] };
 let files = [];
 let maximum = 1;
 let wanted = 1; // how many browsers the user chose, even if there is no room for them now
+let repeat = null; // a schedule, or null for a task that is done once
+let notify = "changes";
 let fit = () => {};
+let model, logins, approve, sites, again;
 
-const remembered = () => { try { return JSON.parse(localStorage.getItem(LAST)) || {}; } catch { return {}; } };
-function remember() {
-  try { localStorage.setItem(LAST, JSON.stringify({ browsers: wanted, logins: $("logins").value })); } catch { /* private mode */ }
-}
+const keepChoices = () => remember(LAST, { browsers: wanted, logins: logins.value, approve: approve.value });
 
 // -- how many browsers --------------------------------------------------------------------
 
@@ -27,19 +41,45 @@ function showFleet() {
   const chosen = Math.min(wanted, maximum);
   if ($("panes").children.length !== maximum) {
     $("panes").replaceChildren(...Array.from({ length: maximum }, (_, index) => h("label", { className: "pane", title: index ? `${index + 1} browsers` : "1 browser" },
-      h("input", { type: "radio", name: "browsers", value: index + 1, "aria-label": index ? `${index + 1} browsers` : "1 browser", onchange: () => { wanted = index + 1; showFleet(); remember(); } }))));
+      h("input", { type: "radio", name: "browsers", value: index + 1, "aria-label": index ? `${index + 1} browsers` : "1 browser", onchange: () => { wanted = index + 1; showFleet(); keepChoices(); } }))));
   }
   $("panes").children[chosen - 1].firstChild.checked = true;
   $("fleet-count").textContent = chosen === 1 ? "1 browser" : `${chosen} browsers`;
-  $("fleet-hint").textContent = chosen === 1 ? "Works step by step. Add browsers for tasks with several parts." : `Splits the task and works on up to ${chosen} parts at the same time.`;
+  $("fleet-hint").textContent = chosen === 1 ? "works step by step. Add more for tasks with several parts." : `split the task and work on up to ${chosen} parts at the same time.`;
+}
+
+// -- again and again ----------------------------------------------------------------------
+
+function setRepeat(schedule) {
+  repeat = schedule;
+  again.lastChild.textContent = repeat ? scheduleWords(repeat) : "Once";
+  again.classList.toggle("on", Boolean(repeat));
+  again.setAttribute("aria-label", `Repeat: ${again.lastChild.textContent}`);
+  $("start").firstChild.textContent = settings.models.length ? (repeat ? "Start routine" : "Start") : "Set up a model";
+}
+
+function repeatChip() {
+  again = button("repeat", "Once", { className: "chip", title: "Repeat this" });
+  popover(again, (close) => {
+    const fields = scheduleFields(repeat || { time: "08:00" });
+    const tell = select(NOTIFY, notify);
+    return [
+      field("Repeat this", fields),
+      field("Tell me", tell),
+      h("p", { className: "hint" }, "The first time, the agent does the task and writes a script for it. After that the script runs by itself, without a model."),
+      h("footer", {},
+        repeat ? h("button", { type: "button", className: "quiet", onclick: () => { setRepeat(null); close(); } }, "Do it once") : null,
+        h("button", { type: "button", className: "primary", onclick: () => { notify = tell.value; setRepeat(fields.value); close(); } }, "Repeat")),
+    ];
+  }, { className: "menu form" });
 }
 
 // -- files --------------------------------------------------------------------------------
 
 function showAttached() {
   $("attached").hidden = !files.length;
-  $("attached").replaceChildren(...files.map((file) => h("li", {}, file.name,
-    h("button", { type: "button", "aria-label": `Remove ${file.name}`, onclick: () => { files = files.filter((f) => f !== file); showAttached(); } }, "×"))));
+  $("attached").replaceChildren(...files.map((file) => h("li", {}, icon("file"), file.name,
+    button("x", `Remove ${file.name}`, { bare: true, onclick: () => { files = files.filter((f) => f !== file); showAttached(); } }))));
 }
 
 function attach(list) {
@@ -65,22 +105,42 @@ async function upload() {
 
 // -- the form -----------------------------------------------------------------------------
 
+/** Select the next thing that is still to be filled in. */
+function nextGap(from = 0) {
+  const area = $("task"), gap = /\[[^\]\n]+\]/g;
+  gap.lastIndex = from;
+  const found = gap.exec(area.value) || (from ? /\[[^\]\n]+\]/.exec(area.value) : null);
+  if (!found) return false;
+  area.focus();
+  area.setSelectionRange(found.index, found.index + found[0].length);
+  return true;
+}
+
 const start = attempt(async () => {
   const text = $("task").value.trim();
-  if (!settings.models.length) return void (location.hash = "#/models");
+  if (!settings.models.length) return void (location.hash = "#/settings/models");
   if (!text) return $("task").focus();
+  if (IDEAS.some((idea) => idea.text.match(/\[[^\]]+\]/g).some((gap) => text.includes(gap))) && nextGap()) return toast(new Error("Fill in the part in brackets first."));
   $("start").disabled = true;
   try {
-    const attached = await upload();
-    const session = await api("POST", "sessions", {
-      browsers: Math.min(wanted, maximum), logins: Boolean($("logins").value), approve: $("ask-first").checked, model: $("model").value,
-    });
-    await api("POST", `sessions/${session.id}/message`, { text: text + attached });
+    const task = text + await upload();
+    const choices = { browsers: Math.min(wanted, maximum), logins: logins.value, approve: approve.value, sites: sites.value, model: model.value };
+    let next;
+    if (repeat) {
+      const routine = await api("POST", "routines", { ...choices, model: "", task, schedule: repeat, zone: zone(), notify });
+      next = `#/routines/${routine.id}`;
+    } else {
+      const session = await api("POST", "sessions", choices);
+      await api("POST", `sessions/${session.id}/message`, { text: task });
+      next = `#/task/${session.id}`;
+    }
     $("task").value = "";
     files = [];
+    sites.value = [];
+    setRepeat(null);
     showAttached();
     fit();
-    location.hash = `#/task/${session.id}`;
+    location.hash = next;
   } finally { $("start").disabled = false; }
 });
 
@@ -88,10 +148,13 @@ export function homeKnows({ models, active, sandbox }) {
   settings = { models, active };
   maximum = sandbox?.max_browsers || 1;
   showFleet();
-  $("model").replaceChildren(
-    ...models.map((model) => h("option", { value: model.id, selected: model.id === active }, model.label)),
-    h("option", { value: "+", selected: !models.length }, models.length ? "Add a model…" : "Choose a model…"));
-  $("start").textContent = models.length ? "Start" : "Set up a model";
+  const settle = () => { model.value = settings.active; location.hash = "#/settings/models"; };
+  model.setOptions([
+    ...models.map((one) => ({ value: one.id, icon: one.provider === "ollama" || /host\.docker|\/\/ollama/.test(one.base_url) ? "cpu" : "cloud", label: one.label, hint: one.check ? `Passed ${one.check.passed} of ${one.check.total} test tasks` : null })),
+    ...(models.length ? [{ line: true }] : []),
+    { value: "+", icon: "plus", label: models.length ? "Add a model" : "Choose a model", run: settle },
+  ], active || "+");
+  setRepeat(repeat);
   $("no-model").hidden = models.length > 0;
 }
 
@@ -101,45 +164,44 @@ export function homeShows(tasks) {
   const past = tasks.filter((task) => task.status === "idle" && task.started).slice(0, 6);
   $("now").hidden = !busy.length;
   $("recent").hidden = !past.length;
-  $("ideas").hidden = busy.length > 0 || past.length > 3; // by then everybody knows what this is
   reconcile($("now-list"), busy, (task) => task.id, card);
   reconcile($("recent-list"), past, (task) => task.id, card);
   refreshPhotos($("now-list"));
 }
 
 export function initHome(activated) {
-  const area = $("task"), last = remembered();
+  const area = $("task"), last = recall(LAST, {});
   fit = autosize(area);
   wanted = last.browsers || 1;
-  if (last.logins === "") $("logins").value = "";
-  $("logins").addEventListener("change", remember);
+  model = picker({ label: "Model", name: "cpu", options: [{ value: "+", label: "Choose a model" }], value: "+",
+    onchange: attempt(async (id) => activated(await api("POST", `models/${id}/activate`))) });
+  logins = loginsPicker(last.logins !== false && last.logins !== "", keepChoices);
+  approve = approvalPicker(last.approve || "important", keepChoices);
+  sites = sitesPicker([]);
+  repeatChip();
+  $("options").append(model, logins, approve, sites, again);
+
   $("ask").addEventListener("submit", (event) => { event.preventDefault(); start(); });
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); start(); }
+    if (event.key === "Tab" && !event.shiftKey && nextGap(area.selectionEnd)) event.preventDefault();
   });
-  $("model").addEventListener("change", attempt(async () => {
-    if ($("model").value !== "+") return activated(await api("POST", `models/${$("model").value}/activate`));
-    $("model").value = settings.active || "+";
-    location.hash = "#/models";
-  }));
-
   $("attach").addEventListener("click", () => $("attach-input").click());
   $("attach-input").addEventListener("change", (event) => { attach(event.target.files); event.target.value = ""; });
-  const form = $("ask");
-  for (const type of ["dragenter", "dragover"]) form.addEventListener(type, (event) => { event.preventDefault(); form.classList.add("drop"); });
-  for (const type of ["dragleave", "drop"]) form.addEventListener(type, (event) => { event.preventDefault(); form.classList.remove("drop"); });
-  form.addEventListener("drop", (event) => attach(event.dataTransfer.files));
+  dropZone($("ask"), attach);
   area.addEventListener("paste", (event) => {
     if (event.clipboardData.files.length) { event.preventDefault(); attach(event.clipboardData.files); }
   });
 
-  $("ideas").replaceChildren(...IDEAS.map(([idea, browsers, logins]) => h("button", { type: "button", onclick: () => {
-    area.value = idea;
-    wanted = browsers;
-    if (logins) $("logins").value = "yes";
+  $("ideas").replaceChildren(...IDEAS.map((idea) => h("button", { type: "button", onclick: () => {
+    area.value = idea.text;
+    wanted = idea.browsers || 1;
+    logins.value = Boolean(idea.logins);
+    setRepeat(idea.repeat || null);
     showFleet();
-    if (browsers > maximum) toast(`This machine has room for ${maximum} at a time. The other parts wait for their turn.`);
     fit();
-    area.focus();
-  } }, h("span", {}, idea), h("small", {}, browsers > 1 ? `${browsers} browsers` : logins ? "With your logins" : "1 browser"))));
+    $("page-home").scrollTo({ top: 0, behavior: "smooth" });
+    nextGap();
+    if (idea.files) toast("Attach your file with the paper clip.", "paperclip");
+  } }, icon(idea.icon), h("span", {}, h("strong", {}, idea.title), h("small", {}, facts(idea))))));
 }

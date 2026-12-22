@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Flow: bring over my browser",
+  "short_name": "Flow",
+  "description": "Copies the logins, bookmarks and settings that you choose from this browser into Flow, on your own computer.",
+  "version": "1.0",
+  "minimum_chrome_version": "120",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Bring logins, bookmarks and settings over to Flow" },
+  "background": { "service_worker": "background.js" },
+  "options_page": "page.html",
+  "permissions": ["bookmarks", "cookies", "storage"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"]
+}

@@ -1,5 +1,5 @@
 // Live pictures of browsers, over VNC.
-import { attempt, h, toast } from "./dom.js";
+import { attempt, button, h, toast } from "./dom.js";
 
 let available = true;
 let library = null;
@@ -69,7 +69,7 @@ export class LiveView {
   }
 
   paste = attempt(async () => {
-    if (!navigator.clipboard?.readText) return toast("This browser does not allow reading the clipboard here.");
+    if (!navigator.clipboard?.readText) return toast(new Error("This browser does not allow reading the clipboard here."));
     const text = await navigator.clipboard.readText();
     if (!this.rfb || !text) return;
     this.rfb.clipboardPasteFrom(text);
@@ -82,7 +82,7 @@ export class LiveView {
   });
 
   pasteButton() {
-    return h("button", { className: "quiet", title: "Paste your clipboard into the browser", onclick: () => this.paste() }, "Paste clipboard");
+    return button("clipboard-paste", "Paste your clipboard into this browser", { bare: true, onclick: () => this.paste() });
   }
 }
 

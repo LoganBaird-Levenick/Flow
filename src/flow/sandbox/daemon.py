@@ -27,7 +27,7 @@ from starlette.routing import Route
 
 from .desktop import MAIN, Browser, BrowserError, Browsers, DesktopConfig, identity_of
 from .kernels import KernelConfig, KernelPool
-from .settings import SEARCH_ENGINES, SettingsError
+from .settings import SEARCH_ENGINES, SettingsError, site_of
 from .signin import Login
 
 log = logging.getLogger("flow.sandbox")
@@ -154,7 +154,8 @@ class Api:
     async def put_cookies(self, request: Request) -> JSONResponse:
         cookies = (await request.json())["cookies"]
         added = await self._main_browser().add_cookies(cookies)
-        return JSONResponse({"added": added, "refused": len(cookies) - added})
+        sites = len({site_of(cookie["domain"]) for cookie in cookies})
+        return JSONResponse({"added": added, "refused": len(cookies) - added, "sites": sites})
 
     async def forget_site(self, request: Request) -> JSONResponse:
         removed = await self._main_browser().forget(request.path_params["site"])

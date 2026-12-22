@@ -170,7 +170,7 @@ async def test_files_say_what_they_are(flow, monkeypatch):  # noqa: F811
 
     async def add_cookies(cookies):
         seen["cookies"] = cookies
-        return {"added": len(cookies), "refused": 0}
+        return {"added": len(cookies), "refused": 0, "sites": 1}
 
     monkeypatch.setattr(flow.server.sandbox, "change_settings", change_settings)
     monkeypatch.setattr(flow.server.sandbox, "add_cookies", add_cookies)

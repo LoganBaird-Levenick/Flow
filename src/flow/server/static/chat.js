@@ -1,9 +1,22 @@
 // Renders a session's event stream: as a conversation, and as a notebook of what ran.
-import { api, attempt, h, seconds } from "./dom.js";
+import { api, attempt, h, icon, seconds } from "./dom.js";
 import { markdown } from "./markdown.js";
 import { describe, plain, stateOf } from "./tasks.js";
 
 const FAILED = { error: "Error", timeout: "Timed out", "timeout-died": "Timed out, REPL restarted", interrupted: "Interrupted", died: "The REPL crashed" };
+const AUTHORS = { agent: "Agent", user: "You", routine: "Script of the routine", script: "Script, tried out", program: "Another program" };
+const SIGNED_IN = {
+  signed_in: "Signed in", needs_code: "The site asks for a code", rejected: "The site refused the login",
+  elsewhere: "The form is on another site", no_form: "Found no form", failed: "Did not work",
+};
+
+/** Set the small sign in front of a step. */
+function setMark(node, name, kind = "") {
+  node.className = `mark ${name ? kind : "busy"}`.trim();
+  node.replaceChildren(...(name ? [icon(name)] : []));
+}
+
+const heading = (picture, text) => h("h3", {}, icon(picture), text);
 
 export class Conversation {
   /** `changed` is called with the state of the team whenever there is a new one. */
@@ -16,7 +29,7 @@ export class Conversation {
     this.lastSeq = 0;
     this.meter = { text: "", title: "" };
     this.log = h("div", { className: "log", tabIndex: 0, "aria-label": "Conversation" });
-    this.cells = h("div", { className: "cells" }, h("p", { className: "empty" }, "Everything the agent runs shows up here. You can run code in the same session."));
+    this.cells = h("div", { className: "cells" }, h("p", { className: "empty" }, "All code that runs for this task shows up here. You can run your own in the same session."));
     this.source = new EventSource(`/api/sessions/${id}/events`);
     this.source.onmessage = (message) => this.handle(JSON.parse(message.data));
   }
@@ -118,14 +131,14 @@ export class Conversation {
       } });
       return h("li", {}, row);
     });
-    this.add(h("section", { className: "plan" }, h("h3", {}, parts.length > 1 ? `Split into ${parts.length} parts` : "Handed on one part"), h("ol", {}, rows)));
+    this.add(h("section", { className: "plan" }, h("h3", {}, icon("users"), parts.length > 1 ? `Split into ${parts.length} parts` : "Handed on one part"), h("ol", {}, rows)));
   }
 
   on_user({ text }) { this.add(h("div", { className: "user" }, text)); }
 
   on_reply({ text, thinking, usage }) {
     this.clearLive();
-    if (thinking) this.add(h("details", { className: "thinking" }, h("summary", {}, "Thought ▸"), h("div", {}, thinking)));
+    if (thinking) this.add(h("details", { className: "thinking" }, h("summary", {}, "Thought", icon("chevron-right", "small")), h("div", {}, thinking)));
     if (text) this.add(markdown(text));
     if (usage?.input && usage.context) {
       const used = usage.input + usage.output;
@@ -147,7 +160,7 @@ export class Conversation {
 
     const cellOutput = h("pre", { hidden: true });
     const label = h("span", {}, "running");
-    const cell = h("article", { className: `cell by-${by}` }, h("header", {}, h("span", {}, by === "user" ? "You" : "Agent"), label), h("pre", { className: "code" }, code), cellOutput);
+    const cell = h("article", { className: `cell by-${by}` }, h("header", {}, h("span", {}, AUTHORS[by] || "Agent"), label), h("pre", { className: "code" }, code), cellOutput);
 
     const step = { node, body, mark, time, output, cell, cellOutput, label };
     step.write = (text) => {
@@ -159,7 +172,7 @@ export class Conversation {
     };
     this.steps.set(id, step);
     this.running = step;
-    if (by === "agent") this.add(node);
+    if (by !== "user") this.add(node);
     const cells = this.cells;
     cells.querySelector(".empty")?.remove();
     cells.append(cell);
@@ -170,8 +183,7 @@ export class Conversation {
     const step = this.steps.get(id);
     if (!step) return;
     const failed = FAILED[status];
-    step.mark.className = failed ? "mark bad" : "mark";
-    step.mark.textContent = failed ? "✕" : "✓";
+    setMark(step.mark, failed ? "x" : "check", failed ? "bad" : "");
     step.mark.title = failed || "Done";
     step.time.textContent = step.label.textContent = seconds(duration);
     if (failed) step.label.textContent += `, ${failed.toLowerCase()}`;
@@ -195,7 +207,7 @@ export class Conversation {
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
     const row = h("div", { className: "row" }, input, h("button", { className: "primary", onclick: send }, "Reply"),
       h("button", { className: "outline", onclick: () => { input.value = ""; send(); } }, "Done"));
-    const node = h("div", { className: "card" }, h("h3", {}, "The agent asks"), markdown(question), row);
+    const node = h("div", { className: "card" }, heading("message-square", "The agent asks"), markdown(question), row);
     this.steps.set(`ask-${id}`, { node, row });
     this.add(node);
     if (!document.hidden && this.log.checkVisibility?.()) input.focus({ preventScroll: true });
@@ -211,23 +223,55 @@ export class Conversation {
     const step = this.steps.get(id);
     if (!step) return;
     step.node.open = true;
-    step.mark.className = "mark";
-    step.mark.textContent = "?";
+    setMark(step.mark, "circle-question-mark", "you");
     const input = h("input", { placeholder: "Say what to do instead (optional)" });
     const decide = (approved) => attempt(() => this.post("answer", { approved, text: approved ? "" : input.value }));
-    const card = h("div", { className: "card" }, h("h3", {}, "Run this code?"),
+    const card = h("div", { className: "card" }, heading("hand", "Run this code?"),
       h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Run"), input, h("button", { className: "outline", onclick: decide(false) }, "Don't run")));
     step.approval = card;
     this.add(card);
   }
 
+  /** A click that would send, buy, publish or delete something. The page waits for the user. */
+  on_hold({ id, label, url }) {
+    const input = h("input", { placeholder: "Say what to do instead (optional)" });
+    const decide = (approved) => attempt(() => this.post("answer", { approved, text: approved ? "" : input.value }));
+    let host = url;
+    try { host = new URL(url).hostname || url; } catch { /* shown as it is */ }
+    const row = h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Allow"), input, h("button", { className: "outline", onclick: decide(false) }, "Don't"));
+    const node = h("div", { className: "card" }, heading("hand", `Press “${label}”?`), h("p", {}, `The agent wants to press this on ${host}. Nothing has been sent yet: look at the page before you decide.`), row);
+    this.steps.set(`hold-${id}`, { node, row });
+    this.add(node);
+  }
+
+  on_sign_in({ id, site, account }) {
+    const mark = h("span", { className: "mark busy" }), time = h("span", { className: "time" });
+    const node = h("div", { className: "step" }, h("div", { className: "step-line" }, mark, h("span", { className: "what" }, `Signs in to ${site}${account ? ` as ${account}` : ""}`), time));
+    this.steps.set(`sign-in-${id}`, { mark, time, label: time });
+    this.add(node);
+  }
+
+  on_signed_in({ id, status, detail }) {
+    const step = this.steps.get(`sign-in-${id}`);
+    if (!step) return;
+    const good = status === "signed_in";
+    setMark(step.mark, good ? "key-round" : "x", good ? "" : "bad");
+    step.time.textContent = SIGNED_IN[status] || SIGNED_IN.failed;
+    step.time.title = detail || "";
+  }
+
   on_decision({ id, approved, text }) {
+    const held = this.steps.get(`hold-${id}`);
+    if (held) {
+      held.row.replaceWith(h("p", {}, approved ? "You allowed it." : `You did not allow it.${text ? ` You said: ${text}` : ""}`));
+      held.node.classList.add("done");
+      return;
+    }
     const step = this.steps.get(id);
     step?.approval?.remove();
     if (!step) return;
     step.node.open = false;
-    step.mark.className = approved ? "mark busy" : "mark bad";
-    step.mark.textContent = approved ? "" : "–";
+    setMark(step.mark, approved ? "" : "x", "bad");
     if (!approved) {
       step.time.textContent = "not run";
       step.label.textContent = "not run";
@@ -237,7 +281,7 @@ export class Conversation {
 
   on_notice({ level, text }) {
     if (level === "error" || text === "Stopped.") this.settle();
-    this.add(h("div", { className: `notice ${level}` }, text));
+    this.add(h("div", { className: `notice ${level}` }, level === "error" ? icon("circle-exclamation-point") : null, h("span", {}, text)));
   }
 
   /** The run ended: nothing is in progress any more. */
@@ -245,8 +289,7 @@ export class Conversation {
     this.clearLive();
     for (const step of this.steps.values()) {
       if (step.mark?.classList.contains("busy") || step.approval?.isConnected) {
-        step.mark.className = "mark bad";
-        step.mark.textContent = "–";
+        setMark(step.mark, "x", "bad");
         step.label.textContent = "stopped";
         step.approval?.remove();
       }

@@ -1,5 +1,6 @@
 // What is known about all tasks: words for their state, small pictures, and lists of them.
-import { api, attempt, h } from "./dom.js";
+import { sure } from "./controls.js";
+import { api, attempt, button, h } from "./dom.js";
 
 const STATES = {
   queued: ["wait", "Waiting for a browser"], running: ["live", "Working"],
@@ -67,8 +68,9 @@ export function refreshPhotos(container) {
 export function describe(code) {
   const lines = (code || "").split("\n").map((line) => line.trim()).filter(Boolean);
   const line = lines.find((l) => !/^(import|from) /.test(l)) || lines[0] || "";
+  if (line.startsWith("report(")) return "Reports the result";
   if (line.startsWith("#")) return line.replace(/^#+\s*/, "");
-  const call = /^(?:\w+\s*=\s*)?(?:print\()?(\w+)\(\s*(?:f?(["'])(.*?)\2)?/.exec(line);
+  const call = /^(?:\w+\s*=\s*)?(?:print\()?(?:page\.)?(\w+)\(\s*(?:f?(["'])(.*?)\2)?/.exec(line);
   const text = call?.[3] || "";
   const quoted = /\(\s*["'[]*[\w.]+["'\]]*\s*,\s*f?(["'])(.*?)\1/.exec(line)?.[2];
   switch (call?.[1]) {
@@ -98,6 +100,7 @@ function decode(text) {
   try { return decodeURIComponent(text.replaceAll("+", " ")); } catch { return text; }
 }
 
+const ORIGINS = { routine: "Routine", mcp: "From another program" };
 const count = (task) => (task.browsers > 1 ? `${task.browsers} browsers` : "1 browser");
 
 /** Show items in a container and keep the nodes of those that did not change. */
@@ -124,7 +127,7 @@ export function card(task, old) {
     h("span", { className: "task-card-text" },
       h("strong", {}, task.title),
       line ? h("span", { className: task.status === "idle" ? "line" : "line now" }, line) : null,
-      h("span", { className: "facts" }, stateChip(task), h("span", {}, count(task)), task.status === "idle" ? h("span", {}, ago(task.updated)) : clock(task))));
+      h("span", { className: "facts" }, stateChip(task), h("span", {}, count(task)), ORIGINS[task.origin] ? h("span", {}, ORIGINS[task.origin]) : null, task.status === "idle" ? h("span", {}, ago(task.updated)) : clock(task))));
 }
 
 /** Markdown without its signs, for one-line summaries. */
@@ -133,10 +136,10 @@ export const plain = (text) => String(text || "").replace(/\[([^\]]*)(?:\]\([^)]
 export function row(task, removed, old) {
   const remove = attempt(async (event) => {
     event.preventDefault();
-    if (task.status !== "idle" && !confirm(`“${task.title}” is still running. Stop and delete it?`)) return;
+    if (!await sure("Delete this task?", task.status === "idle" ? `“${task.title}” and its answer will be gone. Files that it saved stay.` : `“${task.title}” is still running. It will be stopped and deleted.`, "Delete")) return;
     await api("DELETE", `sessions/${task.id}`);
     removed();
   });
   return h("div", { className: "task-row" }, card(task, old),
-    h("button", { className: "quiet", "aria-label": `Delete ${task.title}`, onclick: remove }, "Delete"));
+    button("trash", `Delete ${task.title}`, { bare: true, onclick: remove }));
 }

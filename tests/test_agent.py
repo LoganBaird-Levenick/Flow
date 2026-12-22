@@ -15,6 +15,7 @@ import uvicorn
 from flow.sandbox.daemon import Api
 from flow.sandbox.desktop import BrowserError
 from flow.sandbox.kernels import KernelConfig, KernelPool
+from flow.sandbox.settings import DEFAULTS, clean
 from flow.server.app import COOKIE, Server
 from flow.server.config import Settings
 from flow.server.models import (
@@ -86,6 +87,9 @@ class FakeBrowsers:
         self.log: list[str] = []
         self.holds: list[dict] = []  # clicks that the next guarded cell makes
         self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
+        self.settings = dict(DEFAULTS)
+        self.bookmarks: dict = {}
+        self.cookies: list[dict] = []
         self._add("main")
 
     def _add(self, id: str) -> SimpleNamespace:
@@ -107,8 +111,25 @@ class FakeBrowsers:
             self.log.append(f"sign in {login.site} {login.username} {login.password} {login.code}")
             return self.sign_in_result
 
+        async def add_cookies(cookies):
+            self.cookies += cookies
+            return len(cookies)
+
+        async def known_sites():
+            hosts = sorted({cookie["domain"].lstrip(".") for cookie in self.cookies})
+            return [{"site": host, "cookies": 1, "login": True, "expires": 0} for host in hosts]
+
+        async def forget(site):
+            self.cookies = [c for c in self.cookies if c["domain"].lstrip(".") != site]
+
         browser.watch, browser.sign_in = watch, sign_in
+        browser.add_cookies, browser.known_sites, browser.forget = add_cookies, known_sites, forget
         return browser
+
+    async def change_settings(self, values, bookmarks=None) -> int:
+        self.settings |= clean(values)
+        self.bookmarks = bookmarks or self.bookmarks
+        return len((bookmarks or {}).get("bar", []))
 
     async def _decide(self, held: str, allowed: bool) -> bool:
         self.log.append(f"{'press' if allowed else 'drop'} {held}")
