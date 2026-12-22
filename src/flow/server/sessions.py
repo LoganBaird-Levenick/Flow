@@ -16,20 +16,18 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .choices import approval, choices_of
 from .models.base import Image, Message
 
 ID = re.compile(r"^[0-9a-f]{16}$")
 EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 
-# When the user is asked. "important": before clicks that send, buy, publish or delete.
-APPROVE = ("important", "each", "never")
-
-
-def approval(value: Any) -> str:
-    """Yes and no are how this was saved, and sent, at first."""
-    if isinstance(value, bool):
-        return "each" if value else "important"
-    return value if value in APPROVE else "important"
+# What is kept of a session, and what of that everybody may see.
+PUBLIC = (
+    "created", "updated", "approve", "browsers", "logins", "sites", "origin", "routine",
+    "model", "parent", "outcome", "started", "finished",
+)  # fmt: skip
+SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes")
 
 
 @dataclass
@@ -50,7 +48,7 @@ class Session:
     title: str = ""
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
-    approve: str = "important"  # see APPROVE
+    approve: str = "important"  # when the user is asked, see choices.py
     browsers: int = 1  # how many it may use at the same time
     logins: bool = True  # whether they know the user's logins
     sites: list[str] = field(default_factory=list)  # the only ones they may open. None: all
@@ -223,23 +221,11 @@ class Session:
     def summary(self) -> dict[str, Any]:
         answer = self.conclusion
         return {
+            **{name: getattr(self, name) for name in PUBLIC},
             "id": self.id,
             "title": self.title or "New task",
-            "created": self.created,
-            "updated": self.updated,
-            "approve": self.approve,
-            "browsers": self.browsers,
-            "logins": self.logins,
-            "sites": self.sites,
-            "origin": self.origin,
-            "routine": self.routine,
-            "model": self.model,
-            "parent": self.parent,
             "status": self.status,
-            "outcome": self.outcome,
             "trouble": self.trouble,
-            "started": self.started,
-            "finished": self.finished,
             "step": self.step,
             "browser": self.browser,
             "pending": _pending(self),
@@ -251,24 +237,7 @@ class Session:
         _write(
             self.folder / "session.json",
             {
-                "title": self.title,
-                "created": self.created,
-                "updated": self.updated,
-                "approve": self.approve,
-                "browsers": self.browsers,
-                "logins": self.logins,
-                "sites": self.sites,
-                "origin": self.origin,
-                "routine": self.routine,
-                "model": self.model,
-                "parent": self.parent,
-                "outcome": self.outcome,
-                "started": self.started,
-                "finished": self.finished,
-                "user_messages": self.user_messages,
-                "told": self.told,
-                "variables": self.variables,
-                "notes": self.notes,
+                **{name: getattr(self, name) for name in SAVED},
                 "history": [message.to_json() for message in self.history],
             },
         )
@@ -354,10 +323,10 @@ class SessionStore:
             self.listener(session)
 
     def create_helper(self, lead: Session, title: str) -> Session:
+        choices = {**choices_of(lead), "browsers": 1}
         helper = self.create(
-            title=title, approve=lead.approve, logins=lead.logins, model=lead.model,
-            parent=lead.id, sites=lead.sites, origin=lead.origin, routine=lead.routine,
-        )  # fmt: skip
+            title=title, parent=lead.id, origin=lead.origin, routine=lead.routine, **choices
+        )
         helper.lead = lead
         lead.helpers.append(helper)
         return helper

@@ -79,6 +79,7 @@ class FakeBrowsers:
     """Stands in for the real ones: it counts, and nothing appears on any screen."""
 
     sandboxed = True
+    built = 1_790_000_000
 
     def __init__(self, workspace: Path) -> None:
         self.maximum = 4
@@ -119,10 +120,14 @@ class FakeBrowsers:
             hosts = sorted({cookie["domain"].lstrip(".") for cookie in self.cookies})
             return [{"site": host, "cookies": 1, "login": True, "expires": 0} for host in hosts]
 
+        async def cookies():
+            return self.cookies
+
         async def forget(site):
             self.cookies = [c for c in self.cookies if c["domain"].lstrip(".") != site]
 
-        browser.watch, browser.sign_in = watch, sign_in
+        browser.watch, browser.sign_in, browser.cookies = watch, sign_in, cookies
+        browser.bookmarks = lambda: self.bookmarks or {"bar": [], "other": []}
         browser.add_cookies, browser.known_sites, browser.forget = add_cookies, known_sites, forget
         return browser
 

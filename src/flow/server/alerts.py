@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx2 as httpx
 
 from .config import Settings
+from .problems import Problem
 from .sessions import Session
 
 log = logging.getLogger("flow.alerts")
@@ -29,7 +30,7 @@ FIELDS = {
 }
 
 
-class AlertError(ValueError):
+class AlertError(Problem):
     pass
 
 

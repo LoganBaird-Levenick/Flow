@@ -186,6 +186,7 @@ initModels(know);
 $("search").addEventListener("input", showTasks);
 await learn();
 addEventListener("hashchange", navigate);
-addEventListener("flow-changed", refresh);
+addEventListener("flow-changed", refresh); // the lists
+addEventListener("flow-learn", learn); // models and the state of the sandbox
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 navigate();

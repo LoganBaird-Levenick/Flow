@@ -1,0 +1,53 @@
+# Flow on umbrelOS. The same two containers as in ../docker-compose.yml, where each setting is
+# explained. What differs is where the data is and how you sign in.
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: flow-browser_server_1
+      APP_PORT: 7860
+
+  server:
+    image: ghcr.io/loganbaird-levenick/flow-server:0.1.0
+    restart: on-failure
+    # Takes over its data folder, and gives up root right after that.
+    user: "0:0"
+    environment:
+      FLOW_TOKEN: ${APP_PASSWORD}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${APP_DATA_DIR}/data/server:/data
+      - control:/run/flow/control
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt: [no-new-privileges]
+    pids_limit: 256
+
+  sandbox:
+    image: ghcr.io/loganbaird-levenick/flow-sandbox:0.1.0
+    restart: on-failure
+    volumes:
+      - control:/run/flow/control
+      - ${APP_DATA_DIR}/data/profile:/data/profile
+      - ${APP_DATA_DIR}/data/browsers:/data/browsers
+      - ${APP_DATA_DIR}/data/workspace:/workspace
+    read_only: true
+    tmpfs:
+      - /tmp:size=4g,mode=1777
+      - /run/flow/policies:mode=0755
+    mem_limit: 4g
+    pids_limit: 8192
+    cap_drop: [ALL]
+    # NET_ADMIN is for the firewall that keeps the browsers out of the home network. It is given
+    # up before anything else starts.
+    cap_add: [NET_ADMIN, SETPCAP, SETUID, SETGID, KILL, CHOWN, FOWNER, FSETID, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges
+      - seccomp:${APP_DATA_DIR}/seccomp.json
+
+volumes:
+  control: # nothing but the sockets between the two containers

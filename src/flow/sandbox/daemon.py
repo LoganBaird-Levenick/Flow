@@ -26,6 +26,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route
 
 from .desktop import MAIN, Browser, BrowserError, Browsers, DesktopConfig, identity_of
+from .devtools import FAILURES
 from .kernels import KernelConfig, KernelPool
 from .settings import SEARCH_ENGINES, SettingsError, site_of
 from .signin import Login
@@ -63,6 +64,7 @@ class Api:
                 Route("/cookies", self.get_sites),
                 Route("/cookies", self.put_cookies, methods=["PUT"]),
                 Route("/cookies/{site}", self.forget_site, methods=["DELETE"]),
+                Route("/profile", self.get_profile),
                 Route("/kernels/{name}/execute", self.execute, methods=["POST"]),
                 Route("/kernels/{name}/interrupt", self.interrupt, methods=["POST"]),
                 Route("/kernels/{name}", self.remove, methods=["DELETE"]),
@@ -80,6 +82,7 @@ class Api:
         return JSONResponse(
             {
                 "chrome": await running[MAIN].version() if MAIN in running else None,
+                "chrome_built": browsers.built if browsers else None,
                 "chrome_sandbox": bool(browsers and browsers.sandboxed),
                 "browsers": [browser.describe() for browser in running.values()],
                 "max_browsers": browsers.maximum if browsers else 1,
@@ -160,6 +163,21 @@ class Api:
     async def forget_site(self, request: Request) -> JSONResponse:
         removed = await self._main_browser().forget(request.path_params["site"])
         return JSONResponse({"removed": removed})
+
+    async def get_profile(self, _: Request) -> JSONResponse:
+        """Everything a backup keeps of the user's browser."""
+        main = self._main_browser()
+        try:
+            cookies = await main.cookies()
+        except FAILURES as error:
+            raise BrowserError(f"The browser does not respond: {error}") from None
+        return JSONResponse(
+            {
+                "settings": self._browsers().settings,
+                "bookmarks": await asyncio.to_thread(main.bookmarks),
+                "cookies": cookies,
+            }
+        )
 
     def _main_browser(self) -> Browser:
         return self._browsers().get(MAIN)

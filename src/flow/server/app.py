@@ -34,26 +34,27 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from .. import __version__
 from . import models, prompts
 from .agent import Agent
-from .alerts import AlertError, Alerts
+from .alerts import Alerts
 from .automation import Automation
 from .check import Checks
+from .choices import approval, chosen
 from .config import Settings
 from .fleet import MAIN, Fleet
-from .importer import ImportProblem
+from .installation import Installation
 from .mcp import Mcp
 from .models import ChatModel, Message, ModelConfig, ModelError
-from .personal import Personal, body_of, clean_sites
-from .routines import RoutineError, Routines
+from .personal import Personal, body_of
+from .problems import Problem
+from .routines import Routines
 from .sandbox import Sandbox, SandboxError
-from .sessions import Session, SessionStore, approval
+from .sessions import Session, SessionStore
 from .steps import Steps
 from .team import Team
-from .vault import Vault, VaultError
+from .vault import Vault
 
 log = logging.getLogger("flow.server")
 
 STATIC = Path(__file__).parent / "static"
-MAX_BROWSERS = 16
 COOKIE = "flow_token"
 IMPORT_PATH = "/api/import"
 SECURITY_HEADERS = {
@@ -158,6 +159,7 @@ class Server:
         self.mcp = Mcp(self)
         self.personal = Personal(self)
         self.automation = Automation(self)
+        self.installation = Installation(self)
 
     # -- running the agent ----------------------------------------------------------------
 
@@ -191,14 +193,7 @@ class Server:
         session.task.add_done_callback(lambda _: self.fleet.wake())
 
     def new_session(self, options: dict[str, Any], origin: str = "") -> Session:
-        browsers = options.get("browsers", 1)
-        if not isinstance(browsers, int) or not 1 <= browsers <= MAX_BROWSERS:
-            raise HTTPException(400, f"Choose between 1 and {MAX_BROWSERS} browsers.")
-        return self.store.create(
-            approve=approval(options.get("approve")), browsers=browsers,
-            logins=bool(options.get("logins", True)), sites=clean_sites(options.get("sites")),
-            model=str(options.get("model") or ""), origin=origin,
-        )  # fmt: skip
+        return self.store.create(origin=origin, **chosen(options))
 
     def say(self, session: Session, text: str) -> None:
         """A message from the user, or from whoever gives the task."""
@@ -324,13 +319,16 @@ class Server:
         session = self._session(request)
         if session.lead:
             raise HTTPException(409, "This is part of a task. Delete the task instead.")
+        await self.remove_session(session)
+        return Response(status_code=204)
+
+    async def remove_session(self, session: Session) -> None:
         await self.stop_session(session)
         self.store.delete(session.id)
         await self.fleet.close_all(session)
         for one in (session, *session.helpers):
             with contextlib.suppress(SandboxError):
                 await self.sandbox.remove_kernel(one.id)
-        return Response(status_code=204)
 
     async def events(self, request: Request) -> StreamingResponse:
         session = self._session(request)
@@ -541,11 +539,13 @@ class Server:
             clocks = [
                 asyncio.create_task(self.fleet.tidy_forever()),
                 asyncio.create_task(self.routines.keep_time()),
+                asyncio.create_task(self.installation.tidy_forever()),
             ]
             yield
             for clock in clocks:
                 clock.cancel()
             await self.checks.stop()
+            await self.installation.downloads.stop()
             for running in list(self.store.sessions.values()):
                 await self.stop_session(running)
             await self.sandbox.close()
@@ -557,6 +557,7 @@ class Server:
                 Route("/api/models", self.put_model, methods=post),
                 Route("/api/models/available", self.available_models, methods=post),
                 Route("/api/models/discover", self.discover),
+                *self.installation.routes(),
                 Route("/api/models/{id}", self.delete_model, methods=delete),
                 Route("/api/models/{id}/activate", self.activate_model, methods=post),
                 Route("/api/models/{id}/test", self.test_model, methods=post),
@@ -593,8 +594,7 @@ class Server:
             ],
             exception_handlers={
                 HTTPException: failed, ModelError: failed, SandboxError: failed,
-                VaultError: refused, RoutineError: refused, AlertError: refused,
-                ImportProblem: refused,
+                Problem: refused,
             },
             lifespan=lifespan,
         )  # fmt: skip

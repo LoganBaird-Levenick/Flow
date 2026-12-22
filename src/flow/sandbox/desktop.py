@@ -414,23 +414,27 @@ class Browser:
 
             self._change("Bookmarks", add)
 
-    def _change(self, name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-        """Change a JSON file in the profile, as the user it belongs to.
+    def _in_profile(self, name: str, script: str, text: str | None = None) -> str:
+        """Run a script on a file in the profile, as the user it belongs to.
 
         That user could put a link in its place. Root must not follow it.
         """
-        path = str(self.profile / "Default" / name)
+        return subprocess.run(
+            ["sh", "-c", script, "sh", str(self.profile / "Default" / name)],
+            input=text, capture_output=True, text=True, timeout=10,
+            **self.identity.popen_args(),
+        ).stdout  # fmt: skip
 
-        def run(script: str, text: str | None = None) -> str:
-            return subprocess.run(
-                ["sh", "-c", script, "sh", path],
-                input=text, capture_output=True, text=True, timeout=10,
-                **self.identity.popen_args(),
-            ).stdout  # fmt: skip
+    def _read(self, name: str) -> dict[str, Any]:
+        return browser_settings.read_json(self._in_profile(name, 'cat -- "$1"'))
 
-        current = browser_settings.read_json(run('cat -- "$1"'))
+    def _change(self, name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Change a JSON file in the profile."""
         write = 'umask 077; mkdir -p "${1%/*}"; cat > "$1.new" && mv -f -- "$1.new" "$1"'
-        run(write, json.dumps(change(current)))
+        self._in_profile(name, write, json.dumps(change(self._read(name))))
+
+    def bookmarks(self) -> dict[str, Any]:
+        return browser_settings.export_bookmarks(self._read("Bookmarks"))
 
     # -- DevTools -------------------------------------------------------------------------
 
@@ -605,6 +609,22 @@ def _kill_all(users: set[int]) -> None:
             return
 
 
+def built(chrome: str) -> int | None:
+    """When this Chrome was made, in seconds since 1970. An old one has known holes.
+
+    A package keeps the time of its release on its files. `chromium` itself is a script that
+    starts the program next to it.
+    """
+    found = shutil.which(chrome)
+    if found is None:
+        return None
+    path = Path(found).resolve()
+    for program in (Path("/usr/lib") / path.name / path.name, path):
+        with contextlib.suppress(OSError):
+            return int(program.stat().st_mtime)
+    return None
+
+
 def browsers_that_fit() -> int:
     """How many browsers the container's memory is good for."""
     limit = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
@@ -623,6 +643,7 @@ class Browsers:
         self.maximum = min(config.max_browsers or browsers_that_fit(), MAX_BROWSERS)
         self.browsers: dict[str, Browser] = {}
         self.settings = dict(DEFAULTS)
+        self.built = built(config.chrome)
         self._numbers: set[int] = set()
         self._changing = asyncio.Lock()
 

@@ -364,3 +364,58 @@ async def test_on_a_phone(ui):
           [...e.querySelectorAll("*")].filter((c) => c.getBoundingClientRect().right > innerWidth)
             .map((c) => c.outerHTML.slice(0, 80)).slice(0, 5))""")
         assert not wide, (page, wide)
+
+
+async def test_this_installation(ui, tmp_path):
+    """The age of the browser, clean-up, and a backup that is saved and brought back."""
+    address = ui.url.split("#")[0]
+    await ui.goto(f"{address}#/settings/system")
+    await expect(ui.locator("#settings .callout")).to_contain_text("./flow update")  # an old one
+    await ui.get_by_label("Delete finished tasks").select_option("After a month")
+    await expect(ui.locator("#toasts")).to_contain_text("Saved")
+    assert ui.flow.server.settings.keep_days == 30
+
+    ui.flow.server.vault.put({"site": "a.test", "username": "me", "password": "pw"})
+    await ui.get_by_role("button", name="Save a backup").click()
+    await ui.get_by_label("Password").fill("correct horse")
+    await ui.get_by_label("Once more").fill("correct house")
+    await ui.get_by_role("button", name="Save", exact=True).click()
+    await expect(ui.locator("#toasts")).to_contain_text("two different passwords")
+    await ui.get_by_label("Once more").fill("correct horse")
+    async with ui.expect_download() as download:
+        await ui.get_by_role("button", name="Save", exact=True).click()
+    saved = tmp_path / "it.backup"
+    await (await download.value).save_as(saved)
+    ui.flow.server.vault.clear()
+
+    await ui.get_by_role("button", name="Restore one").click()
+    await ui.get_by_label("File", exact=True).set_input_files(saved)
+    await ui.get_by_label("Password").fill("correct horse")
+    await ui.get_by_role("button", name="Restore", exact=True).click()
+    await expect(ui.locator("#toasts")).to_contain_text("1 logins")
+    assert ui.flow.server.vault.find("a.test")
+
+
+async def test_fetching_a_model(ui, monkeypatch):
+    """The page follows a download to its end, and then the model is in use."""
+    downloads = ui.flow.server.installation.downloads
+    arrived = asyncio.Event()
+
+    async def find():
+        return [{"provider": "ollama", "base_url": "http://ollama:11434", "models": []}]
+
+    async def pull(self, model):
+        yield "Downloading", 2_100_000_000, 6_600_000_000
+        await arrived.wait()
+
+    monkeypatch.setattr(downloads, "find", find)
+    monkeypatch.setattr("flow.server.downloads.Ollama.pull", pull)
+    monkeypatch.setattr("flow.server.downloads.memory_of_machine", lambda: 16 * 10**9)
+    await ui.goto(f"{ui.url.split('#')[0]}#/settings/models")
+    row = ui.locator("#download .item", has_text="qwen3.5:9b")
+    await expect(row).to_contain_text("Fits best")
+    await ui.get_by_role("button", name="Download qwen3.5:9b").click()
+    await expect(ui.locator("#download")).to_contain_text("2.1 GB of 6.6 GB")
+    arrived.set()
+    await expect(ui.locator("#toasts")).to_contain_text("qwen3.5:9b is ready")
+    await expect(ui.locator("#models input:checked + .icon + span")).to_contain_text("qwen3.5:9b")

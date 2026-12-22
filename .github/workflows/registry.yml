@@ -1,0 +1,33 @@
+# Puts Flow on the public list of MCP servers, as described in server.json. Started by hand,
+# after the images of this version have been published.
+name: MCP registry
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # shows the registry that this really is the repository it says it is
+
+env:
+  PUBLISHER: v1.8.28
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Get the program that publishes, and make sure it is the right one
+        run: |
+          file=mcp-publisher_linux_amd64.tar.gz
+          source=https://github.com/modelcontextprotocol/registry
+          for name in "$file" "$file.sigstore.json"; do
+            curl -fsSLO "$source/releases/download/$PUBLISHER/$name"
+          done
+          cosign verify-blob "$file" --bundle "$file.sigstore.json" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "$source/.github/workflows/release.yml@refs/tags/$PUBLISHER"
+          tar -xzf "$file" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

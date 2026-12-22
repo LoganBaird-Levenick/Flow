@@ -19,7 +19,13 @@ CHROME_CANDIDATES = (
 
 
 def find_chrome() -> str | None:
-    return next((path for c in CHROME_CANDIDATES if c and (path := shutil.which(c))), None)
+    if found := next((path for c in CHROME_CANDIDATES if c and (path := shutil.which(c))), None):
+        return found
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:  # the one of `playwright install chromium`
+        path = playwright.chromium.executable_path
+    return path if os.path.exists(path) else None
 
 
 @pytest.fixture(scope="session")

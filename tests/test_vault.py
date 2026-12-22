@@ -5,8 +5,8 @@ import json
 import pytest
 
 from flow.server import importer
+from flow.server.choices import clean_sites
 from flow.server.importer import ImportProblem
-from flow.server.personal import clean_sites
 from flow.server.vault import Vault, VaultError, host_of, one_time_code
 
 
@@ -52,7 +52,7 @@ def test_a_key_of_ones_own(tmp_path, monkeypatch):
     monkeypatch.setenv("FLOW_SECRET_KEY", "correct horse")
     vault = Vault(tmp_path)
     entry = vault.put({"site": "a.test", "password": "x"})
-    assert not vault.key_file.exists()
+    assert not vault.cipher.file.exists()
     monkeypatch.setenv("FLOW_SECRET_KEY", "another")
     with pytest.raises(VaultError, match="FLOW_SECRET_KEY has changed"):
         vault.reveal(entry)

@@ -53,6 +53,7 @@ export async function api(method, path, body) {
   }
   const response = await fetch(`/api/${path}`, options);
   if (response.status === 401) location.reload();
+  if (response.ok && response.headers.get("Content-Type") === "application/octet-stream") return response.blob();
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
@@ -76,6 +77,12 @@ export function autosize(area) {
   const fit = () => { area.style.height = "auto"; area.style.height = `${area.scrollHeight + 2}px`; };
   area.addEventListener("input", fit);
   return fit;
+}
+
+/** 3400000000 as "3.4 GB". */
+export function bytes(value) {
+  const step = Math.min(3, Math.floor(Math.log10(Math.max(1, value)) / 3));
+  return `${(value / 1000 ** step).toFixed(step > 1 && value < 10 * 1000 ** step ? 1 : 0)} ${["bytes", "kB", "MB", "GB"][step]}`;
 }
 
 export function seconds(value) {

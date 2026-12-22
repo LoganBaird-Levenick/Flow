@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.LoganBaird-Levenick/flow",
+  "title": "Flow",
+  "description": "Hands web tasks to the browser agent that runs on your own computer. Install Flow first.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/LoganBaird-Levenick/Flow",
+  "repository": {
+    "url": "https://github.com/LoganBaird-Levenick/Flow",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/loganbaird-levenick/flow-server:0.1.0",
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--network",
+          "value": "container:flow-server-1",
+          "description": "Next to the server that ./flow up has started"
+        },
+        {
+          "type": "named",
+          "name": "--volumes-from",
+          "value": "flow-server-1:ro",
+          "description": "The key for this connection is in the data of that server"
+        }
+      ],
+      "packageArguments": [
+        { "type": "positional", "value": "flow" },
+        { "type": "positional", "value": "mcp" }
+      ],
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

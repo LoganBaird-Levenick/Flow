@@ -38,17 +38,20 @@ MEMORY_SHARE = 0.6  # of the machine's memory. The browsers and everything else 
 TIMEOUT = httpx.Timeout(20, read=900)
 
 
-def suggest(installed: list[dict[str, Any]], memory: int) -> str:
-    """The largest model with tool calling that fits next to the browsers, or nothing.
+def fits(size: float, memory: int) -> bool:
+    """Whether a model runs next to the browsers.
 
-    Larger is clearly better at browsing. The memory is that of the machine. A graphics card may
-    hold less or more; Ollama does not tell.
+    The memory is that of the machine. A graphics card may hold less or more; Ollama does not tell.
     """
+    return MODEL_MEMORY * size <= MEMORY_SHARE * memory
+
+
+def suggest(installed: list[dict[str, Any]], memory: int) -> str:
+    """The largest model with tool calling that fits, or nothing. Larger is better at browsing."""
     fitting = [
         (entry.get("size") or 0, entry["name"])
         for entry in installed
-        if "tools" in (entry.get("capabilities") or [])
-        and MODEL_MEMORY * (entry.get("size") or 0) <= MEMORY_SHARE * memory
+        if "tools" in (entry.get("capabilities") or []) and fits(entry.get("size") or 0, memory)
     ]
     return max(fitting)[1] if fitting else ""
 
@@ -176,7 +179,7 @@ class Ollama:
         calls: list[ToolCall] = []
         wire_calls: list[dict[str, Any]] = []
         usage = Usage()
-        async for chunk in self._events(body):
+        async for chunk in self._events("/api/chat", body):
             if "error" in chunk:
                 raise http_error(500, str(chunk["error"]), self.config)
             message = chunk.get("message") or {}
@@ -216,9 +219,20 @@ class Ollama:
             stop="length" if finish == "length" else "tools" if calls else "end",
         )
 
-    async def _events(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    async def pull(self, model: str) -> AsyncIterator[tuple[str, int, int]]:
+        """Fetch a model. Yields what is going on, and how many bytes of how many are there."""
+        parts: dict[str, tuple[int, int]] = {}
+        async for event in self._events("/api/pull", {"model": model, "stream": True}):
+            if "error" in event:
+                raise ModelError(f"Ollama could not fetch {model}: {event['error']}")
+            if digest := event.get("digest"):
+                parts[digest] = (event.get("completed") or 0, event.get("total") or 0)
+            step = "Downloading" if digest else str(event.get("status") or "").capitalize()
+            yield step, sum(p[0] for p in parts.values()), sum(p[1] for p in parts.values())
+
+    async def _events(self, path: str, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         try:
-            async with self.http.stream("POST", f"{self.base_url}/api/chat", json=body) as response:
+            async with self.http.stream("POST", f"{self.base_url}{path}", json=body) as response:
                 if response.status_code != 200:
                     detail = error_detail(await response.aread())
                     raise http_error(response.status_code, detail, self.config)

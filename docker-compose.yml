@@ -3,13 +3,15 @@
 #   server    the UI, the agent loop, your API keys. Never runs code from the model.
 #   sandbox   Chrome and the agent's Python REPL. Knows no secrets, cannot reach your network.
 #
-# ./flow up starts them. Settings go into .env, see .env.example.
+# ./flow up starts them. Settings go into .env, see .env.example. GitHub builds the images after
+# every change, and once a week for the newest Chromium. With the source at hand, ./flow up builds
+# them here.
 name: flow
 
 services:
   server:
     build: { context: ., dockerfile: docker/Dockerfile, target: server }
-    image: flow-server
+    image: ${FLOW_IMAGES:-ghcr.io/loganbaird-levenick}/flow-server:${FLOW_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${FLOW_PORT:-7860}:7860"
@@ -40,8 +42,13 @@ services:
     pids_limit: 256
 
   sandbox:
-    build: { context: ., dockerfile: docker/Dockerfile, target: sandbox }
-    image: flow-sandbox
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: sandbox
+      args:
+        FLOW_FRESH:
+    image: ${FLOW_IMAGES:-ghcr.io/loganbaird-levenick}/flow-sandbox:${FLOW_VERSION:-latest}
     restart: unless-stopped
     environment:
       FLOW_SCREEN:

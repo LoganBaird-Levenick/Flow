@@ -10,7 +10,7 @@ chevron-right circle-check circle-exclamation-point circle-question-mark circle-
 cloud cookie copy cpu download ellipsis eye eye-off file file-code file-spreadsheet file-text folder
 gauge globe hand house image inbox key-round layout-grid list-checks loader-circle lock log-out mail menu
 message-square monitor moon newspaper palette panel-left paperclip pause pencil play plug plus puzzle
-receipt repeat scale search server settings shield-check shield-off smartphone square sun table-2 tag
+receipt repeat rotate-ccw scale search server settings shield-check shield-off smartphone square sun table-2 tag
 terminal trash upload user-round users webhook x
 `.trim().split(/\s+/);
 

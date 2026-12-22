@@ -1,6 +1,7 @@
 // Settings: models, how the user is told, what other programs can use, and this installation.
 import { actions, dialog, field, select, toggle } from "./controls.js";
-import { $, api, attempt, button, copy, h, icon, keep, recall, remember, toast } from "./dom.js";
+import { $, api, attempt, button, copy, h, icon, recall, remember, toast } from "./dom.js";
+import { showInstallation } from "./installation.js";
 import { showModels } from "./models.js";
 
 const TABS = [["models", "Models", "cpu"], ["alerts", "Alerts", "bell"], ["programs", "Other programs", "plug"], ["system", "This installation", "server"]];
@@ -8,7 +9,7 @@ const TABS = [["models", "Models", "cpu"], ["alerts", "Alerts", "bell"], ["progr
 export function showSettings(tab, state) {
   tab = TABS.some(([name]) => name === tab) ? tab : "models";
   $("settings-tabs").replaceChildren(...TABS.map(([name, text, picture]) => h("a", { href: `#/settings/${name}`, "aria-current": name === tab ? "page" : null }, icon(picture), text)));
-  ({ models: () => showModels(state), alerts: showAlerts, programs: showPrograms, system: () => showSystem(state) })[tab]();
+  ({ models: () => showModels(state), alerts: showAlerts, programs: showPrograms, system: () => showInstallation(render, state) })[tab]();
 }
 
 const render = (...sections) => $("settings").replaceChildren(...sections.flat().filter(Boolean));
@@ -130,18 +131,3 @@ const showPrograms = attempt(async () => {
     h("section", { className: "block" }, h("h2", {}, "From the command line"),
       h("div", { className: "snippet" }, h("pre", {}, './flow run "Find the three cheapest flights to Lisbon in May"\n./flow routines\n./flow check')), h("p", { className: "hint" }, `Flow runs at ${address}.`)));
 });
-
-// -- this installation --------------------------------------------------------------------
-
-function showSystem({ sandbox, version }) {
-  if (!sandbox) return render(h("div", { className: "callout" }, icon("circle-exclamation-point"), h("p", {}, "The sandbox is not running. See ./flow logs.")));
-  const facts = [
-    ["Browser", sandbox.chrome?.replace("Chrome/", "Chromium ") || "Starting"],
-    ["Browsers at the same time", `Up to ${sandbox.max_browsers}`, "Depends on the memory of the sandbox. Set FLOW_SANDBOX_MEMORY or FLOW_MAX_BROWSERS to change it."],
-    ["Browser's own sandbox", sandbox.chrome_sandbox ? "On" : "Not available", sandbox.chrome_sandbox ? "" : "This host does not allow it, so only the container separates web pages from the system. See docs/security.md."],
-    ["Your local network", sandbox.firewall === "on" ? "Out of reach for browsers and Python" : "Reachable"],
-    ["Internet access of Python", sandbox.repl_network === "on" ? "On" : "Off"],
-    ["Flow", `Version ${version}`],
-  ];
-  render(h("section", { className: "block" }, h("dl", { className: "panel facts-list" }, facts.map(([name, value, hint]) => h("div", {}, h("dt", {}, name), h("dd", {}, value, hint ? h("small", {}, hint) : null))))));
-}

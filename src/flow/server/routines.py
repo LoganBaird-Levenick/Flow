@@ -25,8 +25,10 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .alerts import Alerts
+from .choices import choices_of, chosen
+from .problems import Problem
 from .sandbox import CellResult, SandboxError
-from .sessions import Session, approval
+from .sessions import Session
 from .steps import Steps
 
 if TYPE_CHECKING:
@@ -44,7 +46,7 @@ NOTIFY = ("changes", "always", "failures")
 KEYS = ("id", "url", "link", "href", "sku", "name", "title", "product", "company")
 
 
-class RoutineError(ValueError):
+class RoutineError(Problem):
     pass
 
 
@@ -218,11 +220,11 @@ class RoutineStore:
         self.root = root
         self.routines: dict[str, Routine] = {}
         root.mkdir(parents=True, exist_ok=True)
-        known = {f.name for f in fields(Routine)}
+        self.known = {f.name for f in fields(Routine)}
         for file in sorted(root.glob("*.json")):
             with contextlib.suppress(OSError, ValueError, TypeError):
                 data = json.loads(file.read_text())
-                routine = Routine(**{k: v for k, v in data.items() if k in known})
+                routine = Routine(**{k: v for k, v in data.items() if k in self.known})
                 self.routines[routine.id] = routine
 
     def save(self, routine: Routine) -> None:
@@ -235,6 +237,19 @@ class RoutineStore:
         self.routines.pop(id, None)
         (self.root / f"{id}.json").unlink(missing_ok=True)
 
+    def export(self) -> list[dict[str, Any]]:
+        """For a backup. The runs stay here, with the tasks they were."""
+        return [asdict(routine) | {"runs": []} for routine in self.routines.values()]
+
+    def restore(self, saved: list[dict[str, Any]]) -> int:
+        for data in saved:
+            routine = Routine(**{k: v for k, v in data.items() if k in self.known})
+            routine.next_run = next_time(routine.schedule, routine.zone, time.time())
+            if current := self.routines.get(routine.id):
+                routine.runs = current.runs
+            self.save(routine)
+        return len(saved)
+
     def edit(self, data: dict[str, Any], id: str = "") -> Routine:
         """Create a routine, or change what the user can change."""
         routine = self.routines.get(id)
@@ -245,7 +260,7 @@ class RoutineStore:
                 raise RoutineError("Say what the routine should do.")
             routine = Routine(id=uuid.uuid4().hex[:12], title="", task=task)
         before = (routine.task, routine.schedule, routine.zone, routine.enabled)
-        for name in ("title", "task", "model", "script"):
+        for name in ("title", "task", "script"):
             if name in data:
                 setattr(routine, name, str(data[name] or "").strip())
         if not routine.task:
@@ -253,17 +268,12 @@ class RoutineStore:
         if not routine.title:
             first = routine.task.splitlines()[0]
             routine.title = first if len(first) <= 60 else first[:59] + "…"
-        for name in ("enabled", "logins"):
-            if name in data:
-                setattr(routine, name, bool(data[name]))
+        for name, value in chosen(data).items():
+            setattr(routine, name, value)
+        if "enabled" in data:
+            routine.enabled = bool(data["enabled"])
         if "notify" in data:
             routine.notify = data["notify"] if data["notify"] in NOTIFY else "changes"
-        if "approve" in data:
-            routine.approve = approval(data["approve"])
-        if "browsers" in data:
-            routine.browsers = max(1, min(16, int(data["browsers"] or 1)))
-        if "sites" in data:
-            routine.sites = list(data["sites"] or [])
         if "schedule" in data:
             routine.schedule = clean_schedule(data["schedule"])
         if zone := data.get("zone"):
@@ -356,10 +366,8 @@ class Routines:
         if routine.id in self.running:
             raise RoutineError("This routine is running already.")
         session = self.server.store.create(
-            title=routine.title, approve=routine.approve, browsers=routine.browsers,
-            logins=routine.logins, sites=routine.sites, model=routine.model,
-            origin="routine", routine=routine.id,
-        )  # fmt: skip
+            title=routine.title, origin="routine", routine=routine.id, **choices_of(routine)
+        )
         session.emit("user", text=routine.task)
         session.user_messages.append(routine.task)
         self.running[routine.id] = session

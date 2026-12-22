@@ -1,0 +1,51 @@
+manifestVersion: 1
+id: flow-browser
+storage:
+  dataRoot: data
+name: Flow
+tagline: An AI agent with browsers of its own
+icon: https://raw.githubusercontent.com/LoganBaird-Levenick/Flow/main/flow-browser/icon.svg
+category: ai
+version: "0.1.0"
+port: 17860
+description: >-
+  Say what you want done on the web, and an AI model of your choice does it in real browser windows
+  that you can watch and take over at any time. Everything runs on your Umbrel.
+
+
+  When you open Flow for the first time, it asks for its password. umbrelOS shows it to you with the
+  app. Then choose a model: one of the Ollama app on your Umbrel, or a cloud provider with an API key.
+
+
+  - Compare, collect and check things on many sites at once, with up to 16 browsers
+
+
+  - Let a task repeat, and hear about it when something has changed
+
+
+  - Use your logins without showing your passwords to the model
+
+
+  - Clicks that buy, send, publish or delete wait for your yes
+
+
+  A browser needs about 600 MB of memory, and a local model several gigabytes. The browsers are kept
+  away from the devices and other apps in your home network.
+developer: Flow
+website: https://github.com/LoganBaird-Levenick/Flow
+submitter: Flow
+submission: https://github.com/LoganBaird-Levenick/Flow
+repo: https://github.com/LoganBaird-Levenick/Flow
+support: https://github.com/LoganBaird-Levenick/Flow/issues
+gallery:
+  - https://raw.githubusercontent.com/LoganBaird-Levenick/Flow/main/docs/home.png
+  - https://raw.githubusercontent.com/LoganBaird-Levenick/Flow/main/docs/screenshot.png
+  - https://raw.githubusercontent.com/LoganBaird-Levenick/Flow/main/docs/routine.png
+releaseNotes: ""
+dependencies: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+deterministicPassword: true
+backupIgnore:
+  - data/browsers/*

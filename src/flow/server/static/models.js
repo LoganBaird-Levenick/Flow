@@ -1,6 +1,6 @@
 // Adding, choosing and checking models.
 import { actions, blank, dialog, field, select, sure } from "./controls.js";
-import { $, api, attempt, button, h, icon, seconds } from "./dom.js";
+import { $, api, attempt, button, bytes, h, icon, seconds, toast } from "./dom.js";
 
 const LOCAL = "http://host.docker.internal";
 const PRESETS = [
@@ -21,7 +21,7 @@ const PRESETS = [
 
 let state = { active: "", models: [] };
 let changed = () => {};
-let timer = 0;
+let timer = 0, downloading = 0;
 
 export function initModels(onchange) { changed = onchange; }
 
@@ -46,11 +46,13 @@ export function showModels(data) {
       h("div", { className: "panel", id: "models" }, state.models.length ? state.models.map(item)
         : blank("cpu", "No model yet", "Flow works with any model: one that runs on this computer, or one from a cloud provider."))),
     h("section", { className: "block", id: "check" }),
-    h("section", { className: "block" }, h("h2", {}, "Found on this computer"), found));
+    h("section", { className: "block" }, h("h2", {}, "Found on this computer"), found),
+    h("section", { className: "block", id: "download" }));
   api("GET", "models/discover").then((servers) => found.replaceChildren(...(servers.length ? servers.map(server) : [h("p", { className: "empty" },
     "None. Start Ollama, LM Studio, llama.cpp or vLLM so that it accepts connections from Docker, or run Flow with its own Ollama: ", h("code", {}, "./flow up --ollama"))])))
     .catch((error) => found.replaceChildren(h("p", { className: "empty problem" }, error.message)));
   followCheck();
+  followDownload();
 }
 
 const redraw = () => showModels({});
@@ -80,6 +82,50 @@ const server = (one) => h("div", { className: "item" }, icon("server"),
     h("small", {}, one.models.length ? `${one.models.length} model${one.models.length > 1 ? "s" : ""}: ${one.models.slice(0, 4).join(", ")}${one.models.length > 4 ? "…" : ""}` : "No models installed yet"),
     one.suggested && one.models.length > 1 ? h("small", {}, `Suggested: ${one.suggested}, the largest with tool use that fits into this computer's memory`) : null),
   h("button", { type: "button", className: "outline", disabled: !one.models.length, onclick: () => showForm({ provider: one.provider, base_url: one.base_url, model: one.suggested || one.models[0] }) }, "Use"));
+
+// -- downloads ----------------------------------------------------------------------------
+
+/** Show how a download goes for as long as it runs. */
+async function followDownload() {
+  clearTimeout(downloading);
+  const box = $("download");
+  if (!box?.isConnected) return;
+  let now;
+  try { now = await api("GET", "models/download"); } catch (error) { return box.replaceChildren(h("p", { className: "problem" }, error.message)); }
+  if ($("download") !== box) return;
+  const { download } = now, was = box.dataset.running === "true";
+  box.dataset.running = String(download.running);
+  if (was && !download.running && !download.trouble) {
+    update(await api("GET", "status"));
+    toast(`${download.model} is ready`);
+    return redraw();
+  }
+  showDownload(box, now);
+  if (download.running) downloading = setTimeout(followDownload, 1000);
+}
+
+function showDownload(box, { server, memory, models, download }) {
+  const fetchModel = attempt(async (model) => { await api("POST", "models/download", { model }); await followDownload(); });
+  const other = h("input", { placeholder: "Another one, such as gemma4:26b", spellcheck: false, autocomplete: "off", "aria-label": "Name of a model" });
+  const bar = h("i");
+  bar.style.width = `${download.total ? (download.done / download.total) * 100 : 0}%`;
+  box.replaceChildren(...[
+    h("h2", {}, "Get a model for this computer"),
+    server ? h("p", {}, `They run here, for free, and nothing leaves this computer. It has ${bytes(memory)} of memory. The files come from ollama.com.`)
+      : h("p", {}, "With Ollama, models run on this computer, for free. Install it from ollama.com, or start Flow with its own: ", h("code", {}, "./flow up --ollama")),
+    download.running ? h("div", { className: "panel" }, h("div", { className: "item" }, icon("download"),
+      h("span", {}, h("strong", {}, `${download.step} ${download.model}`), h("small", {}, download.total ? `${bytes(download.done)} of ${bytes(download.total)}` : "This takes a moment"),
+        h("div", { className: "meter-bar", role: "progressbar", "aria-label": `Downloading ${download.model}`, "aria-valuenow": download.done, "aria-valuemax": download.total }, bar)),
+      h("button", { type: "button", className: "danger outline", onclick: attempt(async () => { await api("DELETE", "models/download"); await followDownload(); }) }, "Stop"))) : null,
+    download.trouble ? h("p", { className: "problem" }, download.trouble) : null,
+    server && !download.running ? h("div", { className: "panel" },
+      models.map((one) => h("div", { className: "item" }, icon("cpu"),
+        h("span", {}, h("strong", {}, one.model), h("small", {}, `${bytes(one.size)}. ${one.about}${one.fits ? "" : `. Needs about ${bytes((one.size * 1.3) / 0.6)} of memory, or a graphics card that holds it`}`)),
+        one.suggested ? h("span", { className: "tag good" }, "Fits best") : null,
+        one.installed ? h("span", { className: "tag" }, "Installed") : button("download", "Download", { className: one.suggested ? "primary" : "outline", "aria-label": `Download ${one.model}`, onclick: () => fetchModel(one.model) }))),
+      h("form", { className: "item", onsubmit: (event) => { event.preventDefault(); if (other.value.trim()) fetchModel(other.value.trim()); } }, icon("search"), h("span", {}, other), h("button", { className: "outline" }, "Download"))) : null,
+  ].filter(Boolean));
+}
 
 // -- checks -------------------------------------------------------------------------------
 

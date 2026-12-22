@@ -6,6 +6,8 @@ __pycache__/
 dist/
 *.egg-info/
 .env
-data/
+/data/
 src/flow/server/static/vendor/
 docker-compose.override.yml
+.flow-state
+*.backup

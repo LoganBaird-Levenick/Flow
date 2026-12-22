@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import hmac
 import json
-import os
 import struct
 import time
 import uuid
@@ -18,10 +16,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from .cipher import Cipher
+from .problems import Problem
+
 MAX_ENTRIES = 5_000
 
 
-class VaultError(ValueError):
+class VaultError(Problem):
     pass
 
 
@@ -81,29 +82,15 @@ def one_time_code(secret: str, at: float | None = None) -> str:
 
 
 class Vault:
-    """A file with encrypted entries.
-
-    The key is FLOW_SECRET_KEY, or a file next to it. The first keeps passwords safe if
-    somebody gets a copy of the data; the second only if they get this one file.
-    """
+    """A file with encrypted entries."""
 
     def __init__(self, folder: Path) -> None:
         self.file = folder / "logins.json"
-        self.key_file = folder / "logins.key"
+        self.cipher = Cipher(folder)
         self.entries: dict[str, Entry] = {}
         if self.file.exists():
             for item in json.loads(self.file.read_text()):
                 self.entries[item["id"]] = Entry(**item)
-
-    def _cipher(self) -> Fernet:
-        if secret := os.environ.get("FLOW_SECRET_KEY"):
-            key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
-        else:
-            if not self.key_file.exists():
-                self.key_file.touch(mode=0o600)
-                self.key_file.write_bytes(Fernet.generate_key())
-            key = self.key_file.read_bytes()
-        return Fernet(key)
 
     def _save(self) -> None:
         partial = self.file.with_suffix(".part")
@@ -113,7 +100,7 @@ class Vault:
 
     def _read(self, entry: Entry) -> dict[str, str]:
         try:
-            return json.loads(self._cipher().decrypt(entry.secret.encode()))
+            return json.loads(self.cipher.unlock(entry.secret))
         except (InvalidToken, ValueError):
             raise VaultError(
                 "This password cannot be read, because FLOW_SECRET_KEY has changed. Enter it again."
@@ -153,7 +140,7 @@ class Vault:
             one_time_code(code)
         if not current and len(self.entries) >= MAX_ENTRIES:
             raise VaultError(f"No more than {MAX_ENTRIES} logins can be saved.")
-        secret = (cipher or self._cipher()).encrypt(
+        secret = (cipher or self.cipher.fernet()).encrypt(
             json.dumps({"password": password, "code": code}).encode()
         )
         return Entry(
@@ -166,10 +153,10 @@ class Vault:
     def add_many(self, rows: list[dict[str, Any]]) -> dict[str, int]:
         """For an import. The same user name on the same site is replaced."""
         known = {(e.site, e.username): e.id for e in self.entries.values()}
-        cipher = self._cipher()
+        cipher = self.cipher.fernet()
         count = {"added": 0, "updated": 0, "skipped": 0}
         for row in rows:
-            site = host_of(str(row.get("url") or row.get("site") or ""))
+            site = host_of(str(row.get("site") or row.get("url") or ""))
             id = known.get((site, str(row.get("username") or "").strip()))
             try:
                 entry = self._prepare({**row, "id": id, "site": site}, cipher)
@@ -200,6 +187,17 @@ class Vault:
             return []
         best = max(len(e.site) for e in found) if under(host, found[0].site) else 0
         return [e for e in found if not best or len(e.site) == best]
+
+    def export(self) -> list[dict[str, str]]:
+        """Every login in plain text, as add_many() takes it. For a backup, which is locked."""
+        rows = []
+        for entry in self.entries.values():
+            secret = self._read(entry)
+            rows.append({
+                "site": entry.site, "url": entry.url, "username": entry.username,
+                "password": secret["password"], "code": secret.get("code", ""),
+            })  # fmt: skip
+        return rows
 
     def reveal(self, entry: Entry) -> dict[str, str]:
         """Everything a sign-in form asks for. For the sandbox only."""

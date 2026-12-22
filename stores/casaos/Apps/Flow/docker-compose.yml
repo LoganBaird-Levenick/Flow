@@ -1,0 +1,118 @@
+# Flow on CasaOS and ZimaOS. The same two containers as in the docker-compose.yml of
+# https://github.com/LoganBaird-Levenick/Flow, where each setting is explained.
+name: flow
+services:
+  server:
+    image: ghcr.io/loganbaird-levenick/flow-server:0.1.0
+    restart: unless-stopped
+    # Takes over its data folder, and gives up root right after that.
+    user: "0:0"
+    environment:
+      TZ: $TZ
+      # Whoever opens a new Flow first, within 15 minutes of its start, is its owner.
+      FLOW_FIRST_VISITOR: owner
+    ports:
+      - target: 7860
+        published: "17860"
+        protocol: tcp
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/server
+        target: /data
+      - type: volume
+        source: control
+        target: /run/flow/control
+    networks: [server]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt: [no-new-privileges]
+    pids_limit: 256
+
+  sandbox:
+    image: ghcr.io/loganbaird-levenick/flow-sandbox:0.1.0
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+    volumes:
+      - type: volume
+        source: control
+        target: /run/flow/control
+      - type: bind
+        source: /DATA/AppData/$AppID/profile
+        target: /data/profile
+      - type: bind
+        source: /DATA/AppData/$AppID/browsers
+        target: /data/browsers
+      - type: bind
+        source: /DATA/AppData/$AppID/workspace
+        target: /workspace
+    networks: [internet]
+    read_only: true
+    tmpfs:
+      - /tmp:size=4g,mode=1777
+      - /run/flow/policies:mode=0755
+    mem_limit: 4g
+    pids_limit: 8192
+    cap_drop: [ALL]
+    # NET_ADMIN is for the firewall that keeps the browsers out of the home network. It is given
+    # up before anything else starts.
+    cap_add: [NET_ADMIN, SETPCAP, SETUID, SETGID, KILL, CHOWN, FOWNER, FSETID, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges
+      # Chrome builds its own sandbox from user namespaces, which Docker's default profile does
+      # not allow, and a profile of our own cannot be handed over here. The code of the agent
+      # still loses these and other calls, see src/flow/sandbox/lockdown.py.
+      - seccomp:unconfined
+
+networks:
+  server:
+  internet:
+
+volumes:
+  control: # nothing but the sockets between the two containers
+
+x-casaos:
+  id: io.github.loganbaird-levenick.flow
+  main: server
+  index: /
+  port_map: "17860"
+  scheme: http
+  icon: icon.svg
+  title:
+    en_US: Flow
+  tagline:
+    en_US: An AI agent with browsers of its own
+  description:
+    en_US: |
+      Say what you want done on the web, and an AI model of your choice does it in real browser windows that you can watch and take over at any time. Everything runs on your own server.
+
+      - Compare, collect and check things on many sites at once, with up to 16 browsers
+      - Let a task repeat, and hear about it when something has changed
+      - Use your logins without showing your passwords to the model
+      - Clicks that buy, send, publish or delete wait for your yes
+
+      Works with local models through Ollama and others, or with a cloud provider and an API key.
+  tips:
+    before_install:
+      en_US: |
+        Open Flow within 15 minutes after the installation: whoever opens it first is its owner. Later, restart the app to get another 15 minutes, as long as nobody has done so.
+
+        A browser needs about 600 MB of memory, and a local model several gigabytes.
+  author: LoganBaird-Levenick
+  developer: Flow
+  category: AI
+  architectures: [amd64, arm64]
+  version: "0.1.0"
+  thumbnail: thumbnail.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  website: https://github.com/LoganBaird-Levenick/Flow
+  repo: https://github.com/LoganBaird-Levenick/Flow
+  support: https://github.com/LoganBaird-Levenick/Flow/issues
+  docs: https://github.com/LoganBaird-Levenick/Flow#readme

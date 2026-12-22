@@ -23,6 +23,10 @@ RUN mkdir /novnc \
 
 
 FROM base AS server
+LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Flow" \
+    org.opencontainers.image.description="Flow, an agentic browser: the UI and the agent" \
+    org.opencontainers.image.licenses="MIT" \
+    io.modelcontextprotocol.server.name="io.github.LoganBaird-Levenick/flow"
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --inexact --extra server --no-install-project
 COPY src src
@@ -44,15 +48,25 @@ CMD ["flow", "serve"]
 
 
 FROM base AS sandbox
+LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Flow" \
+    org.opencontainers.image.description="Flow, an agentic browser: Chromium and the Python REPL" \
+    org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        chromium \
         fonts-dejavu-core fonts-liberation fonts-noto-cjk fonts-noto-color-emoji fonts-noto-core \
         libseccomp2 \
         nftables \
         openbox \
         tigervnc-standalone-server \
         tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# On its own, because it has to be fresh: Docker keeps the result of a step until something in it
+# changes, and `./flow update` changes this value.
+ARG FLOW_FRESH=
+RUN echo "Chromium of ${FLOW_FRESH:-today}" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends chromium \
     && rm -rf /var/lib/apt/lists/* \
     # Browser policy is written at start, and the root file system is read-only then.
     && rm -rf /etc/chromium/policies/managed \

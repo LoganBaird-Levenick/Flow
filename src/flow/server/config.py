@@ -11,10 +11,13 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from .cipher import Cipher
 from .models import PROVIDERS, ModelConfig
 
 KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
+# What settings.json holds, besides the models.
+KEPT = ("active", "alerts", "checks", "keep_days")
 
 
 @dataclass
@@ -28,6 +31,7 @@ class Settings:
     active: str = ""
     alerts: dict[str, Any] = field(default_factory=dict)  # see alerts.py
     checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
+    keep_days: int = 0  # finished tasks are deleted after this time. 0: never
     public_port: int = 7860  # where the user reaches it
 
     @property
@@ -48,16 +52,31 @@ class Settings:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         if settings.file.exists():
             data = json.loads(settings.file.read_text())
-            known = {f.name for f in fields(ModelConfig)}
-            settings.models = [
-                ModelConfig(**{k: v for k, v in entry.items() if k in known})
-                for entry in data.get("models", [])
-            ]
-            settings.active = data.get("active", "")
-            settings.alerts = data.get("alerts", {})
-            settings.checks = data.get("checks", {})
+            settings.take(settings.cipher.unseal(data))
+            if settings.cipher.exposed(data):
+                settings.save()
         settings._add_from_environment()
         return settings
+
+    @property
+    def cipher(self) -> Cipher:
+        return Cipher(self.data_dir)
+
+    def take(self, data: dict[str, Any]) -> None:
+        """Use what export() returned."""
+        known = {f.name for f in fields(ModelConfig)}
+        if "models" in data:
+            self.models = [
+                ModelConfig(**{k: v for k, v in entry.items() if k in known})
+                for entry in data["models"]
+            ]
+        for name in KEPT:
+            if name in data:
+                setattr(self, name, data[name])
+
+    def export(self) -> dict[str, Any]:
+        """Everything that is set here, with the secrets in plain text."""
+        return {"models": [asdict(m) for m in self.models], **{n: getattr(self, n) for n in KEPT}}
 
     def _add_from_environment(self) -> None:
         """A model given in the environment always exists and wins over a saved copy of it."""
@@ -84,13 +103,9 @@ class Settings:
             self.active = self.models[0].id if self.models else ""
 
     def save(self) -> None:
-        data = {
-            "active": self.active, "models": [asdict(m) for m in self.models],
-            "alerts": self.alerts, "checks": self.checks,
-        }  # fmt: skip
         partial = self.file.with_suffix(".part")
         partial.touch(mode=0o600)
-        partial.write_text(json.dumps(data, indent=2))
+        partial.write_text(json.dumps(self.cipher.seal(self.export()), indent=2))
         partial.replace(self.file)
 
     @property

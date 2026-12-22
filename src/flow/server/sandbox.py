@@ -101,6 +101,10 @@ class Sandbox:
     async def change_settings(self, values: dict[str, Any]) -> dict[str, Any]:
         return (await self.request("PUT", "/settings", json=values, timeout=90)).json()
 
+    async def profile(self) -> dict[str, Any]:
+        """Settings, bookmarks and cookies, for a backup."""
+        return (await self.request("GET", "/profile")).json()
+
     async def sites(self) -> list[dict[str, Any]]:
         return (await self.request("GET", "/cookies")).json()
 

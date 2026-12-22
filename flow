@@ -7,16 +7,21 @@ usage() {
   cat <<'HELP'
 Usage: ./flow <command>
 
-  up [--ollama] [--gpu]   build and start Flow (--ollama: with its own model server)
+  up [--ollama] [--gpu]   start Flow (--ollama: with its own model server)
+     [--pull]             with the ready-made images, even if the source is here to build them
+  update                  get the newest Flow and the newest Chromium, and restart
   down                    stop it; logins, files and conversations are kept
   run "task"              give the agent a task in the terminal (run --help for options)
   routines [NAME]         list your routines, or run one now
   import FILE             bring in passwords (CSV), cookies or bookmarks from another browser
   check [--full]          find out how well the model works
   connect                 show how Claude Code and other agents can use Flow
+  mcp                     speak MCP over stdin and stdout, for programs that want a command
   url                     print the address of the UI, with the access token
   status                  check the browser, the firewall and the model
   pull MODEL              download a model into the bundled Ollama
+  backup [FILE]           save settings, logins, routines and cookies under a password
+  restore FILE            bring them back, here or on another computer
   logs                    follow the logs
   reset                   delete everything: logins, files, conversations, settings
 HELP
@@ -27,25 +32,48 @@ die() { echo "flow: $*" >&2; exit 1; }
 command -v docker >/dev/null || die "Docker is not installed. See https://docs.docker.com/get-docker/"
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing. See https://docs.docker.com/compose/install/"
 
+# What to use again the next time: the options of `up`, and when Chromium was fetched last.
+state=.flow-state
+recall() { sed -n "s/^$1=//p" "$state" 2>/dev/null || true; }
+FLOW_FRESH=$(recall fresh)
+export FLOW_FRESH
+
 compose() { docker compose "$@"; }
 in_server() { # with a terminal if there is one
   if [[ -t 0 && -t 1 ]]; then compose exec server flow "$@"; else compose exec -T server flow "$@"; fi
+}
+ask_password() { # new, if it has to be typed twice
+  if [[ -z ${FLOW_BACKUP_PASSWORD:-} ]]; then
+    [[ -t 0 ]] || die "set FLOW_BACKUP_PASSWORD to the password of the backup"
+    local again
+    read -r -s -p "Password of the backup: " FLOW_BACKUP_PASSWORD
+    echo >&2
+    if [[ $1 == new ]]; then
+      read -r -s -p "Once more: " again
+      echo >&2
+      [[ $again == "$FLOW_BACKUP_PASSWORD" ]] || die "these were two different passwords"
+    fi
+  fi
+  export FLOW_BACKUP_PASSWORD
 }
 
 command=${1:-help}
 shift || true
 case $command in
   up)
-    files=(-f docker-compose.yml) profile=()
+    files=(-f docker-compose.yml) profile=() images=(--build)
     [[ -f docker-compose.override.yml ]] && files+=(-f docker-compose.override.yml)
+    [[ -f docker/Dockerfile ]] || images=(--no-build)
     for option in "$@"; do
       case $option in
         --ollama) profile=(--profile ollama) ;;
         --gpu) files+=(-f docker-compose.gpu.yml) ;;
+        --pull) images=(--no-build --pull always) ;;
         *) die "unknown option: $option" ;;
       esac
     done
     memory=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || die "Docker is not running, or you may not use it."
+    printf 'options=%s\nfresh=%s\n' "$*" "$FLOW_FRESH" > "$state"
     # How many browsers fit depends on this limit. Leave some memory for everything else.
     if [[ -z ${FLOW_SANDBOX_MEMORY:-} ]] && ! grep -qs '^ *FLOW_SANDBOX_MEMORY=.' .env; then
       share=60
@@ -54,21 +82,47 @@ case $command in
       megabytes=$((megabytes < 4096 ? 4096 : megabytes > 12288 ? 12288 : megabytes))
       export FLOW_SANDBOX_MEMORY=${megabytes}m
     fi
-    compose "${files[@]}" ${profile[@]+"${profile[@]}"} up --detach --build --wait \
+    compose "${files[@]}" ${profile[@]+"${profile[@]}"} up --detach --wait "${images[@]}" \
       || die "Flow did not start. See ./flow logs"
     address=$(in_server url)
     echo
     echo "Flow is ready: $address"
     ;;
+  update)
+    # shellcheck disable=SC2207 # they are single words
+    options=($(recall options))
+    if [[ ! -f docker/Dockerfile ]]; then # made by install.sh
+      FLOW_DIR=$PWD exec bash install.sh ${options[@]+"${options[@]}"}
+    fi
+    git pull --ff-only || die "the source could not be updated. Do that by hand, then: ./flow up"
+    printf 'options=%s\nfresh=%s\n' "${options[*]-}" "$(date +%s)" > "$state"
+    exec ./flow up ${options[@]+"${options[@]}"}
+    ;;
   down) compose --profile '*' down "$@" ;;
   logs) compose --profile '*' logs --follow --tail 200 "$@" ;;
   run|url|status|routines|check|connect) in_server "$command" "$@" ;;
+  mcp) compose exec -T server flow mcp ;;
   import)
     [[ $# -eq 1 && -r $1 ]] || die "which file? For example: ./flow import passwords.csv"
     compose exec -T server flow import < "$1"
     ;;
+  backup)
+    file=flow-$(date +%Y-%m-%d).backup
+    if [[ $# -gt 0 && $1 != -* ]]; then file=$1; shift; fi
+    [[ ! -e $file ]] || die "$file is there already"
+    ask_password new
+    (umask 077; compose exec -T -e FLOW_BACKUP_PASSWORD server flow backup "$@" > "$file.part") \
+      || { rm -f "$file.part"; die "nothing was saved"; }
+    mv "$file.part" "$file"
+    echo "Saved $file. Nobody can read it without the password, so do not lose that."
+    ;;
+  restore)
+    [[ $# -eq 1 && -r $1 ]] || die "which file? For example: ./flow restore flow-2026-12-31.backup"
+    ask_password old
+    compose exec -T -e FLOW_BACKUP_PASSWORD server flow restore < "$1"
+    ;;
   pull)
-    [[ $# -eq 1 ]] || die "which model? For example: ./flow pull qwen3-vl:8b"
+    [[ $# -eq 1 ]] || die "which model? For example: ./flow pull qwen3.5:9b"
     compose --profile ollama exec ollama ollama pull "$1"
     ;;
   reset)

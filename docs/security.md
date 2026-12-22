@@ -21,8 +21,7 @@ anything else starts, and the right to change them is then given up. If they can
 sandbox does not start.
 
 **Your saved passwords.** They are in the `server` container as well, encrypted, and the interface
-never shows them again. The key is in a file next to them, which protects a copy of `logins.json` but
-not a copy of the whole volume. Set `FLOW_SECRET_KEY` to keep it elsewhere. The model gets to know
+never shows them again. The model gets to know
 only for which sites there is a login. When it asks to sign in, the sandbox first ends all code of the
 agent in that browser, opens the login page in a new tab, and types the password only if the address
 belongs to the site the login was saved for. A local test site aside, that has to be over `https`.
@@ -36,8 +35,16 @@ start tasks, with your logins too if it says so, and see those that it started.
 
 **Your API keys and conversations.** They are in the `server` container, which never runs code from
 the model. The two containers have no common network. They share one folder with two sockets, which
-only the control process and the display server in the sandbox can open. Keys are stored in
-plain text in the `data` volume, readable only for the server's user, and never sent to the page.
+only the control process and the display server in the sandbox can open. Keys are stored encrypted,
+and never sent to the page.
+
+**What is encrypted, and with what.** Passwords, model keys and the secrets of alerts are encrypted
+in the `data` volume. The key is in the file `logins.key` next to them, which protects a copy of the
+settings but not a copy of the whole volume. Set `FLOW_SECRET_KEY` to keep it elsewhere. Without it
+nothing can be read again, so keep it well. Conversations and files are not encrypted.
+
+**Backups.** They contain all of this, readable, inside one file that is encrypted with your
+password (scrypt and AES). Who has the file can try out passwords at leisure, so choose a long one.
 
 **Browsers from each other.** Each has a system user, a profile and a display of its own, and so does
 the REPL that works with it. A REPL can connect to the debugging port of its own browser only, and

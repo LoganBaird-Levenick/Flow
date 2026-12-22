@@ -40,6 +40,7 @@ HOST = "host.docker.internal"
 LOCAL_SERVERS = (
     ("Ollama", "ollama", f"http://{HOST}:11434"),
     ("Ollama", "ollama", "http://ollama:11434"),  # the one from docker-compose.yml
+    ("Ollama", "ollama", "http://ollama_ollama_1:11434"),  # the one of umbrelOS
     ("LM Studio", "openai", f"http://{HOST}:1234/v1"),
     ("llama.cpp", "openai", f"http://{HOST}:8080/v1"),
     ("vLLM", "openai", f"http://{HOST}:8000/v1"),

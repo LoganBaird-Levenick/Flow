@@ -10,8 +10,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from .choices import choices_of
 from .mcp import configurations
-from .personal import body_of, clean_sites
+from .personal import body_of
 from .routines import LEARN, Routine, next_time
 
 if TYPE_CHECKING:
@@ -59,8 +60,6 @@ class Automation:
     async def create_routine(self, request: Request) -> JSONResponse:
         """A new routine, from a description or from a task that has been done."""
         body, server = await body_of(request), self.server
-        if body.get("sites"):
-            body["sites"] = clean_sites(body["sites"])
         store = server.routines.store
         source = server.store.get(str(body.get("session") or ""))
         if source is None:
@@ -72,10 +71,10 @@ class Automation:
         if source.busy or source.lead:
             raise HTTPException(409, "Wait until the task is finished.")
         own = {
-            "title": source.title, "task": "\n\n".join(source.user_messages[:3]),
-            "browsers": source.browsers, "logins": source.logins, "sites": source.sites,
-            "approve": source.approve, "model": source.model,
-        }  # fmt: skip
+            "title": source.title,
+            "task": "\n\n".join(source.user_messages[:3]),
+            **choices_of(source),
+        }
         routine = store.edit({**own, **body, "script": ""})
         source.routine = routine.id
         source.emit("user", text="Make this a routine.")
@@ -88,8 +87,6 @@ class Automation:
 
     async def change_routine(self, request: Request) -> JSONResponse:
         routine, body = self._routine(request), await body_of(request)
-        if body.get("sites"):
-            body["sites"] = clean_sites(body["sites"])
         body.pop("run", None)
         return JSONResponse(self._public(self.server.routines.store.edit(body, routine.id)))
 

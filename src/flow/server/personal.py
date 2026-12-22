@@ -13,12 +13,9 @@ from starlette.routing import Route
 from . import importer
 from .fleet import MAIN
 from .importer import ImportProblem
-from .vault import host_of
 
 if TYPE_CHECKING:
     from .app import Server
-
-MAX_SITES = 50
 
 
 async def body_of(request: Request) -> dict[str, Any]:
@@ -27,24 +24,6 @@ async def body_of(request: Request) -> dict[str, Any]:
     except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def clean_sites(value: Any) -> list[str]:
-    """Host names, from whatever people type: addresses, several in a line."""
-    items = re.split(r"[\s,;]+", value) if isinstance(value, str) else value or []
-    if not isinstance(items, list):
-        raise HTTPException(400, "The sites have to be a list.")
-    sites = []
-    for item in items:
-        if not str(item).strip():
-            continue
-        host = host_of(str(item))
-        if not host or ("." not in host and host != "localhost"):
-            raise HTTPException(400, f"“{item}” is not the address of a site.")
-        sites.append(host)
-    if len(sites) > MAX_SITES:
-        raise HTTPException(400, f"Choose at most {MAX_SITES} sites.")
-    return list(dict.fromkeys(sites))
 
 
 class Personal:

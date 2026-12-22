@@ -41,15 +41,34 @@ You need [Docker](https://docs.docker.com/get-docker/) with Compose, on Linux, m
 (there, run the commands in WSL).
 
 ```bash
-git clone https://github.com/LoganBaird-Levenick/Flow.git && cd Flow
+curl -fsSL https://raw.githubusercontent.com/LoganBaird-Levenick/Flow/main/install.sh | bash
 ```
+
+This puts a few files into the folder `flow` in your home folder, downloads two ready-made images
+(about 700 MB) and starts them. Then open the link it prints and choose a model. If you have none,
+Flow suggests one that fits your computer and fetches it. The link contains an access token;
+`./flow url` prints it again.
+
+To read or change the source and build the images yourself:
 
 ```bash
-./flow up
+git clone https://github.com/LoganBaird-Levenick/Flow.git && cd Flow && ./flow up
 ```
 
-The first start builds the images, which takes a few minutes. Then open the link it prints and
-choose a model. The link contains an access token; `./flow url` prints it again.
+**Keep it up to date.** An old browser has known holes, so do this at least once a month. It brings
+the newest Flow and the newest Chromium:
+
+```bash
+./flow update
+```
+
+**Make a backup.** Settings, logins, routines, bookmarks and cookies go into one file, encrypted with
+a password of your choice. `./flow restore` brings them back, here or on another computer. Both are
+also under **Settings → This installation**, where you can have old tasks deleted after a while.
+
+```bash
+./flow backup
+```
 
 ## Your browser, your logins
 
@@ -96,10 +115,13 @@ need an API key there, or in `.env`. Each task can use a different model.
 
 | Where | How |
 |---|---|
-| Ollama, bundled | `./flow up --ollama`, then `./flow pull qwen3-vl:8b`. Add `--gpu` for NVIDIA. |
+| Ollama, bundled | `./flow up --ollama`. Add `--gpu` for NVIDIA. |
 | Ollama, LM Studio, llama.cpp, vLLM on this machine | Start it so that it accepts connections from Docker, see below. |
 | Anthropic, OpenAI, Gemini, OpenRouter, Mistral, Groq, DeepSeek | Choose it under **Settings → Models** and enter a key. |
 | Anything else with an OpenAI-compatible API | "Other OpenAI-compatible server" and its address. |
+
+**Settings → Models → Get a model for this computer** shows models that fit your memory and downloads
+one with a click, if Ollama is running.
 
 On macOS and Windows, Docker can reach local servers as they are. On Linux they have to listen on
 more than `127.0.0.1`, for example `OLLAMA_HOST=0.0.0.0 ollama serve` or
@@ -151,7 +173,8 @@ lists the options, and `./flow status` checks the browser, the firewall and the 
 
 Flow is an [MCP](https://modelcontextprotocol.io) server. **Settings → Other programs** shows the
 command for Claude Code and the configuration for others. A program can hand over a whole task and
-wait for the answer, or run Python in a browser itself. The key it gets opens nothing but that.
+wait for the answer, or run Python in a browser itself. The key it gets opens nothing but that. For
+programs that want to start a command instead of opening an address, there is `./flow mcp`.
 
 ## How it works
 
@@ -206,8 +229,7 @@ Everything can be left alone. [.env.example](.env.example) lists what can be set
 memory, a workspace folder on your machine, sites that Chrome may or may not open, and more. Copy it
 to `.env`, and run `./flow up` again after a change.
 
-Your data is in Docker volumes and survives updates. To update, `git pull` and run `./flow up`
-again. `./flow reset` deletes everything.
+Your data is in Docker volumes and survives updates. `./flow reset` deletes everything.
 
 ## Contributing
 

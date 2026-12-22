@@ -1,6 +1,7 @@
 """The parts of the desktop that can be checked without a display."""
 
 import json
+import os
 
 import pytest
 
@@ -14,7 +15,13 @@ from flow.sandbox.desktop import (
     cookie_for_import,
     xauthority,
 )
-from flow.sandbox.settings import DEFAULTS, SettingsError, add_bookmarks, clean
+from flow.sandbox.settings import (
+    DEFAULTS,
+    SettingsError,
+    add_bookmarks,
+    clean,
+    export_bookmarks,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -90,6 +97,29 @@ def test_bookmarks_are_merged():
     bar = current["roots"]["bookmark_bar"]["children"]
     assert [node["name"] for node in bar] == ["https://a.test/", "F"]
     assert [node["name"] for node in bar[1]["children"]] == ["B", "C"]
+
+
+def test_bookmarks_survive_a_backup():
+    folder = {"title": "F", "children": [{"title": "B", "url": "https://b.test/"}]}
+    mine = {
+        "bar": [{"title": "A", "url": "https://a.test/"}, folder],
+        "other": [{"title": "O", "url": "https://o.test/"}],
+    }
+    current, _ = add_bookmarks({}, mine)
+    current["roots"]["synced"] = {"children": [{"type": "url", "name": "S", "url": "https://s/"}]}
+    saved = export_bookmarks(json.loads(json.dumps(current)))
+    assert saved["bar"] == mine["bar"]
+    assert saved["other"] == [*mine["other"], {"title": "S", "url": "https://s/"}]
+    assert export_bookmarks({}) == {"bar": [], "other": []}
+
+
+def test_the_age_of_the_browser(tmp_path, monkeypatch):
+    chrome = tmp_path / "chrome"
+    chrome.touch(mode=0o755)
+    os.utime(chrome, (1_700_000_000, 1_700_000_000))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert desktop.built("chrome") == 1_700_000_000
+    assert desktop.built("not-there") is None
 
 
 def test_settings_are_checked():

@@ -243,6 +243,26 @@ def add_bookmarks(current: dict[str, Any], new: dict[str, Any]) -> tuple[dict[st
     return current, added
 
 
+def export_bookmarks(current: dict[str, Any]) -> dict[str, Any]:
+    """The opposite of add_bookmarks: from Chrome's file to {"bar": [...], "other": [...]}."""
+
+    def convert(node: dict[str, Any]) -> dict[str, Any]:
+        title = str(node.get("name") or "")
+        if node.get("type") == "url":
+            return {"title": title, "url": str(node.get("url") or "")}
+        return {
+            "title": title,
+            "children": [convert(child) for child in node.get("children") or []],
+        }
+
+    roots = current.get("roots") or {}
+
+    def inside(name: str) -> list[dict[str, Any]]:
+        return convert(roots.get(name) or {})["children"]
+
+    return {"bar": inside("bookmark_bar"), "other": inside("other") + inside("synced")}
+
+
 def read_json(text: str) -> dict[str, Any]:
     try:
         value = json.loads(text)

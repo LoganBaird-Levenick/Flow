@@ -11,7 +11,10 @@ src/flow/
     fleet.py       which task works in which browser
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
     alerts.py      tells the user, by ntfy, email or webhook
-    vault.py       saved passwords, encrypted
+    vault.py       saved passwords
+    cipher.py      encrypts passwords and keys before they are written to the disk
+    choices.py     what can be chosen for a task, and how each choice is checked
+    installation.py  backup.py, downloads.py: backups, clean-up, fetching models
     importer.py    reads what browsers and password managers export
     mcp.py         Flow as an MCP server
     check.py       ten small tasks that show what a model can do
@@ -42,6 +45,11 @@ src/flow/
 docker/            Dockerfile, entrypoint with the firewall, seccomp profile
 extension/         copies logins, bookmarks and settings from the user's browser into Flow
 scripts/icons.mjs  picks the icons that the interface uses from Lucide
+flow               starts and stops everything, on the user's computer
+install.sh         fetches what is needed for that, without the source
+server.json        the entry for the public list of MCP servers
+stores/, flow-browser/, umbrel-app-store.yml   for home servers, see below
+.github/workflows/ tests, and the ready-made images
 ```
 
 Some decisions that are not obvious:
@@ -91,6 +99,31 @@ rights, what browsers can see of each other, downloads, the live view. Start it,
 ```bash
 FLOW_TEST_DOCKER=1 uv run pytest tests/test_docker.py
 ```
+
+GitHub runs all of this after each push, on Linux with Intel and ARM processors, and all but the
+Docker part on macOS. On Windows it tries the script only.
+
+## The images
+
+`.github/workflows/images.yml` builds the images for both kinds of processors after each change of
+`main`, and once a week for the newest Chromium. It starts and tests them before it publishes them
+as `ghcr.io/loganbaird-levenick/flow-server` and `flow-sandbox`. Chromium is the last layer that
+apt installs. It is fetched again when the build argument `FLOW_FRESH` changes, which is what
+`./flow update` does.
+
+To publish a new version, change it in `pyproject.toml`, `server.json` and the two files for home
+servers. A test makes sure that they agree.
+
+## Home servers
+
+- **umbrelOS**: this repository is a community app store. People add its address under *App Store →
+  Community App Stores*. The app is in `flow-browser`.
+- **CasaOS and ZimaOS**: `stores/casaos/Apps/Flow` has the form that their
+  [app store](https://github.com/IceWhaleTech/CasaOS-AppStore) wants. To add Flow there, copy it into
+  a fork and open a pull request. Until then, *Install a customized app* takes the file as it is.
+
+Both start the server as root, because they create its data folder as root. It takes the folder over
+and gives up root before it does anything else, see `take_over()` in `cli.py`.
 
 ## Working on it
 

@@ -9,8 +9,10 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlsplit
 
+from .problems import Problem
 
-class ImportProblem(ValueError):
+
+class ImportProblem(Problem):
     pass
 
 

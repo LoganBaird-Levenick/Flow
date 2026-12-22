@@ -1,0 +1,64 @@
+# The ready-made images: after every change, and every week for the newest Chromium. Each system
+# builds its own, starts it, tests it, and only then hands it out.
+name: Images
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/loganbaird-levenick
+
+jobs:
+  build:
+    if: github.repository == 'LoganBaird-Levenick/Flow'
+    name: ${{ matrix.architecture }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { architecture: amd64, system: ubuntu-latest }
+          - { architecture: arm64, system: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - run: ./flow up
+      - run: uv run --locked --extra server pytest tests/test_docker.py
+        env:
+          FLOW_TEST_DOCKER: "1"
+      - if: failure()
+        run: docker compose logs
+      - name: Hand them out under a name of their own
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for name in flow-server flow-sandbox; do
+            docker tag "$REGISTRY/$name:latest" "$REGISTRY/$name:build-${{ matrix.architecture }}"
+            docker push "$REGISTRY/$name:build-${{ matrix.architecture }}"
+          done
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: One name for both systems
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          for name in flow-server flow-sandbox; do
+            docker buildx imagetools create \
+              --tag "$REGISTRY/$name:latest" --tag "$REGISTRY/$name:$version" \
+              "$REGISTRY/$name:build-amd64" "$REGISTRY/$name:build-arm64"
+          done

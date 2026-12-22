@@ -7,12 +7,15 @@ import contextlib
 import json
 import os
 import sys
+import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from . import __version__
 
 DIM, RED, RESET = "\x1b[2m", "\x1b[31m", "\x1b[0m"
+OLD_DAYS = 45  # a browser gets security fixes every week or two
 
 
 class CommandError(Exception):
@@ -58,7 +61,7 @@ class Client:
 
         from .server.config import Settings
 
-        settings = Settings.load()
+        settings = self.settings = Settings.load()
         self.errors = httpx.HTTPError
         self.http = httpx.Client(
             base_url=f"http://127.0.0.1:{settings.port}/api/",
@@ -66,9 +69,9 @@ class Client:
             timeout=60,
         )
 
-    def call(self, method: str, path: str, body: Any = None) -> Any:
+    def request(self, method: str, path: str, **options: Any) -> Any:
         try:
-            response = self.http.request(method, path, json=body)
+            response = self.http.request(method, path, **options)
         except self.errors as error:
             raise CommandError(f"Flow is not running: {error}") from None
         if response.status_code >= 400:
@@ -77,6 +80,10 @@ class Client:
             except (ValueError, KeyError, TypeError):
                 message = response.text
             raise CommandError(message)
+        return response
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        response = self.request(method, path, json=body)
         return response.json() if response.content else None
 
     def events(self, session: str, after: int) -> Any:
@@ -280,11 +287,95 @@ def connect(_: argparse.Namespace) -> int:
     return 0
 
 
+def mcp(_: argparse.Namespace) -> int:
+    """MCP over stdin and stdout, for programs that cannot connect to an address.
+
+    Every line is a message, and is handed on to the running server. Several can be on their way
+    at the same time, so that a long task does not hold up the rest.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = Client()
+    client.http.headers["Authorization"] = f"Bearer {client.settings.token_for('mcp')}"
+    client.http.headers["Accept"] = "application/json, text/event-stream"
+    address = f"http://127.0.0.1:{client.settings.port}/mcp"
+    writing = threading.Lock()
+
+    def hand_on(line: str) -> None:
+        try:
+            reply = client.request("POST", address, content=line, timeout=120).text
+        except CommandError as error:
+            with contextlib.suppress(ValueError, AttributeError):
+                if (id := json.loads(line).get("id")) is None:
+                    return  # a notification has no answer
+                problem = {"code": -32000, "message": str(error)}
+                reply = json.dumps({"jsonrpc": "2.0", "id": id, "error": problem})
+        if reply:
+            with writing:
+                sys.stdout.write(f"{reply}\n")
+                sys.stdout.flush()
+
+    with ThreadPoolExecutor(16) as pool:
+        for line in sys.stdin:
+            if line.strip():
+                pool.submit(hand_on, line)
+    return 0
+
+
+def _backup_password() -> str:
+    """`./flow` asks for it. A variable does not show up in the list of processes."""
+    password = os.environ.get("FLOW_BACKUP_PASSWORD") or ""
+    if not password:
+        raise CommandError("Set FLOW_BACKUP_PASSWORD to the password of the backup.")
+    return password
+
+
+def backup(options: argparse.Namespace) -> int:
+    """Write a backup to stdout."""
+    if sys.stdout.isatty():
+        raise CommandError("A backup is not for reading. Use ./flow backup FILE.")
+    body = {"password": _backup_password(), "browser": not options.no_browser}
+    response = Client().request("POST", "backup", json=body, timeout=180)
+    sys.stdout.buffer.write(response.content)
+    return 0
+
+
+def restore(_: argparse.Namespace) -> int:
+    """Read a backup from stdin and add what is in it."""
+    first = json.dumps({"password": _backup_password()}).encode()
+    body = first + b"\n" + sys.stdin.buffer.read()
+    count = Client().request("POST", "restore", content=body, timeout=300).json()
+    print("Restored: " + ", ".join(f"{number} {what}" for what, number in count.items()))
+    return 0
+
+
+def take_over(folder: Path) -> None:
+    """Make the data folder belong to the user `flow`, and become that user.
+
+    Usually the container starts as this user, and there is nothing to do. Home servers create
+    the folder as root or as a user of theirs, and start the container as root for that reason.
+    """
+    import pwd
+
+    if os.getuid() != 0:
+        return
+    try:
+        account = pwd.getpwnam("flow")
+    except KeyError:  # not in the container
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chown(folder, account.pw_uid, account.pw_gid)
+    os.setgroups([])
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
+
+
 def serve(_: argparse.Namespace) -> int:
     import uvicorn
 
     from .server.config import Settings
 
+    take_over(Path(os.environ.get("FLOW_DATA_DIR", "data")))
     settings = Settings.load()
     print(f"Flow is ready: {url(settings)}", flush=True)
     uvicorn.run(
@@ -322,6 +413,9 @@ def status(_: argparse.Namespace) -> int:
     else:
         own = "with its own sandbox" if sandbox["chrome_sandbox"] else "WITHOUT its own sandbox"
         browser = f"{sandbox['chrome']}, {own}" if sandbox["chrome"] else "NOT RUNNING"
+        if made := sandbox.get("chrome_built"):
+            days = int((time.time() - made) / 86400)
+            browser += f", {days} days old" + (". Run ./flow update" if days > OLD_DAYS else "")
         rows += [
             ("browser", browser),
             ("at once", f"up to {sandbox['max_browsers']} browsers"),
@@ -383,6 +477,15 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("connect", help="show how other agents can use Flow, by MCP").set_defaults(
         action=connect
     )
+    commands.add_parser("mcp", help="speak MCP over stdin and stdout").set_defaults(action=mcp)
+    save = commands.add_parser(
+        "backup", help="write settings, logins, routines and cookies to stdout, encrypted"
+    )
+    save.add_argument(
+        "--no-browser", action="store_true", help="leave out cookies, bookmarks and settings"
+    )
+    save.set_defaults(action=backup)
+    commands.add_parser("restore", help="read a backup from stdin").set_defaults(action=restore)
     commands.add_parser("status", help="check all parts").set_defaults(action=status)
     commands.add_parser("url", help="print the address of the UI").set_defaults(action=show_url)
     commands.add_parser("serve", help="start the server").set_defaults(action=serve)
