@@ -1,0 +1,38 @@
+<!doctype html>
+<title>Widget shop</title>
+<style>
+  .hidden { display: none } .ghost { opacity: 0; position: absolute }
+  .pointer { cursor: pointer } #spacer { height: 2400px }
+  #overlay { position: fixed; inset: 0; background: #0008; display: none }
+  #overlay.on { display: block }
+</style>
+<h1>Widget shop</h1>
+<p>Welcome to the <b>best</b> shop.<br>Open daily.</p>
+<nav><a href="/second.html">Second page</a> <a href="/second.html" target="_blank">New tab</a></nav>
+<p class="hidden">You cannot see me</p>
+<form onsubmit="document.getElementById('out').textContent = 'Searched ' + q.value + ' in ' + kind.value; return false">
+  <label for="q">Search widgets</label> <input id="q" name="q" placeholder="blue widget">
+  <select id="kind" aria-label="Kind"><option value="a">All kinds</option><option value="b">Big ones</option></select>
+  <label><input type="checkbox" class="ghost" id="agree"> I agree</label>
+  <input type="password" aria-label="Password" value="hunter2">
+  <button>Go</button>
+</form>
+<p id="out"></p>
+<div class="pointer" onclick="this.textContent = 'Div clicked'">Clickable div</div>
+<button onclick="document.getElementById('out').textContent = confirm('Delete it?') ? 'deleted' : 'kept'">Delete</button>
+<button onclick="document.getElementById('overlay').className = 'on'">Open overlay</button>
+<div id="overlay"><button onclick="document.getElementById('overlay').className = ''" style="margin: 200px">Close overlay</button></div>
+<input type="file" aria-label="Attachment" onchange="this.files[0].text().then((t) => document.getElementById('out').textContent = 'File: ' + t)">
+<table><tr><th>Name</th><th>Price</th></tr><tr><td>Blue</td><td>$3</td></tr></table>
+<shadow-card></shadow-card>
+<iframe src="/frame.html" title="Payment" width="400" height="90"></iframe>
+<div id="spacer"></div>
+<footer>Made in Utrecht <button onclick="this.textContent = 'Footer clicked'">Footer button</button></footer>
+<script>
+  customElements.define("shadow-card", class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: "open" }).innerHTML =
+        `<p>Shadow text</p><button onclick="this.textContent = 'Shadow clicked'">Shadow button</button>`;
+    }
+  });
+</script>

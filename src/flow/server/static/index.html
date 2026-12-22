@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Flow</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <main class="stage">
+    <header class="bar">
+      <a class="brand" href="/" aria-label="Flow">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 19c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 26c5 0 5-5 10-5s5 5 10 5 4-2 6-3"/></svg>
+        flow
+      </a>
+      <nav class="tabs" role="tablist" aria-label="Views">
+        <button role="tab" id="tab-browser" aria-controls="view-browser" aria-selected="true">Browser</button>
+        <button role="tab" id="tab-repl" aria-controls="view-repl" aria-selected="false">REPL</button>
+        <button role="tab" id="tab-files" aria-controls="view-files" aria-selected="false">Files</button>
+      </nav>
+      <div class="controls" id="controls"></div>
+    </header>
+    <section class="view" id="view-browser" role="tabpanel" aria-labelledby="tab-browser">
+      <div class="screen" id="screen"></div>
+      <p class="screen-note" id="screen-note" hidden></p>
+    </section>
+    <section class="view" id="view-repl" role="tabpanel" aria-labelledby="tab-repl" hidden>
+      <div class="cells" id="cells"></div>
+      <form class="prompt" id="repl-form">
+        <label for="repl-input" aria-label="Python code">&gt;&gt;&gt;</label>
+        <textarea id="repl-input" rows="1" spellcheck="false" autocapitalize="off" placeholder="Run Python in the agent's session"></textarea>
+        <button class="quiet" id="repl-run">Run</button>
+      </form>
+    </section>
+    <section class="view" id="view-files" role="tabpanel" aria-labelledby="tab-files" hidden>
+      <div class="files" id="files"></div>
+    </section>
+  </main>
+
+  <aside class="side" aria-label="Conversation">
+    <header class="bar">
+      <button class="quiet title" id="history-button" aria-haspopup="menu" aria-expanded="false">New task</button>
+      <button class="icon" id="new-button" title="New task" aria-label="New task">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+      </button>
+      <button class="icon" id="settings-button" title="Models" aria-label="Models">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg>
+      </button>
+      <div class="menu" id="history" role="menu" hidden></div>
+    </header>
+    <div class="log" id="log" aria-live="polite"></div>
+    <form class="composer" id="composer">
+      <textarea id="message" rows="1" placeholder="What should I do in the browser?" aria-label="Message"></textarea>
+      <div class="composer-row">
+        <label class="check" title="Every piece of code waits for your approval before it runs">
+          <input type="checkbox" id="approve"> Approve each step
+        </label>
+        <span class="meter" id="meter"></span>
+        <button class="primary" id="send">Send</button>
+        <button class="danger" id="stop" type="button" hidden>Stop</button>
+      </div>
+    </form>
+  </aside>
+
+  <dialog id="settings" aria-labelledby="settings-title"></dialog>
+  <div class="toasts" id="toasts" role="status"></div>
+</body>
+</html>

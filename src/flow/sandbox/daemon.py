@@ -1,0 +1,247 @@
+"""The sandbox's control API: runs REPL cells and serves workspace files.
+
+It listens on a Unix socket in a directory that only the control plane shares. There is no
+TCP port, so neither web pages in Chrome nor code in the REPL can reach it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import pwd
+import shutil
+import signal
+import socket
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from .desktop import Desktop, DesktopConfig, Identity
+from .kernels import KernelConfig, KernelPool
+
+log = logging.getLogger("flow.sandbox")
+
+MAX_UPLOAD = 512 * 1024 * 1024
+MAX_LISTED = 2_000
+
+
+class Api:
+    def __init__(self, pool: KernelPool, workspace: Path, desktop: Desktop | None = None) -> None:
+        self.pool = pool
+        self.workspace = workspace.resolve()
+        self.desktop = desktop
+        self.running: set[asyncio.Task[None]] = set()
+
+    def app(self) -> Starlette:
+        return Starlette(
+            routes=[
+                Route("/health", self.health),
+                Route("/kernels/{name}/execute", self.execute, methods=["POST"]),
+                Route("/kernels/{name}/interrupt", self.interrupt, methods=["POST"]),
+                Route("/kernels/{name}", self.remove, methods=["DELETE"]),
+                Route("/files", self.list_files),
+                Route("/files/{path:path}", self.get_file, methods=["GET"]),
+                Route("/files/{path:path}", self.put_file, methods=["PUT"]),
+                Route("/files/{path:path}", self.delete_file, methods=["DELETE"]),
+            ]
+        )
+
+    async def health(self, _: Request) -> JSONResponse:
+        version = await self.desktop.version() if self.desktop else None
+        return JSONResponse(
+            {
+                "chrome": version,
+                "chrome_sandbox": bool(self.desktop and self.desktop.sandboxed),
+                "firewall": os.environ.get("FLOW_FIREWALL_STATE", "unknown"),
+                "repl_network": os.environ.get("FLOW_REPL_NETWORK_STATE", "unknown"),
+            }
+        )
+
+    async def execute(self, request: Request) -> StreamingResponse:
+        name = request.path_params["name"]
+        body = await request.json()
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        async def pump() -> None:
+            # Runs to the end even if the client goes away, which keeps the pipes in step.
+            try:
+                async for event in self.pool.execute(
+                    name,
+                    str(body["code"]),
+                    timeout=float(body.get("timeout", 120)),
+                    limit=int(body.get("limit", 12_000)),
+                    observe=bool(body.get("observe", True)),
+                ):
+                    queue.put_nowait(event)
+            except Exception as error:
+                log.exception("cell failed")
+                queue.put_nowait({"type": "output", "text": f"Sandbox error: {error}"})
+                queue.put_nowait({"type": "done", "status": "died", "state": None, "duration": 0})
+            finally:
+                queue.put_nowait(None)
+
+        task = asyncio.create_task(pump())
+        self.running.add(task)
+        task.add_done_callback(self.running.discard)
+
+        async def stream() -> AsyncIterator[str]:
+            try:
+                while (event := await queue.get()) is not None:
+                    yield json.dumps(event) + "\n"
+            finally:
+                if not task.done():
+                    self.pool.interrupt(name)
+
+        return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+    async def interrupt(self, request: Request) -> JSONResponse:
+        return JSONResponse({"interrupted": self.pool.interrupt(request.path_params["name"])})
+
+    async def remove(self, request: Request) -> Response:
+        await self.pool.remove(request.path_params["name"])
+        return Response(status_code=204)
+
+    # -- files ----------------------------------------------------------------------------
+
+    def _path(self, request: Request) -> Path:
+        path = (self.workspace / request.path_params["path"]).resolve()
+        if path == self.workspace or not path.is_relative_to(self.workspace):
+            raise HTTPException(400, "The path is outside the workspace.")
+        return path
+
+    async def list_files(self, _: Request) -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(self._scan))
+
+    def _scan(self) -> list[dict[str, Any]]:
+        found = []
+        for root, folders, files in os.walk(self.workspace):
+            folders[:] = sorted(f for f in folders if not f.startswith((".", "__pycache__")))
+            for name in sorted(files):
+                path = Path(root) / name
+                if name.startswith(".") or path.is_symlink():
+                    continue
+                with contextlib.suppress(OSError):
+                    info = path.stat()
+                    relative = str(path.relative_to(self.workspace))
+                    found.append({"path": relative, "size": info.st_size, "mtime": info.st_mtime})
+                if len(found) >= MAX_LISTED:
+                    return found
+        return found
+
+    async def get_file(self, request: Request) -> FileResponse:
+        path = self._path(request)
+        if not path.is_file():
+            raise HTTPException(404, "There is no such file.")
+        return FileResponse(path, filename=path.name)
+
+    async def put_file(self, request: Request) -> JSONResponse:
+        path = self._path(request)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(f".{path.name}.part")
+        size = 0
+        try:
+            with partial.open("wb") as file:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise HTTPException(413, "The file is too large.")
+                    file.write(chunk)
+            config = self.pool.config
+            if config.uid is not None and config.gid is not None:
+                os.chown(partial, config.uid, config.gid)
+            partial.chmod(0o664)
+            partial.replace(path)
+        finally:
+            partial.unlink(missing_ok=True)
+        return JSONResponse({"path": str(path.relative_to(self.workspace)), "size": size})
+
+    async def delete_file(self, request: Request) -> Response:
+        path = self._path(request)
+        if path.is_dir():
+            await asyncio.to_thread(shutil.rmtree, path)
+        else:
+            path.unlink(missing_ok=True)
+        return Response(status_code=204)
+
+
+def split_list(value: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in value.split(",") if part.strip())
+
+
+def identity_of(user: str) -> Identity:
+    """Look a user up; only root can become somebody else."""
+    if os.geteuid() != 0:
+        return Identity()
+    entry = pwd.getpwnam(user)
+    return Identity(entry.pw_uid, entry.pw_gid, tuple(os.getgrouplist(user, entry.pw_gid)))
+
+
+async def serve() -> None:
+    env = os.environ
+    control = Path(env.get("FLOW_CONTROL_DIR", "/run/flow/control"))
+    workspace = Path(env.get("FLOW_WORKSPACE", "/workspace"))
+    browser, agent = identity_of("browser"), identity_of("agent")
+    desktop = Desktop(
+        DesktopConfig(
+            screen=env.get("FLOW_SCREEN", "1280x800"),
+            profile_dir=Path(env.get("FLOW_PROFILE_DIR", "/data/profile")),
+            workspace=workspace,
+            control_dir=control,
+            policy_dir=Path(env["FLOW_POLICY_DIR"]) if env.get("FLOW_POLICY_DIR") else None,
+            chrome=env.get("FLOW_CHROME", "chromium"),
+            chrome_sandbox=env.get("FLOW_CHROME_SANDBOX", "auto"),
+            allowed_domains=split_list(env.get("FLOW_ALLOWED_DOMAINS", "")),
+            blocked_domains=split_list(env.get("FLOW_BLOCKED_DOMAINS", "")),
+            proxy=env.get("FLOW_PROXY", ""),
+            identity=browser,
+        )
+    )
+    pool = KernelPool(
+        KernelConfig(workspace=workspace, uid=agent.uid, gid=agent.gid, groups=agent.groups)
+    )
+    api = Api(pool, workspace, desktop)
+
+    path = control / "sandbox.sock"
+    path.unlink(missing_ok=True)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(path))
+    if os.geteuid() == 0:
+        os.chown(path, 0, control.stat().st_gid)
+    path.chmod(0o660)
+
+    server = uvicorn.Server(uvicorn.Config(api.app(), log_level="warning", lifespan="off"))
+    server.capture_signals = contextlib.nullcontext  # type: ignore[method-assign]
+    stopping = asyncio.Event()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(number, stopping.set)
+
+    serving = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        await desktop.start()
+        log.info("sandbox is ready: %s", await desktop.version())
+        await stopping.wait()
+    finally:
+        server.should_exit = True
+        await pool.close()
+        await desktop.stop()
+        await serving
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    os.umask(0o002)  # the workspace is shared between Chrome and the REPL through a group
+    asyncio.run(serve())
+
+
+if __name__ == "__main__":
+    main()

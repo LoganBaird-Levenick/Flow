@@ -1,0 +1,403 @@
+"""The agent loop: ask the model, run its code, show it the result, repeat."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
+
+from . import prompts
+from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
+from .models.base import without_native
+from .models.text_tools import TextTools
+from .sandbox import CellResult, Sandbox, SandboxError
+from .sessions import Session
+
+log = logging.getLogger("flow.agent")
+
+RETRY_DELAYS = (2, 6, 15)
+MAX_NUDGES = 2
+COMPACT_AT = 0.75  # of the context window
+CHARS_PER_TOKEN = 3.5
+TOKENS_PER_IMAGE = 1_500
+STATUS_NOTES = {
+    "interrupted": "The code was interrupted. Variables are intact.",
+    "timeout": "The code took too long and was interrupted. Variables are intact.",
+    "timeout-died": "The code did not stop when interrupted, so the REPL was restarted. "
+    "All variables are gone.",
+    "died": "The REPL process ended unexpectedly. All variables are gone.",
+}
+
+
+def estimate_tokens(messages: Sequence[Message]) -> int:
+    chars = images = 0
+    for message in messages:
+        chars += len(message.text) + sum(len(str(c.arguments)) for c in message.tool_calls)
+        images += len(message.images)
+    return int(chars / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE
+
+
+class Agent:
+    """Works on one session until the model gives a final answer."""
+
+    def __init__(
+        self,
+        session: Session,
+        sandbox: Sandbox,
+        connect: Callable[[], Awaitable[ChatModel]],
+        max_steps: int = 150,
+    ) -> None:
+        self.session = session
+        self.sandbox = sandbox
+        self.connect = connect
+        self.max_steps = max_steps
+        self.model: ChatModel
+        self.context_window = 0
+        self.vision = False
+        self.used_tokens = 0  # as of the latest reply
+        self.measured = 0  # how many history messages that number covers
+        self.repl_lost = False  # the REPL restarted and the model does not know yet
+        self.recent: list[tuple[str, str]] = []  # latest cells and their output
+
+    @property
+    def limit(self) -> int:
+        """How many characters one observation may take: small models need short ones."""
+        return max(3_000, min(20_000, int(self.context_window * 0.4)))
+
+    # -- entry point ----------------------------------------------------------------------
+
+    async def run(self, text: str) -> None:
+        session = self.session
+        session.set_status("running")
+        model: ChatModel | None = None
+        try:
+            model = self.model = await self.connect()
+            capabilities = await model.capabilities()
+            self.context_window = capabilities.context_window
+            self.vision = capabilities.vision
+            session.history.append(Message("user", await self._with_context(text)))
+            session.save()
+            await self._loop()
+        except asyncio.CancelledError:
+            session.inbox.clear()
+            session.emit("notice", level="info", text="Stopped.")
+        except (ModelError, SandboxError) as error:
+            session.inbox.clear()
+            session.emit("notice", level="error", text=str(error))
+        except Exception as error:
+            session.inbox.clear()
+            log.exception("the agent failed")
+            session.emit("notice", level="error", text=f"{type(error).__name__}: {error}")
+        finally:
+            self._answer_open_calls()
+            session.unpaused.set()
+            session.save()
+            session.set_status("idle")
+            if model is not None:
+                await model.close()
+
+    async def _with_context(self, text: str) -> str:
+        """The user's message plus what they are looking at."""
+        today = time.strftime("%A, %d %B %Y")
+        state = await self._page_state()
+        notes = "".join(f"{note}\n" for note in self.session.notes)
+        self.session.notes.clear()
+        return f"{text}\n\n<context>\nToday is {today}.\n{notes}{state}\n</context>"
+
+    async def _page_state(self) -> str:
+        result = await self._execute("observe()", observe=False)
+        return f"<browser_state>\n{result.output.strip()}\n</browser_state>"
+
+    async def _loop(self) -> None:
+        session = self.session
+        nudges = 0
+        for _ in range(self.max_steps):
+            await session.wait_while_paused()
+            await self._deliver_inbox()
+            await self._compact_if_needed()
+            reply = await self._ask_model()
+
+            if reply.stop == "refusal":
+                session.emit("reply", text=reply.message.text, thinking=reply.thinking, final=True)
+                return
+            session.history.append(reply.message)
+            self._count(reply)
+            calls = reply.message.tool_calls
+            text = reply.message.text.strip()
+
+            if not calls and (not text or reply.stop == "length") and nudges < MAX_NUDGES:
+                nudges += 1
+                problem = "was cut off" if reply.stop == "length" else "was empty"
+                self._emit_reply(reply, final=False)
+                nudge = f"Your reply {problem}. Continue the task, or give your final answer."
+                session.history.append(Message("user", nudge))
+                continue
+
+            final = not calls and not session.inbox
+            self._emit_reply(reply, final=final)
+            if final:
+                return
+            nudges = 0 if calls else nudges
+            for call in calls:
+                if reply.stop == "length":
+                    message = "Your reply was cut off, so this code was not run. Write less code."
+                    result = self._result(call, message, is_error=True)
+                    session.emit("notice", level="info", text="The model's reply was cut off.")
+                else:
+                    result = await self._run_tool(call)
+                session.history.append(result)
+            session.save()
+        session.emit(
+            "notice",
+            level="info",
+            text=f"Stopped after {self.max_steps} steps. Send a message to continue.",
+        )
+
+    def _emit_reply(self, reply: Reply, final: bool) -> None:
+        self.session.emit(
+            "reply",
+            text=reply.message.text.strip(),
+            thinking=reply.thinking.strip(),
+            final=final,
+            usage={
+                "input": reply.usage.input_tokens,
+                "output": reply.usage.output_tokens,
+                "context": self.context_window,
+            },
+        )
+
+    # -- the model ------------------------------------------------------------------------
+
+    async def _ask_model(self) -> Reply:
+        """One reply, with retries for passing problems."""
+        session = self.session
+        compacted = False
+        attempt = 0
+        while True:
+            try:
+                return await self._stream(session.history)
+            except ModelError as error:
+                if error.context_overflow and not compacted:
+                    compacted = True
+                    await self._compact(shrink=True)
+                    continue
+                if error.tools_unsupported and not isinstance(self.model, TextTools):
+                    self.model = TextTools(self.model)
+                    continue
+                if not error.retryable or attempt >= len(RETRY_DELAYS):
+                    raise
+                delay = RETRY_DELAYS[attempt]
+                attempt += 1
+                session.stream("reset", "")
+                session.emit("notice", level="info", text=f"{error}. Trying again in {delay} s.")
+                await asyncio.sleep(delay)
+
+    async def _stream(self, history: Sequence[Message], show: bool = True) -> Reply:
+        async for event in self.model.stream(prompts.SYSTEM, history, prompts.TOOLS):
+            if isinstance(event, Delta):
+                if show:
+                    self.session.stream(event.kind, event.text)
+            else:
+                return event
+        raise ModelError("The model's reply ended early.", retryable=True)
+
+    # -- context --------------------------------------------------------------------------
+
+    def _count(self, reply: Reply) -> None:
+        self.used_tokens = reply.usage.input_tokens + reply.usage.output_tokens
+        self.measured = len(self.session.history)
+        if not self.used_tokens:
+            self.measured = 0  # no numbers from this server: estimate everything
+
+    async def _compact_if_needed(self) -> None:
+        history = self.session.history
+        used = self.used_tokens or int(len(prompts.SYSTEM) / CHARS_PER_TOKEN)
+        used += estimate_tokens(history[self.measured :])
+        if len(history) > 3 and used > self.context_window * COMPACT_AT:
+            await self._compact()
+
+    async def _compact(self, shrink: bool = False) -> None:
+        """Replace the history by a summary.
+
+        The history is otherwise never edited: that would invalidate prompt caches, and
+        reasoning models reject histories that were changed behind their back.
+        """
+        session = self.session
+        if len(session.history) < 3:
+            raise ModelError(
+                "The task does not fit into the model's context window "
+                f"({self.context_window} tokens). Raise it in the model settings."
+            )
+        session.emit("notice", level="info", text="Summarizing the conversation to free up space…")
+        history = list(session.history)
+        if shrink:
+            history = [
+                replace(without_native(m), text=_middle_cut(m.text, 600), images=())
+                for m in history
+            ]
+        try:
+            reply = await self._stream([*history, Message("user", prompts.SUMMARIZE)], show=False)
+            summary = reply.message.text.strip()
+        except ModelError as error:
+            log.warning("could not summarize: %s", error)
+            summary = ""
+        if not summary:
+            tail = [f"{m.role}: {_middle_cut(m.text, 400)}" for m in history[-8:]]
+            summary = "(No summary is available. The latest messages, shortened:)\n" + "\n".join(
+                tail
+            )
+
+        requests = "\n\n".join(_middle_cut(m, 4_000) for m in session.user_messages[-10:])
+        names = ", ".join(session.variables) or "none"
+        state = await self._page_state()
+        session.history = [
+            Message(
+                "user",
+                f"{requests}\n\n<summary_of_your_work_so_far>\n{summary}\n"
+                f"</summary_of_your_work_so_far>\n\n<context>\n"
+                f"The REPL is still running. Variables you defined: {names}.\n{state}\n"
+                "</context>\n\n"
+                "Continue with the task from here.",
+            )
+        ]
+        self.used_tokens = self.measured = 0
+        session.save()
+
+    async def _deliver_inbox(self) -> None:
+        session = self.session
+        if session.inbox:
+            text = "\n\n".join(session.inbox)
+            session.inbox.clear()
+            session.history.append(Message("user", await self._with_context(text)))
+
+    # -- tools ----------------------------------------------------------------------------
+
+    def _result(self, call: ToolCall, text: str, *, is_error: bool = False) -> Message:
+        return Message(
+            "tool", text=text, tool_call_id=call.id, tool_name=call.name, is_error=is_error
+        )
+
+    def _answer_open_calls(self) -> None:
+        """Providers reject histories in which a tool call has no result."""
+        history = self.session.history
+        answered = {m.tool_call_id for m in history if m.role == "tool"}
+        for message in reversed(history):
+            if message.role == "assistant":
+                history += [
+                    self._result(call, "Stopped by the user before it finished.", is_error=True)
+                    for call in message.tool_calls
+                    if call.id not in answered
+                ]
+                return
+
+    async def _run_tool(self, call: ToolCall) -> Message:
+        if call.error:
+            return self._result(call, call.error, is_error=True)
+        match call.name:
+            case "python":
+                code = call.arguments.get("code")
+                if not isinstance(code, str) or not code.strip():
+                    return self._result(call, 'The argument "code" is missing.', is_error=True)
+                return await self._run_python(call, code)
+            case "ask_user":
+                return await self._ask_user(call)
+            case _:
+                hint = "Call `python` and use the function in its code."
+                return self._result(
+                    call, f"There is no tool named {call.name!r}. {hint}", is_error=True
+                )
+
+    async def _ask_user(self, call: ToolCall) -> Message:
+        session = self.session
+        question = str(call.arguments.get("question") or "The agent needs your input.")
+        session.emit("ask", id=call.id, question=question)
+        answer = str((await session.wait_for_user("ask", call.id)).get("text", "")).strip()
+        session.emit("answer", id=call.id, text=answer)
+        session.user_messages.append(f"(asked: {question})\n{answer}")
+        # The user may have used the browser in the meantime, for example to log in.
+        return self._result(call, f"{answer or 'Done.'}\n\n{await self._page_state()}")
+
+    async def _run_python(self, call: ToolCall, code: str) -> Message:
+        session = self.session
+        session.emit("code", id=call.id, code=code, by="agent")
+        if session.approve:
+            decision = await self._ask_approval(call)
+            if decision is not None:
+                return decision
+        await session.wait_while_paused()
+        try:
+            timeout = min(max(float(call.arguments.get("timeout") or 120), 1), 900)
+        except (TypeError, ValueError):
+            timeout = 120
+        result = await self._execute(code, timeout=timeout, on_output=self._show_output)
+        images = [session.save_image(mime, data) for mime, data in result.images]
+        session.emit(
+            "result",
+            id=call.id,
+            status=result.status,
+            output=result.output,
+            state=result.state,
+            images=[name for _, name in images],
+            duration=result.duration,
+        )
+
+        parts = [result.output.rstrip() or "(no output)"]
+        if self.repl_lost:
+            self.repl_lost = False
+            parts.insert(0, "(The REPL was restarted since your last call; variables are gone.)")
+        if note := STATUS_NOTES.get(result.status):
+            parts.append(note)
+        if images and not self.vision:
+            parts.append("(The image was shown to the user. You cannot see images; use read().)")
+        self.recent = [*self.recent[-2:], (code, result.output)]
+        if len(self.recent) == 3 and len(set(self.recent)) == 1:
+            parts.append("You have run this same code three times now. Try something else.")
+        if result.state:
+            parts.append(f"<browser_state>\n{result.state}\n</browser_state>")
+        message = self._result(call, "\n\n".join(parts), is_error=result.status != "ok")
+        return replace(message, images=tuple(i for i, _ in images)) if self.vision else message
+
+    async def _ask_approval(self, call: ToolCall) -> Message | None:
+        """None if the user agrees, else the result that tells the model about the refusal."""
+        session = self.session
+        session.emit("approval", id=call.id)
+        decision = await session.wait_for_user("approve", call.id)
+        approved, note = bool(decision.get("approved")), str(decision.get("text") or "").strip()
+        session.emit("decision", id=call.id, approved=approved, text=note)
+        if approved:
+            return None
+        text = "The user did not allow this code to run." + (f" They said: {note}" if note else "")
+        return self._result(call, text, is_error=True)
+
+    async def _show_output(self, text: str) -> None:
+        self.session.stream("output", text)
+
+    async def _execute(
+        self,
+        code: str,
+        *,
+        timeout: float = 120,
+        observe: bool = True,
+        on_output: Callable[[str], Awaitable[None]] | None = None,
+    ) -> CellResult:
+        result = await self.sandbox.execute(
+            self.session.id,
+            code,
+            timeout=timeout,
+            limit=self.limit,
+            observe=observe,
+            on_output=on_output,
+        )
+        if result.fresh and self.session.variables:
+            self.repl_lost = True
+        self.session.variables = result.variables
+        return result
+
+
+def _middle_cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half]}\n… {len(text) - limit} characters omitted …\n{text[-half:]}"

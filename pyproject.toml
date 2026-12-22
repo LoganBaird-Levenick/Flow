@@ -1,0 +1,71 @@
+[project]
+name = "flow-browser"
+version = "0.1.0"
+description = "An open-source, on-device agentic browser: real Chrome plus a sandboxed, persistent Python REPL, driven by any model."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "starlette>=1.0",
+    "uvicorn>=0.40",
+    "websockets>=15",
+]
+
+[project.optional-dependencies]
+# The control plane: UI, agent loop and model adapters. Holds the API keys.
+server = [
+    "anthropic>=2.0",
+    "httpx2>=2.10",
+]
+# What runs next to Chrome. Holds no secrets.
+sandbox = [
+    "playwright>=1.60",
+    "pyseccomp>=0.1.2",
+    # Pre-installed for the agent's REPL.
+    "beautifulsoup4",
+    "httpx2>=2.10",
+    "lxml",
+    "matplotlib",
+    "openpyxl",
+    "pandas",
+    "pillow",
+    "pypdf",
+    "requests",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "pytest-xdist>=3", "ruff>=0.12"]
+
+[project.scripts]
+flow = "flow.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/flow"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S", "RUF"]
+ignore = [
+    "S101",   # assert in tests
+    "S603",   # subprocess with fixed argv
+    "S607",   # partial executable paths; PATH is set by the image
+    "ASYNC109", # `timeout` parameters are part of the public protocol
+    "ASYNC240", # a stat() or unlink() on a local disk does not need a thread
+    "RUF001", # typographic characters in strings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "ASYNC"]

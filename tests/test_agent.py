@@ -1,0 +1,427 @@
+"""The agent loop and the web API, with real REPLs behind a real socket and a scripted model."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import tempfile
+from pathlib import Path
+
+import httpx2 as httpx
+import pytest
+import uvicorn
+
+from flow.sandbox.daemon import Api
+from flow.sandbox.kernels import KernelConfig, KernelPool
+from flow.server.app import COOKIE, Server
+from flow.server.config import Settings
+from flow.server.models import (
+    Capabilities,
+    Delta,
+    Message,
+    ModelConfig,
+    ModelError,
+    Reply,
+    ToolCall,
+    Usage,
+)
+from flow.server.sandbox import Sandbox
+from flow.server.sessions import SessionStore
+
+TOKEN = "test-token"
+
+
+def code(source: str, id: str = "c1", tokens: int = 100, **arguments) -> Reply:
+    call = ToolCall(id, "python", {"code": source, **arguments})
+    return Reply(Message("assistant", tool_calls=(call,)), Usage(tokens, 10), stop="tools")
+
+
+def ask(question: str) -> Reply:
+    call = ToolCall("q1", "ask_user", {"question": question})
+    return Reply(Message("assistant", tool_calls=(call,)), Usage(100, 10), stop="tools")
+
+
+def say(text: str, stop: str = "end") -> Reply:
+    return Reply(Message("assistant", text), Usage(100, 10), stop=stop)
+
+
+class Script:
+    """A model that plays back replies and records what it was shown."""
+
+    def __init__(self, *replies, context_window: int = 100_000, vision: bool = False) -> None:
+        self.replies = list(replies)
+        self.seen: list[list[Message]] = []
+        self.caps = Capabilities(context_window, vision, True)
+        self.config = ModelConfig("x", "openai", "script")
+
+    async def capabilities(self):
+        return self.caps
+
+    async def close(self):
+        pass
+
+    async def stream(self, system, messages, tools):
+        self.seen.append(list(messages))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if callable(reply):
+            reply = await reply()
+        if reply.message.text:
+            yield Delta("text", reply.message.text)
+        yield reply
+
+
+@pytest.fixture
+async def sandbox(workspace):
+    pool = KernelPool(KernelConfig(workspace=workspace, cdp_url="http://127.0.0.1:1"))
+    with tempfile.TemporaryDirectory() as folder:  # socket paths must be short
+        control = Path(folder)
+        config = uvicorn.Config(
+            Api(pool, workspace).app(), uds=str(control / "sandbox.sock"), log_level="error"
+        )
+        server = uvicorn.Server(config)
+        server.capture_signals = contextlib.nullcontext
+        task = asyncio.create_task(server.serve())
+        while not server.started:
+            await asyncio.sleep(0.01)
+        client = Sandbox(control)
+        yield client
+        await client.close()
+        await pool.close()
+        server.should_exit = True
+        await task
+
+
+@pytest.fixture
+async def flow(sandbox, tmp_path, monkeypatch):
+    """A server plus a client that is signed in. `flow.model` is the scripted model."""
+    monkeypatch.setenv("FLOW_TOKEN", TOKEN)
+    settings = Settings(tmp_path / "data", tmp_path, models=[ModelConfig("x", "openai", "script")])
+    settings.data_dir.mkdir()
+    settings.active = "x"
+
+    class Flow:
+        model: Script
+
+        async def connect(self, _):
+            return self.model
+
+        async def begin(self, text: str, *replies, approve: bool = False, **options):
+            self.model = Script(*replies, **options)
+            created = await self.http.post("/api/sessions", json={"approve": approve})
+            self.session = self.server.store.get(created.json()["id"])
+            await self.post("message", text=text)
+            return self.session
+
+        async def post(self, action: str, **body):
+            url = f"/api/sessions/{self.session.id}/{action}"
+            response = await self.http.post(url, json=body)
+            return response
+
+        async def finish(self):
+            await asyncio.wait_for(asyncio.shield(self.session.task), 20)
+            return self.events()
+
+        async def asked(self):
+            """Wait until the model has been called."""
+            while not self.model.seen:
+                await asyncio.sleep(0.01)
+
+        async def until(self, status: str):
+            for _ in range(400):
+                if self.session.status == status:
+                    return
+                await asyncio.sleep(0.02)
+            pytest.fail(f"never became {status}, but {self.session.status}")
+
+        def events(self, type: str | None = None):
+            return [e for e in self.session.events if type in (None, e["type"])]
+
+    flow = Flow()
+    flow.server = Server(settings, sandbox, flow.connect)
+    transport = httpx.ASGITransport(app=flow.server.app())
+    flow.http = httpx.AsyncClient(
+        transport=transport, base_url="http://localhost", cookies={COOKIE: TOKEN}
+    )
+    yield flow
+    for session in flow.server.store.sessions.values():
+        await flow.server._stop(session)
+    await flow.http.aclose()
+
+
+async def test_a_task_from_start_to_finish(flow, monkeypatch):
+    session = await flow.begin("add", code("x = 40"), code("print(x + 2)", "c2"), say("It is 42."))
+    await flow.finish()
+    assert [e["type"] for e in flow.events()] == [
+        "user", "reply", "code", "result", "reply", "code", "result", "reply",
+    ]  # fmt: skip
+    assert flow.events("result")[1]["output"] == "42\n"
+    assert flow.events("reply")[-1]["final"] and flow.events("reply")[-1]["text"] == "It is 42."
+    first, _, third = flow.model.seen
+    assert first[0].text.startswith("add\n\n<context>\nToday is ")
+    assert third[-1].role == "tool" and third[-1].text == "42" and not third[-1].is_error
+    assert third[: len(first)] == first  # histories only ever grow
+
+    restored = SessionStore(session.folder.parent).get(session.id)
+    assert restored.history == session.history and restored.events == session.events
+    assert restored.title == "add" and restored.variables == ["x"]
+
+
+async def test_the_repl_survives_between_messages(flow):
+    await flow.begin("one", code("kept = 7"), say("done"))
+    await flow.finish()
+    flow.model = Script(code("kept"), say("7"))
+    await flow.post("message", text="two")
+    await flow.finish()
+    assert flow.events("result")[-1]["output"] == "7\n"
+
+
+async def test_errors_and_bad_calls_go_back_to_the_model(flow):
+    broken = ToolCall("b", "python", {}, error="The tool arguments were not valid JSON: x")
+    unknown = ToolCall("u", "click", {"id": 3})
+    both = Reply(Message("assistant", tool_calls=(broken, unknown)), stop="tools")
+    await flow.begin("go", both, code("1/0"), code("  ", "c3"), say("ok"))
+    await flow.finish()
+    results = [m for m in flow.model.seen[-1] if m.role == "tool"]
+    assert all(r.is_error for r in results)
+    assert "not valid JSON" in results[0].text and "Call `python`" in results[1].text
+    assert "ZeroDivisionError" in results[2].text and "missing" in results[3].text
+
+
+async def test_a_cut_off_reply_runs_nothing(flow, workspace):
+    cut = Reply(code("open('oops', 'w')").message, stop="length")
+    await flow.begin("go", cut, say("ok"))
+    await flow.finish()
+    assert not (workspace / "oops").exists()
+    assert "cut off" in flow.model.seen[-1][-1].text
+
+
+async def test_empty_replies_are_nudged_but_not_forever(flow):
+    await flow.begin("go", say(""), say(""), say(""))
+    await flow.finish()
+    assert len(flow.model.seen) == 3
+    assert "was empty" in flow.model.seen[1][-1].text
+
+
+async def test_asking_the_user(flow):
+    await flow.begin("buy it", ask("Which size?"), say("Bought M."))
+    await flow.until("waiting")
+    assert flow.events("ask")[0]["question"] == "Which size?"
+    await flow.post("message", text="M")
+    await flow.finish()
+    assert flow.model.seen[1][-1].text.startswith("M\n\n<browser_state>")
+    assert flow.events("answer")[0]["text"] == "M" and len(flow.events("user")) == 1
+
+
+async def test_approvals(flow, workspace):
+    replies = [code("open('a', 'w')"), code("open('b', 'w')", "c2"), say("ok")]
+    await flow.begin("go", *replies, approve=True)
+    await flow.until("waiting")
+    assert not (workspace / "a").exists()
+    await flow.post("answer", approved=True)
+    while len(flow.events("approval")) < 2:
+        await asyncio.sleep(0.02)
+    await flow.until("waiting")
+    await flow.post("answer", approved=False, text="not that one")
+    await flow.finish()
+    assert (workspace / "a").exists() and not (workspace / "b").exists()
+    assert "They said: not that one" in flow.model.seen[-1][-1].text
+
+
+async def test_stopping_interrupts_the_code_and_leaves_a_valid_history(flow):
+    session = await flow.begin("go", code("y = 1\nimport time\ntime.sleep(60)"))
+    while not flow.events("code"):
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.8)
+    await flow.post("stop")
+    assert session.status == "idle" and flow.events("notice")[-1]["text"] == "Stopped."
+    assert session.history[-1].role == "tool" and session.history[-1].tool_call_id == "c1"
+    flow.model = Script(code("y", "c2"), say("still there"))
+    await flow.post("message", text="again")
+    await flow.finish()
+    assert flow.events("result")[-1]["output"] == "1\n"  # the REPL was not lost
+
+
+async def test_messages_while_working_reach_the_model(flow):
+    gate = asyncio.Event()
+
+    async def slow():
+        await gate.wait()
+        return code("1")
+
+    await flow.begin("go", slow, say("ok"))
+    await flow.asked()
+    await flow.post("message", text="hurry up")
+    gate.set()
+    await flow.finish()
+    last = flow.model.seen[1][-1]
+    assert last.role == "user" and last.text.startswith("hurry up")
+
+
+async def test_taking_over_the_browser_holds_the_agent(flow):
+    gate = asyncio.Event()
+
+    async def slow():
+        await gate.wait()
+        return code("print('ran')")
+
+    await flow.begin("go", slow, say("ok"))
+    await flow.asked()
+    await flow.post("pause")
+    gate.set()
+    await flow.until("paused")
+    assert not flow.events("result")
+    await flow.post("resume", text="logged in")
+    await flow.finish()
+    assert flow.events("result")[0]["output"] == "ran\n"
+    assert "They say: logged in" in flow.model.seen[1][-1].text
+
+
+async def test_retries_passing_errors_and_reports_others(flow, monkeypatch):
+    monkeypatch.setattr("flow.server.agent.RETRY_DELAYS", (0, 0))
+    await flow.begin("go", ModelError("busy", retryable=True), say("ok"))
+    await flow.finish()
+    assert flow.events("reply")[-1]["text"] == "ok"
+    flow.model = Script(ModelError("no such key"))
+    await flow.post("message", text="again")
+    await flow.finish()
+    last = flow.events()[-1]
+    assert (last["type"], last["level"], last["text"]) == ("notice", "error", "no such key")
+
+
+async def test_long_conversations_are_summarized(flow):
+    await flow.begin(
+        "find the thing",
+        code("found = 'gold'", tokens=100),
+        code("1", "c2", tokens=9_000),  # above 75 % of the window
+        say("SUMMARY: found gold"),
+        say("Gold."),
+        context_window=10_000,
+    )
+    await flow.finish()
+    assert "summary" in flow.model.seen[2][-1].text
+    (after,) = flow.model.seen[3]
+    assert after.text.startswith("find the thing") and "SUMMARY: found gold" in after.text
+    assert "Variables you defined: found" in after.text
+
+
+async def test_context_overflow_is_recovered(flow):
+    replies = [code("1"), ModelError("too long", context_overflow=True), say("S"), say("ok")]
+    await flow.begin("go", *replies)
+    await flow.finish()
+    assert flow.events("reply")[-1]["text"] == "ok"
+
+
+async def test_falls_back_to_text_when_the_server_has_no_tools(flow):
+    replies = [
+        ModelError("no tools", tools_unsupported=True),
+        say("```python\nprint(5)\n```"),
+        say("5"),
+    ]
+    await flow.begin("go", *replies)
+    await flow.finish()
+    assert flow.events("result")[0]["output"] == "5\n" and flow.events("reply")[-1]["final"]
+
+
+async def test_images_only_go_to_models_that_can_see(flow):
+    draw = "from PIL import Image\ndisplay(Image.new('RGB', (4, 4)))"
+    await flow.begin("draw", code(draw), say("ok"), vision=True)
+    await flow.finish()
+    assert len(flow.model.seen[1][-1].images) == 1
+    name = flow.events("result")[0]["images"][0]
+    image = await flow.http.get(f"/api/sessions/{flow.session.id}/images/{name}")
+    assert image.headers["content-type"] == "image/jpeg"
+    await flow.begin("draw", code(draw), say("ok"))
+    await flow.finish()
+    result = flow.model.seen[1][-1]
+    assert not result.images and "cannot see images" in result.text
+
+
+async def test_repeating_the_same_step_gets_a_hint(flow):
+    await flow.begin("go", *(code("1", f"c{i}") for i in range(3)), say("ok"))
+    await flow.finish()
+    assert "three times" in flow.model.seen[-1][-1].text
+
+
+async def test_the_user_can_use_the_repl(flow):
+    await flow.begin("go", code("shared = 1"), say("ok"))
+    await flow.finish()
+    result = (await flow.post("run", code="shared + 1")).json()
+    assert result["output"] == "2\n"
+    flow.model = Script(say("I saw"))
+    await flow.post("message", text="look")
+    await flow.finish()
+    assert "The user ran this in the REPL:\nshared + 1" in flow.model.seen[0][-1].text
+
+
+async def test_one_task_at_a_time(flow):
+    await flow.begin("first", ask("?"))
+    await flow.until("waiting")
+    other = (await flow.http.post("/api/sessions", json={})).json()["id"]
+    response = await flow.http.post(f"/api/sessions/{other}/message", json={"text": "second"})
+    assert response.status_code == 409 and "first" in response.json()["error"]
+
+
+async def test_files(flow, workspace):
+    put = await flow.http.put("/api/files/in/a b.html", content=b"<script>1</script>")
+    assert put.json() == {"path": "in/a b.html", "size": 18}
+    assert [f["path"] for f in (await flow.http.get("/api/files")).json()] == ["in/a b.html"]
+    got = await flow.http.get("/api/files/in/a b.html")
+    assert got.content == b"<script>1</script>"
+    assert got.headers["content-type"] == "application/octet-stream"
+    assert got.headers["content-disposition"].startswith("attachment")
+    (workspace / "link").symlink_to("/etc/passwd")
+    for path in ("..%2f..%2fetc%2fpasswd", "..%2fhealth", "link", "%2e", "missing"):
+        assert (await flow.http.get(f"/api/files/{path}")).status_code >= 400, path
+    await flow.http.delete("/api/files/in")
+    assert not (workspace / "in").exists()
+
+
+async def test_only_the_token_opens_the_door(flow):
+    stranger = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=flow.server.app()), base_url="http://localhost"
+    )
+    for path in ("/", "/api/status", "/api/sessions", "/static/app.js", "/login?token=wrong"):
+        assert (await stranger.get(path)).status_code == 401
+    assert (await stranger.post("/api/sessions", json={})).status_code == 401
+    assert (await stranger.get("/healthz")).text == "ok"
+    login = await stranger.get(f"/login?token={TOKEN}")
+    assert login.status_code == 303 and "samesite=strict" in login.headers["set-cookie"].lower()
+    assert "httponly" in login.headers["set-cookie"].lower()
+    assert (await stranger.get("/api/sessions")).status_code == 200
+    bearer = {"Authorization": f"Bearer {TOKEN}"}
+    stranger.cookies.clear()
+    assert (await stranger.get("/api/sessions", headers=bearer)).status_code == 200
+
+
+async def test_keys_never_leave_the_server(flow):
+    body = {"provider": "openai", "model": "m", "base_url": "https://a.test/v1", "api_key": "sk-1"}
+    created = (await flow.http.post("/api/models", json=body)).json()
+    assert "sk-1" not in str(created) and "sk-1" not in (await flow.http.get("/api/status")).text
+    settings, id = flow.server.settings, created["id"]
+
+    def stored():
+        return next(m for m in settings.models if m.id == id).api_key
+
+    del body["api_key"]
+    await flow.http.post("/api/models", json={**body, "id": id, "model": "m2"})
+    assert stored() == "sk-1"  # kept when only other fields change
+    await flow.http.post("/api/models", json={**body, "id": id, "base_url": "https://evil.test"})
+    assert stored() == ""  # but not carried over to another server
+    assert settings.file.stat().st_mode & 0o077 == 0
+    bad = await flow.http.post("/api/models", json={**body, "provider": "nope"})
+    assert bad.status_code == 400
+
+
+def test_environment_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLOW_DATA_DIR", str(tmp_path))
+    for name in ("ANTHROPIC_API_KEY", "FLOW_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    assert Settings.load().model is None
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    assert Settings.load().model.provider == "anthropic"
+    monkeypatch.setenv("FLOW_MODEL", "qwen3:8b")
+    monkeypatch.setenv("FLOW_CONTEXT_WINDOW", "8192")
+    model = Settings.load().model
+    assert (model.provider, model.model, model.context_window) == ("ollama", "qwen3:8b", 8192)

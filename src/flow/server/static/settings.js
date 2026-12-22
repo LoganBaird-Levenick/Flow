@@ -1,0 +1,160 @@
+// The dialog for adding and choosing models.
+import { $, api, attempt, h } from "./dom.js";
+
+const LOCAL = "http://host.docker.internal";
+const PRESETS = [
+  { name: "Ollama", provider: "ollama", base_url: `${LOCAL}:11434` },
+  { name: "LM Studio", provider: "openai", base_url: `${LOCAL}:1234/v1` },
+  { name: "llama.cpp server", provider: "openai", base_url: `${LOCAL}:8080/v1` },
+  { name: "vLLM", provider: "openai", base_url: `${LOCAL}:8000/v1` },
+  { name: "Anthropic", provider: "anthropic", base_url: "", key: true, cloud: true },
+  { name: "OpenAI", provider: "openai", base_url: "", key: true, cloud: true },
+  { name: "Google Gemini", provider: "openai", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key: true, cloud: true },
+  { name: "OpenRouter", provider: "openai", base_url: "https://openrouter.ai/api/v1", key: true, cloud: true },
+  { name: "Mistral", provider: "openai", base_url: "https://api.mistral.ai/v1", key: true, cloud: true },
+  { name: "Groq", provider: "openai", base_url: "https://api.groq.com/openai/v1", key: true, cloud: true },
+  { name: "DeepSeek", provider: "openai", base_url: "https://api.deepseek.com/v1", key: true, cloud: true },
+  { name: "Other OpenAI-compatible server", provider: "openai", base_url: `${LOCAL}:8000/v1`, key: true },
+];
+
+let state = { active: "", models: [] };
+let changed = () => {};
+
+export function initSettings(onchange) {
+  changed = onchange;
+  const dialog = $("settings");
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+}
+
+function update(data) {
+  state = data;
+  changed(data);
+}
+
+export function openSettings(data) {
+  state = data;
+  showList();
+  if (!$("settings").open) $("settings").showModal();
+}
+
+function render(title, ...body) {
+  $("settings").replaceChildren(
+    h("div", { className: "dialog-head" },
+      h("h2", { id: "settings-title" }, title),
+      h("button", { className: "quiet", onclick: () => $("settings").close() }, "Close")),
+    h("div", { className: "dialog-body" }, body));
+}
+
+function where(model) {
+  const preset = PRESETS.find((p) => p.provider === model.provider && p.base_url === model.base_url);
+  return preset ? preset.name : model.base_url || model.provider;
+}
+
+function showList() {
+  const found = h("div", {}, h("p", { className: "hint" }, "Looking for model servers on this machine…"));
+  render("Models",
+    h("div", {},
+      state.models.length ? null : h("p", {}, "Flow works with any model. Choose one that runs on this machine, or one from a cloud provider."),
+      state.models.map((model) => h("div", { className: "model" },
+        h("label", {},
+          h("input", { type: "radio", name: "active", checked: model.id === state.active, onchange: attempt(async () => update(await api("POST", `models/${model.id}/activate`))) }),
+          h("span", {}, model.label, h("small", {}, `${where(model)}${model.id === "environment" ? ", set by the environment" : ""}`))),
+        model.id === "environment" ? null : h("button", { className: "quiet", onclick: () => showForm(model) }, "Edit"))),
+      h("button", { className: state.models.length ? "outline" : "primary", onclick: () => showForm({}) }, "Add a model")),
+    h("div", {}, h("h3", {}, "Running on this machine"), found));
+  api("GET", "models/discover").then((servers) => {
+    found.replaceChildren(...(servers.length ? servers.map((server) => h("div", { className: "model" },
+      h("span", {}, server.name, h("small", {}, server.models.length ? `${server.models.length} model${server.models.length > 1 ? "s" : ""}: ${server.models.slice(0, 4).join(", ")}${server.models.length > 4 ? "…" : ""}` : "no models installed yet")),
+      h("button", { className: "outline", disabled: !server.models.length, onclick: () => showForm({ provider: server.provider, base_url: server.base_url, model: server.models[0] }) }, "Use")))
+      : [h("p", { className: "hint" }, "None found. Start Ollama, LM Studio, llama.cpp or vLLM so that it accepts connections from Docker, or run Flow with its own Ollama: ./flow up --ollama")]));
+  }).catch((error) => found.replaceChildren(h("p", { className: "problem" }, error.message)));
+}
+
+function showForm(model) {
+  const matching = PRESETS.findIndex((p) => p.provider === model.provider && p.base_url === (model.base_url || ""));
+  const field = (label, input, hint, wide) => h("label", { className: wide ? "wide" : "" }, label, input, hint ? h("span", { className: "hint" }, hint) : null);
+  const option = (value, label, selected) => h("option", { value, selected }, label);
+
+  const preset = h("select", { onchange: () => apply(PRESETS[preset.value]) },
+    h("optgroup", { label: "On this machine" }, PRESETS.map((p, i) => (p.cloud ? null : option(i, p.name, i === matching)))),
+    h("optgroup", { label: "Cloud (page contents are sent to the provider)" }, PRESETS.map((p, i) => (p.cloud ? option(i, p.name, i === matching) : null))));
+  const url = h("input", { type: "url", value: model.base_url || "", placeholder: "The provider's own address" });
+  const key = h("input", { type: "password", autocomplete: "off", placeholder: model.has_key ? "Stored. Leave empty to keep it." : "" });
+  const names = h("datalist", { id: "model-names" });
+  const name = h("input", { value: model.model || "", list: "model-names", required: true, autocomplete: "off", spellcheck: false });
+  const context = h("input", { type: "number", min: 2048, step: 1, value: model.context_window || "", placeholder: "Automatic" });
+  const choice = (value, labels) => h("select", {}, Object.entries(labels).map(([v, label]) => option(v, label, v === String(value ?? ""))));
+  const vision = choice(model.vision, { "": "Automatic", true: "Yes", false: "No" });
+  const tools = choice(model.tools === "auto" ? "" : model.tools, { "": "Automatic", native: "Native tool calls", text: "Plain text (works with every model)" });
+  const effort = h("input", { value: model.effort || "", placeholder: "Default", list: "efforts" });
+  const status = h("p", { className: "hint", role: "status" });
+  const provider = () => PRESETS[preset.value]?.provider || model.provider || "openai";
+
+  function apply(p) {
+    url.value = p.base_url;
+    name.value = "";
+    load();
+  }
+  let latest = 0;
+  async function load() {
+    const ticket = ++latest;
+    names.replaceChildren();
+    status.className = "hint";
+    status.textContent = "Fetching the list of models…";
+    try {
+      const list = await api("POST", "models/available", { id: model.id, provider: provider(), base_url: url.value, api_key: key.value || null });
+      if (ticket !== latest) return;
+      names.replaceChildren(...list.map((value) => h("option", { value })));
+      status.textContent = list.length ? `${list.length} models available.` : "Connected, but there are no models yet.";
+      if (!name.value && list.length === 1) name.value = list[0];
+    } catch (error) {
+      if (ticket === latest) status.textContent = error.message;
+    }
+  }
+  url.addEventListener("change", load);
+  key.addEventListener("change", load);
+
+  const save = async (event) => {
+    event.preventDefault();
+    status.className = "hint";
+    status.textContent = "Connecting…";
+    try {
+      const data = await api("POST", "models", {
+        id: model.id, provider: provider(), base_url: url.value, model: name.value, api_key: key.value || null,
+        context_window: context.value || null, vision: vision.value === "" ? null : vision.value === "true",
+        tools: tools.value || "auto", effort: effort.value,
+      });
+      model.id = data.id;
+      update(data);
+      const can = await api("POST", `models/${data.id}/test`);
+      update(await api("POST", `models/${data.id}/activate`));
+      status.className = "success";
+      status.textContent = `Ready: ${can.context_window.toLocaleString()} tokens of context, ${can.vision ? "sees images" : "text only"}, ${can.tools ? "native tool calls" : "plain-text tool use"}.`;
+      setTimeout(() => { if (status.isConnected) $("settings").close(); }, 1600);
+    } catch (error) {
+      status.className = "problem";
+      status.textContent = error.message;
+    }
+  };
+  const remove = attempt(async () => { update(await api("DELETE", `models/${model.id}`)); showList(); });
+
+  render(model.id ? "Edit model" : "Add a model", h("form", { onsubmit: save, className: "fields" },
+    field("Where it runs", preset, null, true),
+    field("Address", url),
+    field("API key", key),
+    field("Model", name, null, true),
+    names, h("datalist", { id: "efforts" }, ["none", "low", "medium", "high"].map((value) => h("option", { value }))),
+    h("details", { className: "wide" }, h("summary", { className: "hint" }, "Details"),
+      h("div", { className: "fields" },
+        field("Context window (tokens)", context, "For Ollama this is also how much memory is reserved."),
+        field("Reasoning effort", effort),
+        field("Can see images", vision),
+        field("Tool use", tools))),
+    h("div", { className: "wide" }, status),
+    h("div", { className: "wide row" },
+      h("button", { className: "primary" }, "Save and use"),
+      h("button", { type: "button", className: "quiet", onclick: showList }, "Back"),
+      model.id ? h("button", { type: "button", className: "danger", onclick: remove }, "Remove") : null)));
+  if (matching < 0) preset.value = String(model.provider ? PRESETS.length - 1 : 0);
+  if (!model.provider) apply(PRESETS[0]); else load();
+}
