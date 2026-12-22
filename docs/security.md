@@ -7,7 +7,7 @@ injection"). So the design asks: what can go wrong if the code in the REPL is wr
 
 ## What is protected
 
-**Your computer.** The REPL and Chrome run in the `sandbox` container, as unprivileged users that
+**Your computer.** The REPLs and browsers run in the `sandbox` container, as unprivileged users that
 differ from each other. The container has a read-only file system, a seccomp profile, limits for
 memory and processes, and `no-new-privileges`. The code in the REPL also loses the system calls that
 kernel exploits like most (user namespaces, `ptrace`, `io_uring`, `bpf`, …), and cannot get them
@@ -25,6 +25,16 @@ the model. The two containers have no common network. They share one folder with
 only the control process and the display server in the sandbox can open. Keys are stored in
 plain text in the `data` volume, readable only for the server's user, and never sent to the page.
 
+**Browsers from each other.** Each has a system user, a profile and a display of its own, and so does
+the REPL that works with it. A REPL can connect to the debugging port of its own browser only, and
+cannot read the files or the screen of another. When a browser closes, its processes are ended and
+its profile is deleted. The exception is the main browser, the one you see under **Browser**: it stays
+and keeps your logins.
+
+A task that you start **Without logins** never gets the main browser. A task **With my logins** gets
+it, or a new browser with a copy of all its cookies, and so do all helpers of that task. Only cookies
+are copied, so the few sites that keep a login elsewhere will ask for it again.
+
 **The user interface.** It listens on `127.0.0.1` only and needs a token, which is kept in a
 `SameSite=Strict` cookie, so other websites you visit cannot use it. Requests from other programs'
 pages on `localhost` are refused as well. A strict content security
@@ -33,20 +43,21 @@ images, which could carry data away.
 
 **Chrome.** It uses its own sandbox when the host allows user namespaces. `./flow status` tells you.
 If it does not, a renderer exploit still ends up in the container, as an unprivileged user.
-Its remote debugging port is reachable only from inside the sandbox.
+Its remote debugging port is reachable only from inside the sandbox, by its own REPL.
 
 ## What is not protected
 
-**Everything inside Flow's Chrome.** The agent controls that browser completely. It can read every
-page you are logged in to there, including what you type and paste into it, and act in your name. The
-instructions tell the model to ask before buying, sending or deleting, but that is a request to a
-model and not a guarantee. **Approve each step** is one: nothing runs before you have seen the code.
+**Everything inside the browser of a task.** The agent controls it completely. With your logins, it
+can read every page you are logged in to, including what you type and paste there, and act in your
+name. The instructions tell the model to ask before buying, sending or deleting, but that is a
+request to a model and not a guarantee. **Approve each step** is one: nothing runs before you have seen the code.
 Judge for yourself what you log in to.
 
 **Data the agent has seen.** Whatever it can read, it can send to any site on the internet. The two
 settings below reduce this, but do not rule it out.
 
-**The workspace.** The agent can read, change and delete all files there. If you set `FLOW_WORKSPACE`
+**The workspace.** All tasks share it, with and without logins, and can read, change and delete all
+files there. So a task could leave a file that misleads a later one. If you set `FLOW_WORKSPACE`
 to a folder of yours, share only what it may lose. Be as careful with files it made as with any
 download.
 

@@ -1,30 +1,44 @@
-// Renders a session's event stream: the conversation on the right, the notebook in REPL.
-import { $, api, attempt, h, seconds } from "./dom.js";
+// Renders a session's event stream: as a conversation, and as a notebook of what ran.
+import { api, attempt, h, seconds } from "./dom.js";
 import { markdown } from "./markdown.js";
+import { describe, plain, stateOf } from "./tasks.js";
 
 const FAILED = { error: "Error", timeout: "Timed out", "timeout-died": "Timed out, REPL restarted", interrupted: "Interrupted", died: "The REPL crashed" };
 
 export class Conversation {
-  constructor(id, onstatus) {
+  /** `changed` is called with the state of the team whenever there is a new one. */
+  constructor(id, changed = () => {}) {
     this.id = id;
-    this.onstatus = onstatus;
+    this.changed = changed;
     this.steps = new Map(); // tool-call id -> nodes
+    this.parts = new Map(); // session id of a helper -> its row in the plan
     this.live = null;
-    this.status = "idle";
     this.lastSeq = 0;
-    $("log").replaceChildren();
-    $("cells").replaceChildren(h("p", { className: "empty" }, "The agent's Python session. Everything it runs shows up here, and you can run code in the same session."));
-    $("meter").textContent = "";
+    this.meter = { text: "", title: "" };
+    this.log = h("div", { className: "log", tabIndex: 0, "aria-label": "Conversation" });
+    this.cells = h("div", { className: "cells" }, h("p", { className: "empty" }, "Everything the agent runs shows up here. You can run code in the same session."));
     this.source = new EventSource(`/api/sessions/${id}/events`);
     this.source.onmessage = (message) => this.handle(JSON.parse(message.data));
   }
 
-  close() { this.source.close(); }
+  close() {
+    this.source.close();
+    this.log.remove();
+    this.cells.remove();
+  }
+
+  /** Hidden elements lose their scroll position in some browsers. */
+  show(visible) {
+    if (visible === !this.log.hidden && this.log.isConnected) return;
+    if (!visible) this.at = [this.log.scrollTop, this.cells.scrollTop];
+    this.log.hidden = this.cells.hidden = !visible;
+    if (visible && this.at) [this.log.scrollTop, this.cells.scrollTop] = this.at;
+  }
 
   post(action, body = {}) { return api("POST", `sessions/${this.id}/${action}`, body); }
 
   add(node) {
-    const log = $("log");
+    const log = this.log;
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     if (node) this.live ? this.live.root.before(node) : log.append(node);
     if (atEnd) log.scrollTop = log.scrollHeight;
@@ -46,7 +60,7 @@ export class Conversation {
     if (kind === "output") return this.running?.write(text);
     if (!this.live) {
       const root = h("div", { className: "live" });
-      $("log").append(root);
+      this.log.append(root);
       this.live = { root };
     }
     const live = this.live;
@@ -80,9 +94,31 @@ export class Conversation {
   // -- recorded events --
 
   on_status({ status }) {
-    this.status = status;
     if (status === "idle") this.clearLive();
-    this.onstatus(status);
+  }
+
+  on_team(team) {
+    for (const helper of team.helpers) this.parts.get(helper.id)?.update(helper);
+    this.changed(team);
+  }
+
+  /** The plan: which parts there are, and how each of them is doing. */
+  on_delegate({ parts }) {
+    this.clearLive();
+    const rows = parts.map(({ session, title }, index) => {
+      const line = h("span", { className: "line" }), words = h("span", { className: "state" });
+      const row = h("a", { href: `#/task/${this.id}/${session}` },
+        h("span", { className: "number" }, index + 1), h("strong", {}, title), words, line);
+      this.parts.set(session, { update: (helper) => {
+        const [kind, text] = stateOf(helper);
+        words.className = `state ${kind}`;
+        words.textContent = text;
+        const said = helper.pending?.question || helper.trouble || (helper.status === "idle" && helper.answer);
+        line.textContent = said ? plain(said) : describe(helper.step);
+      } });
+      return h("li", {}, row);
+    });
+    this.add(h("section", { className: "plan" }, h("h3", {}, parts.length > 1 ? `Split into ${parts.length} parts` : "Handed on one part"), h("ol", {}, rows)));
   }
 
   on_user({ text }) { this.add(h("div", { className: "user" }, text)); }
@@ -93,18 +129,21 @@ export class Conversation {
     if (text) this.add(markdown(text));
     if (usage?.input && usage.context) {
       const used = usage.input + usage.output;
-      $("meter").textContent = `${Math.min(100, Math.round((used / usage.context) * 100))}% of context`;
-      $("meter").title = `${used.toLocaleString()} of ${usage.context.toLocaleString()} tokens`;
+      this.meter = {
+        text: `${Math.min(100, Math.round((used / usage.context) * 100))}% of context`,
+        title: `${used.toLocaleString()} of ${usage.context.toLocaleString()} tokens`,
+      };
+      this.changed();
     }
   }
 
   on_code({ id, code, by }) {
-    const what = code.split("\n").map((l) => l.trim()).find((l) => l && !/^(import|from) /.test(l)) || code;
+    const what = describe(code);
     const mark = h("span", { className: "mark busy" });
     const time = h("span", { className: "time" });
     const output = h("pre", { hidden: true });
     const body = h("div", { className: "step-body" }, h("pre", { className: "code" }, code), output);
-    const node = h("details", { className: "step" }, h("summary", {}, mark, h("span", { className: "what" }, what.replace(/^#\s*/, "")), time), body);
+    const node = h("details", { className: "step" }, h("summary", {}, mark, h("span", { className: what.isCode ? "what code" : "what" }, String(what)), time), body);
 
     const cellOutput = h("pre", { hidden: true });
     const label = h("span", {}, "running");
@@ -121,7 +160,7 @@ export class Conversation {
     this.steps.set(id, step);
     this.running = step;
     if (by === "agent") this.add(node);
-    const cells = $("cells");
+    const cells = this.cells;
     cells.querySelector(".empty")?.remove();
     cells.append(cell);
     cells.scrollTop = cells.scrollHeight;
@@ -147,7 +186,7 @@ export class Conversation {
     }
     if (state) step.body.append(h("details", {}, h("summary", {}, "What the agent sees now"), h("pre", {}, state)));
     if (this.running === step) this.running = null;
-    $("cells").scrollTop = $("cells").scrollHeight;
+    this.cells.scrollTop = this.cells.scrollHeight;
   }
 
   on_ask({ id, question }) {
@@ -159,7 +198,7 @@ export class Conversation {
     const node = h("div", { className: "card" }, h("h3", {}, "The agent asks"), markdown(question), row);
     this.steps.set(`ask-${id}`, { node, row });
     this.add(node);
-    if (document.hidden === false) input.focus({ preventScroll: true });
+    if (!document.hidden && this.log.checkVisibility?.()) input.focus({ preventScroll: true });
   }
 
   on_answer({ id, text }) {

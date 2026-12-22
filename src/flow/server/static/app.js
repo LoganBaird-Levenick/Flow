@@ -1,207 +1,138 @@
-// Entry point: wires the views together.
-import { Conversation } from "./chat.js";
-import { $, api, attempt, autosize, h, toast } from "./dom.js";
+// Entry point: which page is shown, and what all of them need to know.
+import { $, api, attempt, h, toast } from "./dom.js";
 import { initFiles, showFiles } from "./files.js";
-import { pasteButton, setLocked, startLiveView } from "./live.js";
-import { initSettings, openSettings } from "./settings.js";
+import { homeKnows, homeShows, initHome } from "./home.js";
+import { initModels, showModels } from "./models.js";
+import { initTask, leaveTask, showTask } from "./task.js";
+import { elapsed, reconcile, refreshPhotos, row } from "./tasks.js";
+import { LiveView, liveViewIs } from "./windows.js";
 
-const IDEAS = [
-  "Summarize the page that is open right now",
-  "Find three well-reviewed e-readers under €150 and compare them in a table",
-  "Collect the titles and links of today's top 30 Hacker News stories into a CSV file",
-];
-const STATES = { idle: "Ready", running: "The agent is working", waiting: "Waiting for you", paused: "You have the controls" };
+const PAGES = { "": "home", tasks: "tasks", browser: "browser", files: "files", models: "models", task: "task" };
 
-let settings = { active: "", models: [] };
-let sandbox = null;
-let conversation = null;
-let status = "idle";
-let pausing = false;
+let state = { active: "", models: [], sandbox: null };
+let tasks = [];
+let shown = ""; // the page
+let current = ""; // the task on the task page
+let atWork = null; // the ids of tasks that were at work the last time
 
-// -- tabs ---------------------------------------------------------------------------------
+// -- pages --------------------------------------------------------------------------------
 
-function show(name) {
-  for (const tab of document.querySelectorAll("[role=tab]")) {
-    const selected = tab.id === `tab-${name}`;
-    tab.setAttribute("aria-selected", selected);
-    tab.tabIndex = selected ? 0 : -1;
-    $(tab.getAttribute("aria-controls")).hidden = !selected;
+function navigate() {
+  const [, name = "", id = "", part = ""] = location.hash.split("/");
+  const next = PAGES[name] || "home";
+  const moved = next !== shown;
+  shown = next;
+  current = next === "task" ? id : "";
+  for (const page of document.querySelectorAll("main > .page")) page.hidden = page.id !== `page-${next}`;
+  for (const link of document.querySelectorAll(".rail [data-page]")) {
+    if (link.dataset.page === next || (next === "task" && link.dataset.page === "tasks")) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
-  if (name === "files") showFiles();
-}
-for (const tab of document.querySelectorAll("[role=tab]")) {
-  tab.addEventListener("click", () => show(tab.id.slice(4)));
-  tab.addEventListener("keydown", (event) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    const tabs = [...document.querySelectorAll("[role=tab]")];
-    const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
-    show(next.id.slice(4));
-    next.focus();
-  });
+  if (next === "task") showTask(id, part); else leaveTask();
+  if (next === "files") showFiles();
+  if (next === "models" && moved) { showModels(state); learn(); }
+  if (next !== "browser") closeBrowser();
+  if (next === "home" && matchMedia("(pointer: fine)").matches) $("task").focus({ preventScroll: true }); // no keyboard on phones
+  refresh();
 }
 
-// -- status -------------------------------------------------------------------------------
+// -- the list of tasks --------------------------------------------------------------------
 
-function onStatus(value) {
-  const finished = status !== "idle" && value === "idle";
-  status = value;
-  if (value !== "running") pausing = false;
-  setLocked(value === "running");
-  const busy = value !== "idle";
-  $("stop").hidden = !busy;
-  $("message").placeholder = { idle: "What should I do in the browser?", waiting: "Answer the agent" }[value] || "Add something for the agent";
+let timer = 0;
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    tasks = await api("GET", "sessions");
+    if (shown === "browser") await showBrowser();
+    showTasks();
+  } catch { /* the server restarts, or the network is gone: try again below */ }
+  clearTimeout(timer);
+  timer = setTimeout(refresh, tasks.some((task) => task.status !== "idle") ? 2500 : 8000);
+}
 
-  const controls = [h("span", { className: `state ${value}` }, pausing ? "Finishing this step…" : STATES[value])];
-  if (value !== "running") controls.push(pasteButton());
-  if (value === "running") {
-    controls.push(h("button", { className: "outline", disabled: pausing, onclick: attempt(takeOver) }, "Take over"));
+function showTasks() {
+  const busy = tasks.filter((task) => task.status !== "idle");
+  const waiting = tasks.filter((task) => task.pending);
+  $("count").hidden = !busy.length;
+  $("count").textContent = busy.length;
+  $("count").classList.toggle("you", waiting.length > 0);
+  $("count").setAttribute("aria-label", waiting.length ? `${busy.length} at work, ${waiting.length} waiting for you` : `${busy.length} at work`);
+
+  // Say so if something is over that is not on the screen.
+  if (atWork) {
+    for (const task of tasks) if (atWork.has(task.id) && task.status === "idle" && (task.id !== current || document.hidden) && task.outcome !== "stopped") announce(task);
   }
-  if (value === "paused") {
-    controls.push(h("button", { className: "primary", onclick: attempt(() => conversation.post("resume")) }, "Hand back"));
+  atWork = new Set(busy.map((task) => task.id));
+  const here = tasks.find((task) => task.id === current);
+  document.title = `${waiting.length ? "● Needs you: " : ""}${(waiting[0] || here)?.title || "Flow"}${waiting.length || here ? " · Flow" : ""}`;
+
+  if (shown === "home") homeShows(tasks);
+  if (shown === "tasks") {
+    const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = tasks.filter((task) => words.every((word) => `${task.title} ${task.answer}`.toLowerCase().includes(word)));
+    reconcile($("task-list"), found, (task) => task.id, (task, old) => row(task, refresh, old));
+    refreshPhotos($("task-list"));
+    if (!found.length) $("task-list").append(h("p", { className: "empty" }, tasks.length ? "No task matches." : "No tasks yet. ", tasks.length ? null : h("a", { href: "#/" }, "Start one")));
   }
-  $("controls").replaceChildren(...controls);
-  if (finished) {
-    if (!$("view-files").hidden) showFiles();
-    refreshHistory();
+}
+
+function announce(task) {
+  const node = h("a", { className: "toast", href: `#/task/${task.id}`, onclick: () => node.remove() },
+    h("strong", {}, task.outcome === "done" ? "Done" : "Did not finish"), ` ${task.title}`);
+  $("toasts").append(node);
+  setTimeout(() => node.remove(), 12000);
+}
+
+setInterval(() => {
+  for (const clock of document.querySelectorAll("time.clock")) if (clock.session) clock.textContent = elapsed(clock.session);
+}, 1000);
+
+// -- the user's own browser ---------------------------------------------------------------
+
+let view = null;
+
+async function showBrowser() {
+  const { main_browser: { session } } = await api("GET", "status");
+  if (shown !== "browser") return;
+  if (!view) {
+    view = new LiveView("main");
+    $("browser-desk").replaceChildren(view.root);
   }
+  view.locked = Boolean(session) && session.status !== "paused" && session.status !== "waiting";
+  const task = session && (session.parent || session.id);
+  $("browser-hint").replaceChildren(...(session
+    ? ["A task is using it: ", h("a", { href: `#/task/${task}` }, session.title)]
+    : ["Sign in to sites here. Tasks can then use these logins, if you let them."]));
+  if (!$("browser-controls").children.length) $("browser-controls").append(view.pasteButton());
 }
 
-async function takeOver() {
-  pausing = true;
-  await conversation.post("pause");
-  if (status === "running") onStatus("running");
+function closeBrowser() {
+  view?.close();
+  view = null;
+  $("browser-controls").replaceChildren();
 }
-
-// -- sessions -----------------------------------------------------------------------------
-
-function welcome() {
-  conversation?.close();
-  conversation = null;
-  history.replaceState(null, "", location.pathname);
-  $("history-button").textContent = "New task";
-  $("approve").checked = false;
-  $("meter").textContent = "";
-  $("cells").replaceChildren(h("p", { className: "empty" }, "Every task has its own Python session. It starts with your first message."));
-  const ready = settings.models.length > 0;
-  $("log").replaceChildren(h("div", { className: "welcome" },
-    h("h2", {}, ready ? "What should I do in the browser?" : "Choose a model to begin"),
-    h("p", {}, ready
-      ? "You can watch every step on the left and take over at any time. Logins stay in this browser."
-      : "Flow runs on this machine and works with any model: local ones through Ollama, LM Studio, llama.cpp or vLLM, or a cloud provider."),
-    ready
-      ? h("div", { className: "ideas" }, IDEAS.map((idea) => h("button", { onclick: () => { $("message").value = idea; $("message").focus(); fit(); } }, idea)))
-      : h("div", {}, h("button", { className: "primary", onclick: () => openSettings(settings) }, "Set up a model"))));
-  if (sandbox && !sandbox.chrome_sandbox) {
-    $("log").append(h("p", { className: "notice" }, "This host does not allow Chrome's own sandbox, so only the container separates pages from the system. See docs/security.md."));
-  }
-  onStatus("idle");
-}
-
-function open(session) {
-  conversation?.close();
-  history.replaceState(null, "", `#${session.id}`);
-  $("history-button").textContent = session.title;
-  $("approve").checked = session.approve;
-  conversation = new Conversation(session.id, onStatus);
-}
-
-let sessions = [];
-const refreshHistory = attempt(async () => {
-  sessions = await api("GET", "sessions");
-  const current = sessions.find((s) => s.id === conversation?.id);
-  if (current) $("history-button").textContent = current.title;
-  $("history").replaceChildren(...(sessions.length ? sessions.map((session) => h("div", { className: "item" },
-    h("button", { role: "menuitem", className: `quiet ${session.id === conversation?.id ? "current" : ""}`, onclick: () => { toggleHistory(false); open(session); } }, session.title),
-    h("button", {
-      className: "quiet", "aria-label": `Delete ${session.title}`,
-      onclick: attempt(async () => {
-        await api("DELETE", `sessions/${session.id}`);
-        if (session.id === conversation?.id) welcome();
-        refreshHistory();
-      }),
-    }, "Delete"))) : [h("p", {}, "No tasks yet.")]));
-});
-
-function toggleHistory(visible = $("history").hidden) {
-  $("history").hidden = !visible;
-  $("history-button").setAttribute("aria-expanded", visible);
-  if (visible) refreshHistory();
-}
-$("history-button").addEventListener("click", () => toggleHistory());
-document.addEventListener("click", (event) => {
-  if (!event.target.closest("#history, #history-button") && event.target.isConnected) toggleHistory(false);
-});
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") toggleHistory(false); });
-$("new-button").addEventListener("click", () => { welcome(); $("message").focus(); });
-$("settings-button").addEventListener("click", () => openSettings(settings));
-
-// -- composer -----------------------------------------------------------------------------
-
-const fit = autosize($("message"));
-const send = attempt(async () => {
-  const text = $("message").value.trim();
-  if (!text) return;
-  if (!settings.models.length) return openSettings(settings);
-  const fresh = !conversation;
-  const session = fresh ? await api("POST", "sessions", { approve: $("approve").checked }) : null;
-  if (fresh) open(session);
-  await conversation.post("message", { text });
-  $("message").value = "";
-  fit();
-  if (fresh) refreshHistory();
-});
-$("composer").addEventListener("submit", (event) => { event.preventDefault(); send(); });
-$("message").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
-});
-$("stop").addEventListener("click", attempt(() => conversation?.post("stop")));
-$("approve").addEventListener("change", attempt(async () => {
-  if (conversation) await api("PATCH", `sessions/${conversation.id}`, { approve: $("approve").checked });
-}));
-
-// -- REPL ---------------------------------------------------------------------------------
-
-const input = $("repl-input");
-const fitInput = autosize(input);
-const run = attempt(async () => {
-  const code = input.value;
-  if (!code.trim()) return;
-  if (!conversation) open(await api("POST", "sessions", {}));
-  input.value = "";
-  fitInput();
-  $("repl-run").disabled = true;
-  try { await conversation.post("run", { code }); }
-  catch (error) { input.value = code; fitInput(); throw error; }
-  finally { $("repl-run").disabled = false; }
-});
-$("repl-form").addEventListener("submit", (event) => { event.preventDefault(); run(); });
-input.addEventListener("keydown", (event) => {
-  // Like a Python prompt: Enter runs a single line, and ends a block after an empty line.
-  if (event.key !== "Enter" || event.isComposing) return;
-  const lines = input.value.split("\n");
-  const block = lines.length > 1 || /[:\\([{,]\s*$/.test(input.value);
-  if (event.ctrlKey || event.metaKey || (!event.shiftKey && (!block || !lines.at(-1).trim()))) { event.preventDefault(); run(); }
-});
 
 // -- start --------------------------------------------------------------------------------
 
-initFiles();
-initSettings((data) => {
-  settings = { active: data.active, models: data.models };
-  if (!conversation) welcome();
+function know(data) {
+  state = { ...state, ...data };
+  homeKnows(state);
+}
+
+/** Ask the server for models and the state of the sandbox. */
+const learn = attempt(async () => {
+  const status = await api("GET", "status");
+  liveViewIs(status.live_view);
+  know({ active: status.active, models: status.models, sandbox: status.sandbox });
+  if (!status.sandbox) toast("The sandbox is not running. See ./flow logs.");
 });
 
-try {
-  const state = await api("GET", "status");
-  settings = { active: state.active, models: state.models };
-  sandbox = state.sandbox;
-  if (!sandbox) toast("The sandbox is not running. See ./flow logs.");
-  await refreshHistory();
-  const wanted = state.active_session || location.hash.slice(1);
-  const session = sessions.find((s) => s.id === wanted);
-  session ? open(session) : welcome();
-  startLiveView(state.live_view).catch(toast);
-} catch (error) {
-  toast(error);
-}
+initFiles();
+initTask();
+initHome(know);
+initModels(know);
+$("search").addEventListener("input", showTasks);
+await learn();
+addEventListener("hashchange", navigate);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+navigate();

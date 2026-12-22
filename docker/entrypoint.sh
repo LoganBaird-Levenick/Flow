@@ -13,10 +13,10 @@ folder() { # owner group mode path
 }
 folder browser browser   0700 /data/profile
 folder root    workspace 2775 /workspace
-folder agent   workspace 2755 /workspace/.home
-folder browser workspace 2775 /workspace/downloads
+folder root    workspace 2775 /workspace/downloads
+folder root    root      0711 /data/browsers      # one folder each, made by the daemon
 folder root    flow      0711 /run/flow/control   # passing through is all that anyone needs
-folder browser flow      2770 /run/flow/control/vnc
+folder root    flow      0711 /run/flow/control/vnc
 folder root    root      0755 /run/flow/policies
 folder root    root      1777 /tmp/.X11-unix
 
@@ -27,6 +27,18 @@ folder root    root      1777 /tmp/.X11-unix
 : "${FLOW_ALLOW_LAN:=}"
 repl_network=${FLOW_REPL_NETWORK:-on}
 if [[ -n ${FLOW_ALLOWED_DOMAINS:-} ]]; then repl_network=off; fi
+
+# Browser n belongs to the users browser<n> and agent<n>, or browser and agent for the first
+# one. It listens on port 9222 + n. See desktop.py.
+agents="1002, 1301-1315"
+own_browser_only() {
+  local n user
+  for n in {0..15}; do
+    user=$((n == 0 ? 1002 : 1300 + n))
+    echo "oifname lo tcp dport $((9222 + n)) meta skuid { root, $user } accept"
+  done
+  echo "oifname lo tcp dport 9222-9237 reject with tcp reset"
+}
 
 family() { if [[ $1 == *:* ]]; then echo ip6; else echo ip; fi; }
 
@@ -58,10 +70,11 @@ table inet flow_guard {
   }
   chain output {
     type filter hook output priority filter; policy accept;
+$(own_browser_only)
 $(if [[ $repl_network == off ]]; then
     # Loopback stays open for the connection to Chrome. 127.0.0.11 is Docker's name server.
-    echo "meta skuid agent ip daddr != 127.0.0.1 reject"
-    echo "meta skuid agent ip6 daddr != ::1 reject"
+    echo "meta skuid { $agents } ip daddr != 127.0.0.1 reject"
+    echo "meta skuid { $agents } ip6 daddr != ::1 reject"
   fi)
     oifname "lo" accept
     ct state established,related accept

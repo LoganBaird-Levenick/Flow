@@ -1,0 +1,295 @@
+// One task: its browsers side by side, or one of them large, next to the conversation.
+import { Conversation } from "./chat.js";
+import { $, api, attempt, autosize, h } from "./dom.js";
+import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
+import { LiveView, columns } from "./windows.js";
+
+const SHAPE = 1280 / 800;
+const CAPTION = 30; // the height of a tile's caption, as in style.css
+const GAP = 12;
+
+let page = null;
+
+export function showTask(id, focus) {
+  if (page?.id !== id) {
+    page?.close();
+    page = new TaskPage(id);
+  }
+  page.focus(focus);
+}
+
+export function leaveTask() {
+  page?.close();
+  page = null;
+}
+
+/** Rebuild an element's content only if what it depends on has changed. */
+function keep(node, key, make) {
+  key = JSON.stringify(key);
+  if (node.key === key) return;
+  node.key = key;
+  node.replaceChildren(...[make()].flat().filter(Boolean));
+}
+
+/** One browser: a live picture of it, or what it showed last. */
+class Tile {
+  constructor(view, session, task) {
+    this.live = view.browser ? new LiveView(view.browser) : null;
+    this.caption = h("figcaption");
+    this.open = h("a", { className: "tile-open" });
+    this.picture = this.live ? this.live.root : h("div", { className: "still" }, session.status === "idle" ? photo(view.session, Date.now()) : null, h("p", { className: "screen-note" }));
+    this.root = h("figure", { className: "tile" }, this.caption, h("div", { className: "tile-body" }, this.picture, this.open));
+    this.task = task;
+  }
+
+  update({ session, number, title, large, alone, note }) {
+    this.root.classList.toggle("large", large);
+    this.root.dataset.state = stateOf(session)[0];
+    const doing = session.pending ? plain(session.pending.question) || "Waits for your approval"
+      : String(describe(session.step)) || (session.status === "running" ? "Thinking" : "");
+    keep(this.caption, [number, title, stateOf(session), doing, alone], () => [
+      number ? h("span", { className: "number" }, number) : null,
+      alone ? null : h("strong", {}, title),
+      h("span", { className: "doing" }, session.status === "idle" ? (alone ? "" : stateOf(session)[1]) : doing || stateOf(session)[1]),
+    ]);
+    this.caption.hidden = alone && !doing;
+    this.open.hidden = large;
+    this.open.href = `#/task/${this.task}/${session.id}`;
+    this.open.setAttribute("aria-label", `Show the browser of “${title}”`);
+    if (this.live) {
+      this.live.locked = !large || ["running", "queued"].includes(session.status);
+      this.live.quality = large ? 8 : 4;
+    } else this.picture.lastChild.textContent = note;
+  }
+
+  close() {
+    this.live?.close();
+    this.root.remove();
+  }
+}
+
+class TaskPage {
+  constructor(id) {
+    this.id = id;
+    this.tiles = new Map();
+    this.team = null;
+    this.wanted = "";
+    this.drafts = new Map();
+    $("windows").replaceChildren();
+    for (const slot of ["task-title", "task-state", "task-controls", "side-head", "asks"]) { $(slot).replaceChildren(); $(slot).key = null; }
+    this.lead = new Conversation(id, (team) => { if (team) this.team = team; this.render(); });
+    this.attach(this.lead);
+    this.watcher = new ResizeObserver(() => this.arrange());
+    this.watcher.observe($("windows"));
+    api("GET", `sessions/${id}`).catch(() => { if (page === this) location.hash = "#/tasks"; });
+  }
+
+  close() {
+    this.closed = true;
+    this.watcher.disconnect();
+    this.lead.close();
+    this.helper?.close();
+    for (const tile of this.tiles.values()) tile.close();
+  }
+
+  attach(conversation) {
+    $("log-slot").append(conversation.log);
+    $("cells-slot").append(conversation.cells);
+  }
+
+  focus(id) {
+    if (id === this.wanted) return;
+    this.drafts.set(this.wanted, $("message").value);
+    this.wanted = id;
+    $("message").value = this.drafts.get(id) || "";
+    this.pausing = false;
+    this.render();
+  }
+
+  /** The session whose conversation is shown. */
+  get shown() {
+    return this.team.helpers.find((helper) => helper.id === this.wanted) || this.team.task;
+  }
+
+  get conversation() { return this.helper || this.lead; }
+
+  /** The browsers to show: those that are open, or what they showed last. */
+  views() {
+    const { task, windows, helpers } = this.team;
+    const views = windows.map(({ browser, session }) => ({ key: browser, browser, session }));
+    const still = (session) => ({ key: `still-${session}`, session });
+    if (this.wanted && !views.some((view) => view.session === this.wanted)) views.unshift(still(this.wanted));
+    if (views.length) return views;
+    const past = helpers.filter((helper) => helper.browser || helper.outcome).slice(0, 16);
+    return past.length ? past.map((helper) => still(helper.id)) : [still(task.id)];
+  }
+
+  render() {
+    if (!this.team || this.closed) return;
+    const { task, helpers } = this.team, shown = this.shown;
+    if (shown.status !== "running") this.pausing = false;
+
+    // The conversation
+    const helper = shown === task ? "" : shown.id;
+    if ((this.helper?.id || "") !== helper) {
+      this.helper?.close();
+      this.helper = helper ? new Conversation(helper, () => this.render()) : null;
+      if (this.helper) this.attach(this.helper);
+    }
+    this.lead.show(!this.helper);
+
+    // The browsers
+    const views = this.views(), alone = views.length === 1 && !helpers.length;
+    const sessions = new Map([task, ...helpers].map((session) => [session.id, session]));
+    const large = alone ? views[0] : this.wanted && views.find((view) => view.session === this.wanted);
+    for (const [key, tile] of this.tiles) if (!views.some((view) => view.key === key)) { tile.close(); this.tiles.delete(key); }
+    for (const view of views) {
+      const session = sessions.get(view.session) || task;
+      const place = helpers.indexOf(session);
+      let tile = this.tiles.get(view.key);
+      if (!tile || (tile.place < 0 && place >= 0)) {
+        // In the order of the plan. It stays there when another part gets this browser.
+        tile ||= new Tile(view, session, this.id);
+        tile.place = place;
+        this.tiles.set(view.key, tile);
+        const next = [...this.tiles.values()].filter((other) => other.place > place).sort((a, b) => a.place - b.place)[0];
+        $("windows").insertBefore(tile.root, next ? next.root : null);
+      }
+      tile.update({
+        session, number: place + 1, title: session === task ? "Main agent" : session.title, large: view === large, alone,
+        note: { queued: "All browsers are in use. This starts as soon as one is free.", running: "The browser opens in a moment." }[session.status] || "This browser is closed. Your next message opens it again.",
+      });
+      if (!view.browser) tile.picture.classList.toggle("over", session.status === "idle");
+    }
+    $("windows").classList.toggle("focused", Boolean(large));
+    this.arrange();
+
+    this.renderBars(task, shown, views, Boolean(large));
+    this.renderComposer(task, shown);
+  }
+
+  /** Give the browsers as much room as there is. */
+  arrange() {
+    const grid = $("windows"), width = grid.clientWidth, height = grid.clientHeight, count = this.tiles.size;
+    if (!width) return;
+    const set = (name, value) => grid.style.setProperty(name, value);
+    if (!grid.classList.contains("focused")) {
+      const { best, size } = columns(count, width, height, SHAPE, CAPTION, GAP);
+      set("--columns", best);
+      set("--size", `${Math.max(120, Math.floor(size))}px`);
+      return;
+    }
+    const others = count - 1;
+    const small = others ? Math.min(168, Math.max(72, (width - GAP * (others - 1)) / others)) : 0;
+    const strip = others ? small / SHAPE + CAPTION + GAP : 0;
+    set("--columns", Math.max(1, others));
+    set("--small", `${Math.floor(small)}px`);
+    set("--size", `${Math.max(200, Math.floor(Math.min(width, (height - strip - CAPTION) * SHAPE)))}px`);
+  }
+
+  renderBars(task, shown, views, large) {
+    const { windows, helpers } = this.team;
+    keep($("task-title"), [task.title], () => task.title);
+    $("task-title").title = task.title;
+    const open = windows.length;
+    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large], () => [
+      this.pausing ? h("span", { className: "state live" }, "Finishing this step…") : stateChip(shown),
+      task.browsers > 1 && open && !large ? h("span", { className: "hint" }, `${open} of ${task.browsers} browsers open`) : null,
+    ]);
+
+    const own = views.find((view) => view.session === shown.id);
+    const live = own?.browser && large ? this.tiles.get(own.key).live : null;
+    const post = (action) => attempt(() => api("POST", `sessions/${shown.id}/${action}`));
+    keep($("task-controls"), [shown.id, shown.status, shown.started, shown.finished, this.pausing, Boolean(live), large, helpers.length], () => {
+      const working = shown.status === "running";
+      return [
+        shown.started ? clock(shown) : null,
+        live && !working && shown.status !== "queued" ? live.pasteButton() : null,
+        live && working ? h("button", { className: "outline", disabled: this.pausing, onclick: attempt(async () => {
+          this.pausing = true;
+          this.render();
+          await api("POST", `sessions/${shown.id}/pause`);
+        }) }, "Take over") : null,
+        shown.status === "paused" ? h("button", { className: "primary", onclick: post("resume") }, "Hand back") : null,
+        shown.status !== "idle" ? h("button", { className: "danger", onclick: post("stop") }, shown === task ? "Stop" : "Stop this part") : null,
+        large && helpers.length ? h("a", { className: "button outline", href: `#/task/${task.id}` }, "All browsers") : null,
+      ];
+    });
+
+    const place = helpers.indexOf(shown) + 1;
+    keep($("side-head"), [shown.id, shown.title], () => (place
+      ? [h("a", { className: "button quiet", href: `#/task/${task.id}` }, "Back"), h("span", { className: "number" }, place), h("h2", {}, shown.title)]
+      : h("h2", {}, "Conversation")));
+
+    // Helpers that wait for the user, so that nobody has to look for them.
+    const asking = shown === task ? helpers.filter((helper) => helper.pending) : [];
+    keep($("asks"), asking.map((helper) => [helper.id, helper.pending]), () => asking.map((helper) => h("a", { href: `#/task/${task.id}/${helper.id}` },
+      h("strong", {}, `${helper.title} needs you`), h("span", {}, plain(helper.pending.question) || "It wants to run some code."))));
+  }
+
+  renderComposer(task, shown) {
+    const over = shown !== task && shown.status === "idle";
+    $("composer").hidden = over;
+    $("part-over").hidden = !over;
+    $("part-over-link").href = `#/task/${task.id}`;
+    $("message").placeholder = shown.pending?.session === shown.id && shown.pending.kind === "ask" ? "Answer the agent"
+      : shown.status === "idle" ? "Ask for more, or for something else" : "Add something for the agent";
+    if (document.activeElement !== $("approve")) $("approve").checked = task.approve;
+    $("meter").textContent = this.conversation.meter.text;
+    $("meter").title = this.conversation.meter.title;
+  }
+}
+
+export function initTask() {
+  const tabs = [$("tab-watch"), $("tab-repl")];
+  const choose = (tab) => {
+    for (const one of tabs) {
+      one.setAttribute("aria-selected", one === tab);
+      one.tabIndex = one === tab ? 0 : -1;
+      $(one.getAttribute("aria-controls")).hidden = one !== tab;
+    }
+  };
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => choose(tab));
+    tab.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      const other = tabs[1 - tabs.indexOf(tab)];
+      choose(other);
+      other.focus();
+    });
+  }
+
+  const message = $("message"), fit = autosize(message);
+  const send = attempt(async () => {
+    const text = message.value.trim();
+    if (!text || !page) return;
+    await page.conversation.post("message", { text });
+    message.value = "";
+    fit();
+  });
+  $("composer").addEventListener("submit", (event) => { event.preventDefault(); send(); });
+  message.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+  });
+  $("approve").addEventListener("change", attempt(() => api("PATCH", `sessions/${page.id}`, { approve: $("approve").checked })));
+
+  const input = $("repl-input"), fitInput = autosize(input);
+  const run = attempt(async () => {
+    const code = input.value;
+    if (!code.trim() || !page) return;
+    input.value = "";
+    fitInput();
+    $("repl-run").disabled = true;
+    try { await page.conversation.post("run", { code }); }
+    catch (error) { input.value = code; fitInput(); throw error; }
+    finally { $("repl-run").disabled = false; }
+  });
+  $("repl-form").addEventListener("submit", (event) => { event.preventDefault(); run(); });
+  input.addEventListener("keydown", (event) => {
+    // Like a Python prompt: Enter runs a single line, and ends a block after an empty line.
+    if (event.key !== "Enter" || event.isComposing) return;
+    const lines = input.value.split("\n");
+    const block = lines.length > 1 || /[:\\([{,]\s*$/.test(input.value);
+    if (event.ctrlKey || event.metaKey || (!event.shiftKey && (!block || !lines.at(-1).trim()))) { event.preventDefault(); run(); }
+  });
+}

@@ -86,7 +86,12 @@ class Settings:
     @property
     def model(self) -> ModelConfig | None:
         """The model in use, with its key filled in from the environment if it has none."""
-        config = next((m for m in self.models if m.id == self.active), None)
+        return self.model_for("")
+
+    def model_for(self, id: str) -> ModelConfig | None:
+        """A certain model, or the one in use if there is no such model any more."""
+        wanted = {m.id: m for m in self.models}
+        config = wanted.get(id) or wanted.get(self.active)
         return self.with_key(config) if config else None
 
     @staticmethod

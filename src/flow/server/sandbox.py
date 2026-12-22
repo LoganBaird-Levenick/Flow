@@ -27,6 +27,13 @@ class CellResult:
     fresh: bool = False  # the REPL was started for this cell
 
 
+def _reason(response: httpx.Response) -> str:
+    try:
+        return response.json()["error"]
+    except (ValueError, KeyError, TypeError):
+        return response.text
+
+
 def _file_url(path: str) -> str:
     # HTTP clients resolve dot segments, which would lead out of /files/.
     if not all(part not in ("", ".", "..") for part in path.split("/")):
@@ -39,7 +46,7 @@ class Sandbox:
         self, control_dir: Path, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
         self.socket = control_dir / "sandbox.sock"
-        self.vnc_socket = control_dir / "vnc" / "vnc.sock"
+        self.control_dir = control_dir
         self.http = httpx.AsyncClient(
             base_url="http://sandbox",
             transport=transport or httpx.AsyncHTTPTransport(uds=str(self.socket)),
@@ -55,7 +62,7 @@ class Sandbox:
         except httpx.HTTPError as error:
             raise SandboxError(f"The sandbox is not reachable: {error}") from None
         if response.status_code >= 400:
-            raise SandboxError(response.text)
+            raise SandboxError(_reason(response))
         return response
 
     async def health(self) -> dict[str, Any] | None:
@@ -64,18 +71,40 @@ class Sandbox:
         except SandboxError:
             return None
 
+    # -- browsers -------------------------------------------------------------------------
+
+    async def create_browser(self, logins: bool = False) -> str:
+        response = await self.request("POST", "/browsers", json={"logins": logins}, timeout=90)
+        return response.json()["id"]
+
+    async def remove_browser(self, id: str) -> None:
+        await self.request("DELETE", f"/browsers/{quote(id, safe='')}")
+
+    async def screenshot(self, id: str) -> bytes:
+        path = f"/browsers/{quote(id, safe='')}/screenshot"
+        return (await self.request("GET", path, timeout=12)).content
+
+    def vnc_socket(self, id: str) -> Path:
+        return self.control_dir / "vnc" / id / "vnc.sock"
+
+    # -- REPLs ----------------------------------------------------------------------------
+
     async def execute(
         self,
         kernel: str,
         code: str,
         *,
+        browser: str = "main",
         timeout: float = 120,
         limit: int = 12_000,
         observe: bool = True,
         on_output: Callable[[str], Awaitable[None]] | None = None,
     ) -> CellResult:
         """Run a cell. Cancelling the call interrupts the cell."""
-        body = {"code": code, "timeout": timeout, "limit": limit, "observe": observe}
+        body = {
+            "code": code, "browser": browser, "timeout": timeout, "limit": limit,
+            "observe": observe,
+        }  # fmt: skip
         result = CellResult()
         parts: list[str] = []
         try:
@@ -84,7 +113,7 @@ class Sandbox:
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise SandboxError(response.text)
+                    raise SandboxError(_reason(response))
                 async for line in response.aiter_lines():
                     if not line:
                         continue

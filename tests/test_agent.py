@@ -6,12 +6,14 @@ import asyncio
 import contextlib
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx2 as httpx
 import pytest
 import uvicorn
 
 from flow.sandbox.daemon import Api
+from flow.sandbox.desktop import BrowserError
 from flow.sandbox.kernels import KernelConfig, KernelPool
 from flow.server.app import COOKIE, Server
 from flow.server.config import Settings
@@ -72,13 +74,64 @@ class Script:
         yield reply
 
 
+class FakeBrowsers:
+    """Stands in for the real ones: it counts, and nothing appears on any screen."""
+
+    sandboxed = True
+
+    def __init__(self, workspace: Path) -> None:
+        self.maximum = 4
+        self.workspace = workspace
+        self.browsers = {}
+        self.log: list[str] = []
+        self._add("main")
+
+    def _add(self, id: str) -> SimpleNamespace:
+        # Port 1: nobody answers there, so the page state is an error message.
+        config = KernelConfig(self.workspace, cdp_url="http://127.0.0.1:1", env={"WHERE": id})
+        browser = self.browsers[id] = SimpleNamespace(id=id, kernel_config=config)
+        browser.describe = lambda: {"id": id}
+        browser.version = browser.screenshot = self._nothing
+        return browser
+
+    async def _nothing(self) -> bytes:
+        return b"jpeg"
+
+    def get(self, id: str) -> SimpleNamespace:
+        if id not in self.browsers:
+            raise BrowserError("This browser is closed.")
+        return self.browsers[id]
+
+    async def create(self, logins: bool) -> SimpleNamespace:
+        if len(self.browsers) >= self.maximum:
+            raise BrowserError("full")
+        id = f"b{len(self.log)}"
+        self.log.append(f"open {id}{' with logins' if logins else ''}")
+        return self._add(id)
+
+    async def remove(self, id: str) -> None:
+        self.log.append(f"close {id}")
+        await asyncio.sleep(0.05)  # until it is closed, it takes up room
+        del self.browsers[id]
+
+
 @pytest.fixture
-async def sandbox(workspace):
+async def browsers(workspace):
+    fake = FakeBrowsers(workspace)
+    # version() ends up in JSON
+    fake.browsers["main"].version = lambda: asyncio.sleep(0, "Chrome/1")
+    return fake
+
+
+@pytest.fixture
+async def sandbox(workspace, browsers):
     pool = KernelPool(KernelConfig(workspace=workspace, cdp_url="http://127.0.0.1:1"))
     with tempfile.TemporaryDirectory() as folder:  # socket paths must be short
         control = Path(folder)
         config = uvicorn.Config(
-            Api(pool, workspace).app(), uds=str(control / "sandbox.sock"), log_level="error"
+            Api(pool, workspace, browsers).app(),
+            uds=str(control / "sandbox.sock"),
+            log_level="error",
         )
         server = uvicorn.Server(config)
         server.capture_signals = contextlib.nullcontext
@@ -353,14 +406,6 @@ async def test_the_user_can_use_the_repl(flow):
     await flow.post("message", text="look")
     await flow.finish()
     assert "The user ran this in the REPL:\nshared + 1" in flow.model.seen[0][-1].text
-
-
-async def test_one_task_at_a_time(flow):
-    await flow.begin("first", ask("?"))
-    await flow.until("waiting")
-    other = (await flow.http.post("/api/sessions", json={})).json()["id"]
-    response = await flow.http.post(f"/api/sessions/{other}/message", json={"text": "second"})
-    assert response.status_code == 409 and "first" in response.json()["error"]
 
 
 async def test_files(flow, workspace):

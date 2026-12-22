@@ -1,4 +1,4 @@
-// The dialog for adding and choosing models.
+// The page for adding and choosing models.
 import { $, api, attempt, h } from "./dom.js";
 
 const LOCAL = "http://host.docker.internal";
@@ -18,32 +18,38 @@ const PRESETS = [
   { name: "Other OpenAI-compatible server", provider: "openai", base_url: `${LOCAL}:8000/v1`, key: true },
 ];
 
-let state = { active: "", models: [] };
+let state = { active: "", models: [], sandbox: null };
 let changed = () => {};
 
-export function initSettings(onchange) {
-  changed = onchange;
-  const dialog = $("settings");
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-}
+export function initModels(onchange) { changed = onchange; }
 
 function update(data) {
-  state = data;
+  state = { ...state, ...data };
   changed(data);
 }
 
-export function openSettings(data) {
-  state = data;
+export function showModels(data) {
+  state = { ...state, ...data };
   showList();
-  if (!$("settings").open) $("settings").showModal();
 }
 
 function render(title, ...body) {
-  $("settings").replaceChildren(
-    h("div", { className: "dialog-head" },
-      h("h2", { id: "settings-title" }, title),
-      h("button", { className: "quiet", onclick: () => $("settings").close() }, "Close")),
-    h("div", { className: "dialog-body" }, body));
+  $("models").replaceChildren(h("header", { className: "page-head" }, h("h1", { id: "models-title" }, title)), ...body.flat().filter(Boolean));
+}
+
+/** What this installation consists of. */
+function machine() {
+  const { sandbox } = state;
+  if (!sandbox) return h("p", { className: "problem" }, "The sandbox is not running. See ./flow logs.");
+  const on = (value) => (value === "on" ? "On" : "Off");
+  const facts = [
+    ["Browser", sandbox.chrome.replace("Chrome/", "Chromium ")],
+    ["Browsers at the same time", `Up to ${sandbox.max_browsers}`, "Depends on the memory of the sandbox. Set FLOW_SANDBOX_MEMORY or FLOW_MAX_BROWSERS to change it."],
+    ["Browser's own sandbox", sandbox.chrome_sandbox ? "On" : "Not available", sandbox.chrome_sandbox ? "" : "This host does not allow it, so only the container separates web pages from the system. See docs/security.md."],
+    ["Your local network", sandbox.firewall === "on" ? "Out of reach for browsers and Python" : "Reachable"],
+    ["Internet access of Python", on(sandbox.repl_network)],
+  ];
+  return h("dl", { className: "facts-list" }, facts.map(([name, value, hint]) => h("div", {}, h("dt", {}, name), h("dd", {}, value, hint ? h("small", {}, hint) : null))));
 }
 
 function where(model) {
@@ -54,7 +60,7 @@ function where(model) {
 function showList() {
   const found = h("div", {}, h("p", { className: "hint" }, "Looking for model servers on this machine…"));
   render("Models",
-    h("div", {},
+    h("section", {},
       state.models.length ? null : h("p", {}, "Flow works with any model. Choose one that runs on this machine, or one from a cloud provider."),
       state.models.map((model) => h("div", { className: "model" },
         h("label", {},
@@ -62,7 +68,8 @@ function showList() {
           h("span", {}, model.label, h("small", {}, `${where(model)}${model.id === "environment" ? ", set by the environment" : ""}`))),
         model.id === "environment" ? null : h("button", { className: "quiet", onclick: () => showForm(model) }, "Edit"))),
       h("button", { className: state.models.length ? "outline" : "primary", onclick: () => showForm({}) }, "Add a model")),
-    h("div", {}, h("h3", {}, "Running on this machine"), found));
+    h("section", {}, h("h2", {}, "Found on this computer"), found),
+    h("section", {}, h("h2", {}, "This installation"), machine()));
   api("GET", "models/discover").then((servers) => {
     found.replaceChildren(...(servers.length ? servers.map((server) => h("div", { className: "model" },
       h("span", {}, server.name, h("small", {}, server.models.length ? `${server.models.length} model${server.models.length > 1 ? "s" : ""}: ${server.models.slice(0, 4).join(", ")}${server.models.length > 4 ? "…" : ""}` : "no models installed yet")),
@@ -91,6 +98,7 @@ function showForm(model) {
   const tools = choice(model.tools === "auto" ? "" : model.tools, { "": "Automatic", native: "Native tool calls", text: "Plain text (works with every model)" });
   const effort = h("input", { value: model.effort || "", placeholder: "Default", list: "efforts" });
   const status = h("p", { className: "hint", role: "status" });
+  const done = h("a", { className: "button outline", href: "#/", hidden: true }, "Start a task");
   const provider = () => PRESETS[preset.value].provider;
 
   function apply(p) {
@@ -133,7 +141,7 @@ function showForm(model) {
       update(await api("POST", `models/${data.id}/activate`));
       status.className = "success";
       status.textContent = `Ready: ${can.context_window.toLocaleString()} tokens of context, ${can.vision ? "sees images" : "text only"}, ${can.tools ? "native tool calls" : "plain-text tool use"}.`;
-      setTimeout(() => { if (status.isConnected) $("settings").close(); }, 1600);
+      done.hidden = false;
     } catch (error) {
       status.className = "problem";
       status.textContent = error.message;
@@ -153,7 +161,7 @@ function showForm(model) {
         field("Reasoning effort", effort),
         field("Can see images", vision),
         field("Tool use", tools))),
-    h("div", { className: "wide" }, status),
+    h("div", { className: "wide row" }, status, done),
     h("div", { className: "wide row" },
       h("button", { className: "primary" }, "Save and use"),
       h("button", { type: "button", className: "quiet", onclick: showList }, "Back"),

@@ -1,7 +1,8 @@
 """Tool use for models that have no tool calling.
 
-The model writes ordinary Markdown: a ```python block is a call of the python tool. This
-works with practically every chat model, since all of them know that format.
+The model writes ordinary Markdown: a ```python block is a call of the python tool, and the
+sections of a ```delegate block are the parts of a delegated task. This works with practically
+every chat model, since all of them know that format.
 """
 
 from __future__ import annotations
@@ -34,8 +35,20 @@ Reply without any fenced python or ask_user block only when the task is finished
 your final answer.
 """
 
+DELEGATE = """
+To have helpers do parts of the task at the same time, use a block of this form. Each heading \
+starts a part:
+
+```delegate
+# Price of product A
+Find the current price of product A on example.com. Report the price and the URL.
+# Price of product B
+Find the current price of product B on example.com. Report the price and the URL.
+```
+"""
+
 BLOCK = re.compile(
-    r"^[ \t]*```[ \t]*(python|py|ask_user)[^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.M | re.S
+    r"^[ \t]*```[ \t]*(python|py|ask_user|delegate)[^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.M | re.S
 )
 THINK = re.compile(r"\A\s*<think(?:ing)?>(.*?)(?:</think(?:ing)?>|\Z)", re.S)
 
@@ -58,6 +71,8 @@ class TextTools:
     ) -> AsyncIterator[Delta | Reply]:
         if tools:
             system += INSTRUCTIONS
+            if any(tool.name == "delegate" for tool in tools):
+                system += DELEGATE
         async for event in self.inner.stream(system, [_to_text(m) for m in messages], []):
             if isinstance(event, Reply) and tools:
                 event = parse(event)
@@ -71,10 +86,17 @@ def _to_text(message: Message) -> Message:
     if message.role == "assistant":
         text = message.text
         for call in message.tool_calls:
-            language, key = (
-                ("ask_user", "question") if call.name == "ask_user" else ("python", "code")
-            )
-            block = f"```{language}\n{call.arguments.get(key, '')}\n```"
+            match call.name:
+                case "ask_user":
+                    body = call.arguments.get("question", "")
+                case "delegate":
+                    parts = call.arguments.get("parts")
+                    parts = [p for p in parts if isinstance(p, dict)] if parts else []
+                    body = "\n".join(f"# {p.get('title', '')}\n{p.get('task', '')}" for p in parts)
+                case _:
+                    body = call.arguments.get("code", "")
+            language = call.name if call.name in ("ask_user", "delegate") else "python"
+            block = f"```{language}\n{body}\n```"
             text = f"{text}\n\n{block}" if text else block
         return Message("assistant", text=text)
     return message
@@ -90,10 +112,16 @@ def parse(reply: Reply) -> Reply:
         message = Message("assistant", text=text)
         return replace(reply, message=message, thinking=thinking)
     body = match[2].strip("\n")
+    id = f"call_{uuid.uuid4().hex[:12]}"
     if match[1] == "ask_user":
-        call = ToolCall(f"call_{uuid.uuid4().hex[:12]}", "ask_user", {"question": body.strip()})
+        call = ToolCall(id, "ask_user", {"question": body.strip()})
+    elif match[1] == "delegate":
+        sections = re.split(r"^#+[ \t]*(.*)$", body, flags=re.M)[1:]
+        pairs = zip(sections[::2], sections[1::2], strict=False)
+        parts = [{"title": title.strip(), "task": task.strip()} for title, task in pairs]
+        call = ToolCall(id, "delegate", {"parts": parts})
     else:
-        call = ToolCall(f"call_{uuid.uuid4().hex[:12]}", "python", {"code": body})
+        call = ToolCall(id, "python", {"code": body})
     # Whatever follows the block is usually an imagined result, so it is dropped.
     message = Message("assistant", text=text[: match.start()].strip(), tool_calls=(call,))
     return replace(

@@ -6,66 +6,140 @@
   <meta name="color-scheme" content="light dark">
   <title>Flow</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-  <main class="stage">
-    <header class="bar">
-      <a class="brand" href="/" aria-label="Flow">
-        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 19c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 26c5 0 5-5 10-5s5 5 10 5 4-2 6-3"/></svg>
-        flow
-      </a>
-      <nav class="tabs" role="tablist" aria-label="Views">
-        <button role="tab" id="tab-browser" aria-controls="view-browser" aria-selected="true">Browser</button>
-        <button role="tab" id="tab-repl" aria-controls="view-repl" aria-selected="false">REPL</button>
-        <button role="tab" id="tab-files" aria-controls="view-files" aria-selected="false">Files</button>
-      </nav>
-      <div class="controls" id="controls"></div>
-    </header>
-    <section class="view" id="view-browser" role="tabpanel" aria-labelledby="tab-browser">
-      <div class="screen" id="screen"></div>
-      <p class="screen-note" id="screen-note" hidden></p>
+  <nav class="rail" aria-label="Flow">
+    <a class="brand" href="#/" aria-label="Flow, start page">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 19c5 0 5-5 10-5s5 5 10 5 4-2 6-3M3 26c5 0 5-5 10-5s5 5 10 5 4-2 6-3"/></svg>
+    </a>
+    <a href="#/" data-page="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New
+    </a>
+    <a href="#/tasks" data-page="tasks">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Tasks
+      <span class="count" id="count" hidden></span>
+    </a>
+    <a href="#/browser" data-page="browser">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9.5h18M6.5 7.3h.01"/></svg>Browser
+    </a>
+    <a href="#/files" data-page="files">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6.5A1.5 1.5 0 0 1 5.5 5H10l2 2.5h6.5A1.5 1.5 0 0 1 20 9v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18Z"/></svg>Files
+    </a>
+    <a href="#/models" data-page="models" class="last">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h8M16 8h4M4 16h4M12 16h8"/><circle cx="14" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg>Models
+    </a>
+  </nav>
+
+  <main>
+    <section class="page home" id="page-home" aria-labelledby="home-title" hidden>
+      <div class="column">
+        <h1 id="home-title">What should Flow do?</h1>
+        <p class="lead">It works in real browsers on this computer. Watch it, or step in at any time.</p>
+        <form class="ask" id="ask">
+          <textarea id="task" rows="3" aria-label="Task" placeholder="Describe a task: look something up, compare, collect, fill in, book…"></textarea>
+          <ul class="attached" id="attached" aria-label="Attached files" hidden></ul>
+          <div class="options">
+            <button type="button" class="icon" id="attach" title="Attach files" aria-label="Attach files">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 11.5-7.3 7.3a4.5 4.5 0 0 1-6.4-6.4l7.8-7.8a3 3 0 0 1 4.3 4.3l-7.7 7.7a1.5 1.5 0 0 1-2.2-2.2l7-6.9"/></svg>
+            </button>
+            <input type="file" id="attach-input" multiple hidden>
+            <label class="pill"><span class="sr">Model</span><select id="model"></select></label>
+            <label class="pill"><span class="sr">Logins</span>
+              <select id="logins" title="The logins of your browser. Other tasks and sites do not see them.">
+                <option value="yes">With my logins</option>
+                <option value="">Without logins</option>
+              </select>
+            </label>
+            <label class="pill check" title="Every piece of code waits for your approval before it runs"><input type="checkbox" id="ask-first">Approve each step</label>
+            <button class="primary start" id="start">Start</button>
+          </div>
+          <fieldset class="fleet">
+            <legend class="sr">Number of browsers</legend>
+            <output id="fleet-count"></output>
+            <div class="panes" id="panes"></div>
+            <span class="hint" id="fleet-hint"></span>
+          </fieldset>
+        </form>
+        <p class="notice error" id="no-model" hidden>Flow needs a model first. It can be one on this computer, such as with Ollama or LM Studio, or one from a cloud provider. <a href="#/models">Set up a model</a></p>
+        <div class="ideas" id="ideas" role="group" aria-label="Examples"></div>
+      </div>
+      <section class="shelf" id="now" aria-labelledby="now-title" hidden>
+        <h2 id="now-title">Working now</h2>
+        <div class="cards" id="now-list"></div>
+      </section>
+      <section class="shelf" id="recent" aria-labelledby="recent-title" hidden>
+        <h2 id="recent-title">Recent</h2><a href="#/tasks">All tasks</a>
+        <div class="cards" id="recent-list"></div>
+      </section>
     </section>
-    <section class="view" id="view-repl" role="tabpanel" aria-labelledby="tab-repl" hidden>
-      <div class="cells" id="cells"></div>
-      <form class="prompt" id="repl-form">
-        <label for="repl-input" aria-label="Python code">&gt;&gt;&gt;</label>
-        <textarea id="repl-input" rows="1" spellcheck="false" autocapitalize="off" placeholder="Run Python in the agent's session"></textarea>
-        <button class="quiet" id="repl-run">Run</button>
-      </form>
+
+    <section class="page" id="page-tasks" aria-labelledby="tasks-title" hidden>
+      <header class="page-head">
+        <h1 id="tasks-title">Tasks</h1>
+        <input type="search" id="search" placeholder="Search tasks and answers" aria-label="Search tasks">
+      </header>
+      <div class="list" id="task-list"></div>
     </section>
-    <section class="view" id="view-files" role="tabpanel" aria-labelledby="tab-files" hidden>
+
+    <section class="page full" id="page-browser" aria-labelledby="browser-title" hidden>
+      <header class="bar">
+        <h1 id="browser-title">Your browser</h1>
+        <span class="hint" id="browser-hint"></span>
+        <div class="controls" id="browser-controls"></div>
+      </header>
+      <div class="desk" id="browser-desk"></div>
+    </section>
+
+    <section class="page" id="page-files" aria-labelledby="files-title" hidden>
+      <header class="page-head"><h1 id="files-title">Files</h1><div id="files-tools"></div></header>
       <div class="files" id="files"></div>
+    </section>
+
+    <section class="page" id="page-models" aria-labelledby="models-title" hidden>
+      <div class="column" id="models"></div>
+    </section>
+
+    <section class="page full task" id="page-task" aria-labelledby="task-title" hidden>
+      <div class="stage">
+        <header class="bar">
+          <h1 id="task-title"></h1>
+          <div class="states" id="task-state"></div>
+          <div class="controls" id="task-controls"></div>
+          <div class="tabs" role="tablist" aria-label="Views">
+            <button role="tab" id="tab-watch" aria-controls="watch" aria-selected="true">Live</button>
+            <button role="tab" id="tab-repl" aria-controls="repl" aria-selected="false" tabindex="-1">Python</button>
+          </div>
+        </header>
+        <div class="desk" id="watch" role="tabpanel" aria-labelledby="tab-watch"><div class="windows" id="windows"></div></div>
+        <div class="repl" id="repl" role="tabpanel" aria-labelledby="tab-repl" hidden>
+          <div class="slot" id="cells-slot"></div>
+          <form class="prompt" id="repl-form">
+            <label for="repl-input" aria-label="Python code">&gt;&gt;&gt;</label>
+            <textarea id="repl-input" rows="1" spellcheck="false" autocapitalize="off" placeholder="Run Python in the agent's session"></textarea>
+            <button class="quiet" id="repl-run">Run</button>
+          </form>
+        </div>
+      </div>
+      <aside class="side" aria-label="Conversation">
+        <header class="bar" id="side-head"></header>
+        <div class="slot" id="log-slot"></div>
+        <div class="asks" id="asks"></div>
+        <p class="part-over" id="part-over" hidden>This part is finished. <a id="part-over-link" href="#/">Continue in the main conversation</a></p>
+        <form class="composer" id="composer">
+          <textarea id="message" rows="1" aria-label="Message"></textarea>
+          <div class="composer-row">
+            <label class="check" title="Every piece of code waits for your approval before it runs"><input type="checkbox" id="approve">Approve each step</label>
+            <span class="meter" id="meter"></span>
+            <button class="primary" id="send">Send</button>
+          </div>
+        </form>
+      </aside>
     </section>
   </main>
 
-  <aside class="side" aria-label="Conversation">
-    <header class="bar">
-      <button class="quiet title" id="history-button" aria-haspopup="menu" aria-expanded="false">New task</button>
-      <button class="icon" id="new-button" title="New task" aria-label="New task">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
-      </button>
-      <button class="icon" id="settings-button" title="Models" aria-label="Models">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg>
-      </button>
-      <div class="menu" id="history" role="menu" hidden></div>
-    </header>
-    <div class="log" id="log" aria-live="polite"></div>
-    <form class="composer" id="composer">
-      <textarea id="message" rows="1" placeholder="What should I do in the browser?" aria-label="Message"></textarea>
-      <div class="composer-row">
-        <label class="check" title="Every piece of code waits for your approval before it runs">
-          <input type="checkbox" id="approve"> Approve each step
-        </label>
-        <span class="meter" id="meter"></span>
-        <button class="primary" id="send">Send</button>
-        <button class="danger" id="stop" type="button" hidden>Stop</button>
-      </div>
-    </form>
-  </aside>
-
-  <dialog id="settings" aria-labelledby="settings-title"></dialog>
   <div class="toasts" id="toasts" role="status"></div>
 </body>
 </html>

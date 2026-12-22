@@ -32,12 +32,21 @@ class Pending:
 
 @dataclass
 class Session:
+    """A conversation with one agent. A task is a session, and so is each of its helpers."""
+
     folder: Path
     id: str
     title: str = ""
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
     approve: bool = False  # ask before every cell
+    browsers: int = 1  # how many it may use at the same time
+    logins: bool = True  # whether they know the user's logins
+    model: str = ""  # the id of a model, if not the one in use
+    parent: str = ""  # for a helper: the task it belongs to
+    outcome: str = ""  # of the last run: done | failed | stopped
+    started: float = 0  # the last run
+    finished: float = 0
     user_messages: list[str] = field(default_factory=list)
     history: list[Message] = field(default_factory=list)
     variables: list[str] = field(default_factory=list)  # what the REPL holds
@@ -45,7 +54,13 @@ class Session:
     events: list[dict[str, Any]] = field(default_factory=list)
 
     # Not saved.
-    status: str = "idle"  # idle | running | waiting | paused
+    status: str = "idle"  # idle | queued | running | waiting | paused
+    browser: str = ""  # where it works, or worked last
+    step: str = ""  # what it is doing, in a few words
+    trouble: str = ""  # why the last run failed
+    lead: Session | None = None
+    helpers: list[Session] = field(default_factory=list)
+    windows: list[dict[str, str]] = field(default_factory=list)  # the browsers it holds
     task: asyncio.Task[None] | None = None
     pending: Pending | None = None
     inbox: list[str] = field(default_factory=list)  # messages sent while the agent works
@@ -65,9 +80,13 @@ class Session:
         """Record an event and send it to everyone who is watching."""
         event = {"seq": len(self.events) + 1, "time": time.time(), "type": type, **data}
         self.events.append(event)
+        if type == "code":
+            self.step = headline(data["code"])
         with (self.folder / "events.jsonl").open("a") as log:
             log.write(json.dumps(event) + "\n")
         self._publish(event)
+        if type in ("code", "ask", "approval"):
+            self.publish_team()
         return event
 
     def stream(self, kind: str, text: str) -> None:
@@ -77,6 +96,40 @@ class Session:
     def set_status(self, status: str) -> None:
         self.status = status
         self._publish({"type": "status", "status": status})
+        self.publish_team()
+
+    def begin(self) -> None:
+        self.outcome = self.trouble = self.step = ""
+        self.started, self.finished = time.time(), 0
+        self.set_status("running")
+
+    def end(self, outcome: str, trouble: str = "") -> None:
+        self.outcome, self.trouble = outcome, trouble
+        self.finished = time.time()
+        self.save()
+        self.set_status("idle")
+
+    @property
+    def conclusion(self) -> str:
+        """The last final answer."""
+        final = (e["text"] for e in reversed(self.events) if e["type"] == "reply" and e["final"])
+        return next(final, "")
+
+    # -- the team -------------------------------------------------------------------------
+
+    def team(self) -> dict[str, Any]:
+        """The state of all browsers and helpers, for those who watch the task."""
+        return {
+            "type": "team",
+            "task": self.summary(),
+            "windows": self.windows,
+            "helpers": [helper.summary() for helper in self.helpers],
+        }
+
+    def publish_team(self) -> None:
+        task = self.lead or self
+        if task.subscribers:
+            task._publish(task.team())
 
     def _publish(self, event: dict[str, Any]) -> None:
         for queue in self.subscribers:
@@ -90,6 +143,7 @@ class Session:
             for event in self.events[after:]:
                 yield event
             yield {"type": "status", "status": self.status}
+            yield self.team()
             while True:
                 try:
                     yield await asyncio.wait_for(queue.get(), 20)
@@ -132,14 +186,42 @@ class Session:
         path.write_bytes(base64.b64decode(data))
         return Image(str(path), mime), name
 
+    def save_photo(self, jpeg: bytes) -> None:
+        """What its browser looked like at the end."""
+        (self.folder / "photo.jpg").write_bytes(jpeg)
+
+    def photo(self) -> bytes | None:
+        with contextlib.suppress(FileNotFoundError):
+            return (self.folder / "photo.jpg").read_bytes()
+        return None
+
+    def photos(self) -> list[str]:
+        """The sessions whose pictures stand for this task in a list."""
+        shown = [window["session"] for window in self.windows]
+        shown = shown or [h.id for h in self.helpers if (h.folder / "photo.jpg").exists()]
+        return (shown or [self.id])[:4]
+
     def summary(self) -> dict[str, Any]:
+        answer = self.conclusion
         return {
             "id": self.id,
             "title": self.title or "New task",
             "created": self.created,
             "updated": self.updated,
             "approve": self.approve,
+            "browsers": self.browsers,
+            "logins": self.logins,
+            "model": self.model,
+            "parent": self.parent,
             "status": self.status,
+            "outcome": self.outcome,
+            "trouble": self.trouble,
+            "started": self.started,
+            "finished": self.finished,
+            "step": self.step,
+            "browser": self.browser,
+            "pending": _pending(self),
+            "answer": answer if len(answer) <= 280 else answer[:279] + "…",
         }
 
     def save(self) -> None:
@@ -151,6 +233,13 @@ class Session:
                 "created": self.created,
                 "updated": self.updated,
                 "approve": self.approve,
+                "browsers": self.browsers,
+                "logins": self.logins,
+                "model": self.model,
+                "parent": self.parent,
+                "outcome": self.outcome,
+                "started": self.started,
+                "finished": self.finished,
                 "user_messages": self.user_messages,
                 "variables": self.variables,
                 "notes": self.notes,
@@ -170,6 +259,29 @@ class Session:
         return cls(folder=folder, id=folder.name, events=events, **data)
 
 
+def headline(code: str) -> str:
+    """The first line of a cell that says something."""
+    lines = [line.strip() for line in code.splitlines() if line.strip()]
+    telling = [line for line in lines if not line.startswith(("import ", "from "))]
+    return (telling or lines or [""])[0].lstrip("# ")[:160]
+
+
+def _pending(session: Session) -> dict[str, Any] | None:
+    """What the user has to answer, wherever in the task it comes up."""
+    for one in (session, *session.helpers):
+        if one.pending:
+            last = {e["type"]: e for e in one.events[-20:]}
+            asks = one.pending.kind == "ask"
+            return {
+                "kind": one.pending.kind,
+                "id": one.pending.id,
+                "session": one.id,
+                "question": last["ask"]["question"] if asks and "ask" in last else "",
+                "code": last["code"]["code"] if not asks and "code" in last else "",
+            }
+    return None
+
+
 def _write(path: Path, data: Any) -> None:
     partial = path.with_suffix(".part")
     partial.write_text(json.dumps(data))
@@ -185,22 +297,47 @@ class SessionStore:
             if ID.match(folder.name):
                 with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
                     self.sessions[folder.name] = Session.load(folder)
+        for session in sorted(self.sessions.values(), key=lambda s: s.created):
+            if session.parent and (lead := self.sessions.get(session.parent)):
+                session.lead = lead
+                lead.helpers.append(session)
 
-    def create(self, approve: bool = False) -> Session:
+    def create(self, **options: Any) -> Session:
         id = uuid.uuid4().hex[:16]
         folder = self.root / id
         folder.mkdir()
-        session = self.sessions[id] = Session(folder=folder, id=id, approve=approve)
+        session = self.sessions[id] = Session(folder=folder, id=id, **options)
         session.save()
         return session
+
+    def create_helper(self, lead: Session, title: str) -> Session:
+        helper = self.create(
+            title=title, approve=lead.approve, logins=lead.logins, model=lead.model,
+            parent=lead.id,
+        )  # fmt: skip
+        helper.lead = lead
+        lead.helpers.append(helper)
+        return helper
 
     def get(self, id: str) -> Session | None:
         return self.sessions.get(id)
 
     def delete(self, id: str) -> None:
         session = self.sessions.pop(id)
+        for helper in session.helpers:
+            self.delete(helper.id)
         shutil.rmtree(session.folder, ignore_errors=True)
 
     def list(self) -> list[dict[str, Any]]:
-        ordered = sorted(self.sessions.values(), key=lambda s: s.updated, reverse=True)
-        return [session.summary() for session in ordered]
+        """All tasks, latest first."""
+        tasks = [s for s in self.sessions.values() if not s.parent]
+        tasks.sort(key=lambda s: s.updated, reverse=True)
+        return [
+            {
+                **s.summary(),
+                "parts": len(s.helpers),
+                "parts_done": sum(helper.outcome != "" for helper in s.helpers),
+                "photos": s.photos(),
+            }
+            for s in tasks
+        ]

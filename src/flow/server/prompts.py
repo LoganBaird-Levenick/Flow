@@ -67,6 +67,28 @@ or a verification code, call ask_user and let the user do it in the browser wind
 When the task is done, reply with the answer in plain text or markdown and do not run more code. \
 Give links to the sources of facts you found."""
 
+TEAM = """
+
+# Your team
+
+The user gave you several browsers. With the `delegate` tool, helpers do parts of the task at \
+the same time, each in a browser and a REPL of its own. Use it whenever the task has parts that \
+do not depend on each other: one per product, site, person, page or question.
+
+- Delegate early, before you do the work yourself. Only if you do not know the parts yet, for \
+example because they are the entries of a list on some page, look that up first.
+- A helper knows nothing but the text you give it. Say exactly what to find out, on which site \
+if that matters, and which facts to report in which form, the same for all parts.
+- There can be more parts than browsers. The rest waits for its turn.
+- Helpers share the files in /workspace with you, but no variables.
+- When the reports are back, check them, close gaps, and put the result together: compare, \
+calculate, write files. Do not repeat what the helpers have done."""
+
+TEAM_NOTE = (
+    "You have {n} browsers. If the task can be split into parts, call `delegate` now, "
+    "before anything else.\n"
+)
+
 PYTHON = Tool(
     name="python",
     description=(
@@ -103,7 +125,41 @@ ASK_USER = Tool(
     },
 )
 
+DELEGATE = Tool(
+    name="delegate",
+    description=(
+        "Have helpers do parts of the task at the same time, each in a browser of its own. "
+        "Waits until all parts are done and returns their reports."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "parts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Two to six words"},
+                        "task": {
+                            "type": "string",
+                            "description": "Complete instructions for this part",
+                        },
+                    },
+                    "required": ["title", "task"],
+                },
+            },
+        },
+        "required": ["parts"],
+    },
+)
+
 TOOLS = [PYTHON, ASK_USER]
+
+
+def for_agent(leads: bool) -> tuple[str, list[Tool]]:
+    """The system prompt and the tools of an agent that leads a team, or of any other."""
+    return (SYSTEM + TEAM, [DELEGATE, *TOOLS]) if leads else (SYSTEM, TOOLS)
+
 
 SUMMARIZE = """\
 The conversation is getting too long for your context window. It will be replaced by a summary \

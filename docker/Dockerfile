@@ -66,15 +66,21 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --inexact --extra sandbox --no-editable
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/flow-sandbox
 
-# browser: the display and Chrome. agent: the REPL. They share files through `workspace`.
+# browser: a display and Chrome. agent: the REPLs. They share files through `workspace`. There
+# is a pair for every browser, so that an agent cannot get at the logins in another one.
 # flow: the server's group. It may open the control sockets, and nobody else may.
 RUN groupadd --gid 10001 flow \
     && groupadd --gid 1100 workspace \
     && useradd --uid 1001 --groups workspace --no-create-home --home-dir /data/profile browser \
-    && useradd --uid 1002 --groups workspace --no-create-home --home-dir /workspace/.home agent
+    && useradd --uid 1002 --groups workspace --no-create-home --home-dir /data/browsers/main/home agent \
+    && for n in $(seq 15); do \
+        useradd --uid $((1200 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/profile" "browser$n" \
+        && useradd --uid $((1300 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "agent$n" \
+        || exit 1; \
+    done
 ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies
 WORKDIR /
-VOLUME /data/profile /workspace
+VOLUME /data/profile /data/browsers /workspace
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=1s CMD \
     ["python", "-Im", "flow.sandbox.health"]
 ENTRYPOINT ["tini", "--", "flow-sandbox"]

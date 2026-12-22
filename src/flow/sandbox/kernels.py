@@ -19,13 +19,15 @@ from typing import Any
 
 START_TIMEOUT_S = 30
 INTERRUPT_GRACE_S = 4
-MAX_KERNELS = 3
+MAX_KERNELS = 24  # memory is the limit that counts: closing a browser closes its REPLs
+MAX_KERNELS_PER_BROWSER = 3
 EVENT_LINE_LIMIT = 32 * 1024 * 1024  # images travel as one line of base64
 
 
 @dataclass(frozen=True)
 class KernelConfig:
     workspace: Path
+    home: Path | None = None  # None: inside the workspace
     cdp_url: str = "http://127.0.0.1:9222"
     uid: int | None = None  # None: run as the current user (development and tests)
     gid: int | None = None
@@ -35,7 +37,7 @@ class KernelConfig:
 
     def environment(self) -> dict[str, str]:
         """A fresh environment: nothing of the daemon's own leaks into agent code."""
-        home = self.workspace / ".home"
+        home = self.home or self.workspace / ".home"
         return {
             "PATH": f"{home}/.local/bin:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": str(home),
@@ -291,31 +293,32 @@ class KernelPool:
         self.kernels: OrderedDict[str, Kernel] = OrderedDict()
         self._starting = asyncio.Lock()
 
-    async def _get(self, name: str) -> tuple[Kernel, bool]:
+    async def _get(self, name: str, config: KernelConfig) -> tuple[Kernel, bool]:
         """The kernel for a session, and whether it had to be started."""
         async with self._starting:
             kernel = self.kernels.get(name)
-            if kernel is not None and kernel.alive:
+            if kernel is not None and kernel.alive and kernel.config == config:
                 self.kernels.move_to_end(name)
                 return kernel, False
-            if kernel is not None:
+            if kernel is not None:  # it crashed, or the session moved to another browser
                 await self.kernels.pop(name).close()
-            while len(self.kernels) >= MAX_KERNELS:
-                idle = next((n for n, k in self.kernels.items() if not k.lock.locked()), None)
-                if idle is None:
-                    break
-                await self.kernels.pop(idle).close()
-            kernel = Kernel(self.config)
+            idle = [n for n, k in self.kernels.items() if not k.lock.locked()]
+            neighbours = [n for n in idle if self.kernels[n].config == config]
+            if len(neighbours) >= MAX_KERNELS_PER_BROWSER:
+                await self.kernels.pop(neighbours[0]).close()
+            elif len(self.kernels) >= MAX_KERNELS and idle:
+                await self.kernels.pop(idle[0]).close()
+            kernel = Kernel(config)
             await kernel.start()
             self.kernels[name] = kernel
             return kernel, True
 
     async def execute(
         self, name: str, code: str, *, timeout: float = 120, limit: int = 12_000,
-        observe: bool = True,
+        observe: bool = True, config: KernelConfig | None = None,
     ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         try:
-            kernel, fresh = await self._get(name)
+            kernel, fresh = await self._get(name, config or self.config)
         except KernelDied as error:
             yield {"type": "output", "text": str(error)}
             yield {"type": "done", "status": "died", "state": None, "variables": [], "duration": 0}
@@ -336,6 +339,11 @@ class KernelPool:
         kernel = self.kernels.pop(name, None)
         if kernel is not None:
             await kernel.close()
+
+    async def remove_all(self, config: KernelConfig) -> None:
+        """Close the REPLs of a browser."""
+        for name in [n for n, k in self.kernels.items() if k.config == config]:
+            await self.remove(name)
 
     async def close(self) -> None:
         for name in list(self.kernels):

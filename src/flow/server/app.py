@@ -35,13 +35,16 @@ from .. import __version__
 from . import models, prompts
 from .agent import Agent
 from .config import Settings
+from .fleet import MAIN, Fleet
 from .models import ChatModel, Message, ModelConfig, ModelError
 from .sandbox import Sandbox, SandboxError
 from .sessions import Session, SessionStore
+from .team import Team
 
 log = logging.getLogger("flow.server")
 
 STATIC = Path(__file__).parent / "static"
+MAX_BROWSERS = 16
 COOKIE = "flow_token"
 SECURITY_HEADERS = {
     # Model output can be steered by web pages, so the UI must not load anything it names.
@@ -130,31 +133,33 @@ class Server:
         self.sandbox = sandbox
         self.connect = connect
         self.store = SessionStore(settings.data_dir / "sessions")
+        self.fleet = Fleet(sandbox)
+        self.team = Team(self.store, self.fleet, self._agent)
 
     # -- running the agent ----------------------------------------------------------------
 
-    @property
-    def active(self) -> Session | None:
-        return next((s for s in self.store.sessions.values() if s.busy), None)
-
-    def start(self, session: Session, text: str) -> None:
+    def _agent(self, session: Session) -> Agent:
         async def connect() -> ChatModel:
-            config = self.settings.model
+            config = self.settings.model_for(session.model)
             if config is None:
                 raise ModelError("No model is set up yet. Add one in the settings.")
             return await self.connect(config)
 
+        return Agent(session, self.sandbox, connect, self.fleet, self.team, self.settings.max_steps)
+
+    def start(self, session: Session, text: str) -> None:
         async def work() -> None:
             message = text
             while message:
-                agent = Agent(session, self.sandbox, connect, self.settings.max_steps)
-                await agent.run(message)
+                await self._agent(session).run(message)
                 # Messages that arrived while the last answer was being written.
                 message = "\n\n".join(session.inbox)
                 session.inbox.clear()
 
         session.set_status("running")  # already true for whoever asks before the task runs
         session.task = asyncio.create_task(work(), name=f"agent-{session.id}")
+        # Only now may others have its browsers.
+        session.task.add_done_callback(lambda _: self.fleet.wake())
 
     def _session(self, request: Request) -> Session:
         session = self.store.get(request.path_params["id"])
@@ -165,12 +170,12 @@ class Server:
     # -- status and settings --------------------------------------------------------------
 
     async def status(self, _: Request) -> JSONResponse:
-        active = self.active
+        main = self.fleet.leases[MAIN].user
         return JSONResponse(
             {
                 "version": __version__,
                 "sandbox": await self.sandbox.health(),
-                "active_session": active.id if active else None,
+                "main_browser": {"session": main.summary() if main else None},
                 "live_view": (STATIC / "vendor" / "novnc" / "core" / "rfb.js").exists(),
                 **self.settings.public(),
             }
@@ -243,16 +248,28 @@ class Server:
 
     async def create_session(self, request: Request) -> JSONResponse:
         body = await _body(request)
-        return JSONResponse(self.store.create(bool(body.get("approve"))).summary(), 201)
+        browsers = body.get("browsers", 1)
+        if not isinstance(browsers, int) or not 1 <= browsers <= MAX_BROWSERS:
+            raise HTTPException(400, f"Choose between 1 and {MAX_BROWSERS} browsers.")
+        session = self.store.create(
+            approve=bool(body.get("approve")),
+            browsers=browsers,
+            logins=bool(body.get("logins", True)),
+            model=str(body.get("model") or ""),
+        )
+        return JSONResponse(session.summary(), 201)
 
     async def get_session(self, request: Request) -> JSONResponse:
         session = self._session(request)
-        return JSONResponse({**session.summary(), "events": len(session.events)})
+        return JSONResponse(
+            {**session.summary(), "events": len(session.events), "team": session.team()}
+        )
 
     async def patch_session(self, request: Request) -> JSONResponse:
         session, body = self._session(request), await _body(request)
         if "approve" in body:
-            session.approve = bool(body["approve"])
+            for one in (session, *session.helpers):
+                one.approve = bool(body["approve"])
         if title := str(body.get("title") or "").strip():
             session.title = title[:120]
         session.save()
@@ -260,10 +277,14 @@ class Server:
 
     async def delete_session(self, request: Request) -> Response:
         session = self._session(request)
+        if session.lead:
+            raise HTTPException(409, "This is part of a task. Delete the task instead.")
         await self._stop(session)
         self.store.delete(session.id)
-        with contextlib.suppress(SandboxError):
-            await self.sandbox.remove_kernel(session.id)
+        await self.fleet.close_all(session)
+        for one in (session, *session.helpers):
+            with contextlib.suppress(SandboxError):
+                await self.sandbox.remove_kernel(one.id)
         return Response(status_code=204)
 
     async def events(self, request: Request) -> StreamingResponse:
@@ -293,11 +314,8 @@ class Server:
         if session.pending and session.pending.kind == "ask":
             session.answer({"text": text})
             return JSONResponse(session.summary())
-        if (other := self.active) and other is not session:
-            title = other.summary()["title"]
-            raise HTTPException(
-                409, f"The browser is busy with another task: {title!r}. Stop it first."
-            )
+        if session.lead and not session.busy:
+            raise HTTPException(409, "This part is finished. Continue in the task itself.")
         if not session.title:
             first = text.splitlines()[0]
             session.title = first if len(first) <= 60 else first[:59] + "…"
@@ -356,7 +374,7 @@ class Server:
         code = str(body.get("code") or "")
         if not code.strip():
             raise HTTPException(400, "There is no code to run.")
-        if session.busy and session.status == "running":
+        if session.busy and session.status in ("running", "queued"):
             raise HTTPException(409, "The agent is using the REPL. Pause or stop it first.")
         id = f"user_{len(session.events)}"
         session.emit("code", id=id, code=code, by="user")
@@ -364,9 +382,13 @@ class Server:
         async def show(text: str) -> None:
             session.stream("output", text)
 
-        result = await self.sandbox.execute(
-            session.id, code, timeout=600, limit=40_000, observe=False, on_output=show
-        )
+        async with (
+            contextlib.nullcontext() if session.busy else self.fleet.use(session, wait=False)
+        ):
+            result = await self.sandbox.execute(
+                session.id, code, browser=session.browser, timeout=600, limit=40_000,
+                observe=False, on_output=show,
+            )  # fmt: skip
         images = [session.save_image(mime, data)[1] for mime, data in result.images]
         event = session.emit(
             "result", id=id, status=result.status, output=result.output, state=None,
@@ -417,12 +439,23 @@ class Server:
 
     # -- live view ------------------------------------------------------------------------
 
+    async def photo(self, request: Request) -> Response:
+        """A small picture of what a session's browser shows, or showed at the end."""
+        photo = await self.fleet.photo(self._session(request))
+        if photo is None:
+            raise HTTPException(404, "There is no picture yet.")
+        return Response(photo, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
     async def vnc(self, socket: WebSocket) -> None:
-        """Carry the VNC protocol between noVNC in the page and the sandbox's display."""
+        """Carry the VNC protocol between noVNC in the page and a display in the sandbox."""
+        id = socket.path_params["id"]
+        if id not in self.fleet.leases:
+            await socket.close(4404)
+            return
         offered = socket.scope.get("subprotocols") or []
         await socket.accept("binary" if "binary" in offered else None)
         try:
-            reader, writer = await asyncio.open_unix_connection(str(self.sandbox.vnc_socket))
+            reader, writer = await asyncio.open_unix_connection(str(self.sandbox.vnc_socket(id)))
         except OSError:
             await socket.close(4502, "The display is not available.")
             return
@@ -467,7 +500,9 @@ class Server:
 
         @contextlib.asynccontextmanager
         async def lifespan(_: Starlette) -> AsyncIterator[None]:
+            tidying = asyncio.create_task(self.fleet.tidy_forever())
             yield
+            tidying.cancel()
             for running in list(self.store.sessions.values()):
                 await self._stop(running)
             await self.sandbox.close()
@@ -496,11 +531,12 @@ class Server:
                 Route(f"{session}/run", self.run_code, methods=post),
                 Route(f"{session}/interrupt", self.interrupt_code, methods=post),
                 Route(f"{session}/images/{{name}}", self.image),
+                Route(f"{session}/photo", self.photo),
                 Route("/api/files", self.list_files),
                 Route("/api/files/{path:path}", self.get_file, methods=["GET"]),
                 Route("/api/files/{path:path}", self.put_file, methods=put),
                 Route("/api/files/{path:path}", self.delete_file, methods=delete),
-                WebSocketRoute("/api/vnc", self.vnc),
+                WebSocketRoute("/api/browsers/{id}/vnc", self.vnc),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],
             middleware=[Middleware(Guard, token=self.settings.token())],

@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from . import prompts
+from .fleet import Fleet
 from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
 from .models.base import without_native
 from .models.text_tools import TextTools
 from .sandbox import CellResult, Sandbox, SandboxError
 from .sessions import Session
 
+if TYPE_CHECKING:
+    from .team import Team
+
 log = logging.getLogger("flow.agent")
 
 RETRY_DELAYS = (2, 6, 15)
 MAX_NUDGES = 2
+MAX_PARTS = 40
 COMPACT_AT = 0.75  # of the context window
 CHARS_PER_TOKEN = 3.5
 TOKENS_PER_IMAGE = 1_500
@@ -39,6 +46,30 @@ def estimate_tokens(messages: Sequence[Message]) -> int:
     return int(chars / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE
 
 
+def read_parts(value: Any) -> list[tuple[str, str]]:
+    """(title, task) pairs. Small models do not always keep to the schema."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value, strict=False)
+        except ValueError:
+            return []
+    if isinstance(value, dict):
+        value = value.get("parts", [value])
+    parts = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, dict):
+            texts = [str(v) for k, v in item.items() if k != "title" and isinstance(v, str)]
+            text = str(item.get("task") or " ".join(texts)).strip()
+            title = str(item.get("title") or "").strip()
+        else:
+            text, title = str(item).strip(), ""
+        if text or title:
+            text = text or title
+            title = title or text.splitlines()[0]
+            parts.append((title if len(title) <= 70 else title[:69] + "…", text))
+    return parts
+
+
 class Agent:
     """Works on one session until the model gives a final answer."""
 
@@ -47,10 +78,16 @@ class Agent:
         session: Session,
         sandbox: Sandbox,
         connect: Callable[[], Awaitable[ChatModel]],
+        fleet: Fleet,
+        team: Team,
         max_steps: int = 150,
     ) -> None:
         self.session = session
         self.sandbox = sandbox
+        self.fleet = fleet
+        self.team = team
+        self.leads = session.browsers > 1
+        self.system, self.tools = prompts.for_agent(leads=self.leads)
         self.connect = connect
         self.max_steps = max_steps
         self.model: ChatModel
@@ -70,31 +107,35 @@ class Agent:
 
     async def run(self, text: str) -> None:
         session = self.session
-        session.set_status("running")
+        session.begin()
         model: ChatModel | None = None
+        outcome, trouble = "failed", ""
         try:
             model = self.model = await self.connect()
-            capabilities = await model.capabilities()
-            self.context_window = capabilities.context_window
-            self.vision = capabilities.vision
-            session.history.append(Message("user", await self._with_context(text)))
-            session.save()
-            await self._loop()
+            async with self.fleet.use(session):
+                capabilities = await model.capabilities()
+                self.context_window = capabilities.context_window
+                self.vision = capabilities.vision
+                session.history.append(Message("user", await self._with_context(text)))
+                session.save()
+                trouble = await self._loop()
+            outcome = "failed" if trouble else "done"
         except asyncio.CancelledError:
-            session.inbox.clear()
+            outcome = "stopped"
             session.emit("notice", level="info", text="Stopped.")
         except (ModelError, SandboxError) as error:
-            session.inbox.clear()
-            session.emit("notice", level="error", text=str(error))
+            trouble = str(error)
+            session.emit("notice", level="error", text=trouble)
         except Exception as error:
-            session.inbox.clear()
             log.exception("the agent failed")
-            session.emit("notice", level="error", text=f"{type(error).__name__}: {error}")
+            trouble = f"{type(error).__name__}: {error}"
+            session.emit("notice", level="error", text=trouble)
         finally:
+            if outcome != "done":
+                session.inbox.clear()
             self._answer_open_calls()
             session.unpaused.set()
-            session.save()
-            session.set_status("idle")
+            session.end(outcome, trouble)
             if model is not None:
                 await model.close()
 
@@ -104,13 +145,15 @@ class Agent:
         state = await self._page_state()
         notes = "".join(f"{note}\n" for note in self.session.notes)
         self.session.notes.clear()
-        return f"{text}\n\n<context>\nToday is {today}.\n{notes}{state}\n</context>"
+        team = prompts.TEAM_NOTE.format(n=self.session.browsers) if self.leads else ""
+        return f"{text}\n\n<context>\nToday is {today}.\n{team}{notes}{state}\n</context>"
 
     async def _page_state(self) -> str:
         result = await self._execute("observe()", observe=False)
         return f"<browser_state>\n{result.output.strip()}\n</browser_state>"
 
-    async def _loop(self) -> None:
+    async def _loop(self) -> str:
+        """Until there is a final answer. Returns why there is none, or nothing."""
         session = self.session
         nudges = 0
         for _ in range(self.max_steps):
@@ -121,7 +164,7 @@ class Agent:
 
             if reply.stop == "refusal":
                 session.emit("reply", text=reply.message.text, thinking=reply.thinking, final=True)
-                return
+                return "The model declined."
             session.history.append(reply.message)
             self._count(reply)
             calls = reply.message.tool_calls
@@ -138,7 +181,7 @@ class Agent:
             final = not calls and not session.inbox
             self._emit_reply(reply, final=final)
             if final:
-                return
+                return ""
             nudges = 0 if calls else nudges
             for call in calls:
                 if reply.stop == "length":
@@ -149,11 +192,9 @@ class Agent:
                     result = await self._run_tool(call)
                 session.history.append(result)
             session.save()
-        session.emit(
-            "notice",
-            level="info",
-            text=f"Stopped after {self.max_steps} steps. Send a message to continue.",
-        )
+        text = f"Stopped after {self.max_steps} steps. Send a message to continue."
+        session.emit("notice", level="info", text=text)
+        return text
 
     def _emit_reply(self, reply: Reply, final: bool) -> None:
         self.session.emit(
@@ -195,7 +236,7 @@ class Agent:
                 await asyncio.sleep(delay)
 
     async def _stream(self, history: Sequence[Message], show: bool = True) -> Reply:
-        async for event in self.model.stream(prompts.SYSTEM, history, prompts.TOOLS):
+        async for event in self.model.stream(self.system, history, self.tools):
             if isinstance(event, Delta):
                 if show:
                     self.session.stream(event.kind, event.text)
@@ -213,7 +254,7 @@ class Agent:
 
     async def _compact_if_needed(self) -> None:
         history = self.session.history
-        used = self.used_tokens or int(len(prompts.SYSTEM) / CHARS_PER_TOKEN)
+        used = self.used_tokens or int(len(self.system) / CHARS_PER_TOKEN)
         used += estimate_tokens(history[self.measured :])
         if len(history) > 3 and used > self.context_window * COMPACT_AT:
             await self._compact()
@@ -303,6 +344,8 @@ class Agent:
                 return await self._run_python(call, code)
             case "ask_user":
                 return await self._ask_user(call)
+            case "delegate" if self.leads:
+                return await self._delegate(call)
             case _:
                 hint = "Call `python` and use the function in its code."
                 return self._result(
@@ -318,6 +361,18 @@ class Agent:
         session.user_messages.append(f"(asked: {question})\n{answer}")
         # The user may have used the browser in the meantime, for example to log in.
         return self._result(call, f"{answer or 'Done.'}\n\n{await self._page_state()}")
+
+    async def _delegate(self, call: ToolCall) -> Message:
+        parts = read_parts(call.arguments.get("parts"))
+        if not parts:
+            text = 'Give a list of parts, each with a "title" and a "task".'
+            return self._result(call, text, is_error=True)
+        if len(parts) > MAX_PARTS:
+            text = f"That is too much at once. Give at most {MAX_PARTS} parts."
+            return self._result(call, text, is_error=True)
+        report = await self.team.delegate(self.session, call.id, parts)
+        most = self.context_window * 2  # in characters: about half of the context window
+        return self._result(call, f"{_middle_cut(report, most)}\n\n{await self._page_state()}")
 
     async def _run_python(self, call: ToolCall, code: str) -> Message:
         session = self.session
@@ -385,6 +440,7 @@ class Agent:
         result = await self.sandbox.execute(
             self.session.id,
             code,
+            browser=self.session.browser,
             timeout=timeout,
             limit=self.limit,
             observe=observe,

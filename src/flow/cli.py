@@ -99,7 +99,12 @@ def run(options: argparse.Namespace) -> int:
         session = options.session
         after = client.call("GET", f"sessions/{session}")["events"]
     else:
-        session = client.call("POST", "sessions", {"approve": options.approve})["id"]
+        choices = {
+            "approve": options.approve,
+            "browsers": options.browsers,
+            "logins": not options.clean,
+        }
+        session = client.call("POST", "sessions", choices)["id"]
     client.call("POST", f"sessions/{session}/message", {"text": task})
     terminal.line(f"session {session}", DIM)
     try:
@@ -115,6 +120,7 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
     failed = False
     streaming = ""  # what kind of text is on the screen right now
     path = f"sessions/{session}/answer"
+    helpers = Helpers(client, terminal)
     for event in client.events(session, after):
         match event["type"]:
             case "delta" if event["kind"] in ("thinking", "code", "output"):
@@ -139,9 +145,13 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 client.call("POST", path, {"text": terminal.ask(event["question"]) or "Done."})
             case "approval":
                 reply = terminal.ask("Run this code? [y/N, or say what to do instead]")
-                approved = reply.lower() in ("y", "yes")
-                text = "" if reply.lower() in ("y", "yes", "n", "no") else reply
-                client.call("POST", path, {"approved": approved, "text": text})
+                client.call("POST", path, decision(reply))
+            case "delegate":
+                titles = [f"  {n}. {p['title']}" for n, p in enumerate(event["parts"], 1)]
+                terminal.line("\n".join([f"─── {len(titles)} parts", *titles]))
+                streaming = ""
+            case "team":
+                helpers.show(event["helpers"])
             case "notice":
                 failed = failed or event["level"] == "error"
                 terminal.line(event["text"], RED if event["level"] == "error" else DIM)
@@ -152,6 +162,44 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
             terminal.write("\n")
         print(answer)
     return 0 if answer is not None and not failed else 1
+
+
+def decision(reply: str) -> dict[str, Any]:
+    yes = reply.lower() in ("y", "yes")
+    return {"approved": yes, "text": "" if yes or reply.lower() in ("n", "no") else reply}
+
+
+class Helpers:
+    """What the helpers of a task do, line by line."""
+
+    def __init__(self, client: Client, terminal: Terminal) -> None:
+        self.client = client
+        self.terminal = terminal
+        self.shown: dict[str, str] = {}
+        self.answered: set[str] = set()
+
+    def show(self, helpers: list[dict[str, Any]]) -> None:
+        for number, helper in enumerate(helpers, 1):
+            over = helper["trouble"] or helper["outcome"]
+            text = over if helper["status"] == "idle" else helper["step"]
+            if text and self.shown.get(helper["id"]) != text:
+                self.shown[helper["id"]] = text
+                failed = helper["outcome"] == "failed" and helper["status"] == "idle"
+                self.terminal.line(f"  {number}. {text}", RED if failed else DIM)
+            pending = helper["pending"]
+            if pending and pending["id"] not in self.answered:
+                self.answered.add(pending["id"])
+                self._answer(helper, pending)
+
+    def _answer(self, helper: dict[str, Any], pending: dict[str, Any]) -> None:
+        if pending["kind"] == "ask":
+            question = f"{helper['title']}: {pending['question']}"
+            body: dict[str, Any] = {"text": self.terminal.ask(question) or "Done."}
+        else:
+            question = f"{pending['code']}\n{helper['title']}: run this code? [y/N, or say what "
+            body = decision(self.terminal.ask(question + "to do instead]"))
+        with contextlib.suppress(CommandError):  # it has been answered in the UI
+            self.client.call("POST", f"sessions/{helper['id']}/answer", body)
 
 
 def serve(_: argparse.Namespace) -> int:
@@ -198,6 +246,7 @@ def status(_: argparse.Namespace) -> int:
         browser = f"{sandbox['chrome']}, {own}" if sandbox["chrome"] else "NOT RUNNING"
         rows += [
             ("browser", browser),
+            ("at once", f"up to {sandbox['max_browsers']} browsers"),
             ("firewall", sandbox["firewall"]),
             ("REPL network", sandbox["repl_network"]),
         ]
@@ -226,6 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     task = commands.add_parser("run", help="give the agent a task and print its answer")
     task.add_argument("task", nargs="+", help="what to do, or - to read it from stdin")
     task.add_argument("--session", metavar="ID", help="continue an earlier session")
+    task.add_argument(
+        "-b", "--browsers", type=int, default=1, metavar="N",
+        help="work on up to N parts of the task at the same time",
+    )  # fmt: skip
+    task.add_argument("--clean", action="store_true", help="work without your logins")
     task.add_argument("--approve", action="store_true", help="ask before running each cell")
     task.add_argument("-q", "--quiet", action="store_true", help="print only the answer")
     task.set_defaults(action=run)

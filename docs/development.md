@@ -7,15 +7,20 @@ src/flow/
   server/          the control plane, runs in the `server` container
     app.py         web server: API, event streams, access control, VNC relay
     agent.py       the agent loop
+    team.py        splits a task: helpers for its parts, and their reports
+    fleet.py       which task works in which browser
     prompts.py     everything the model is told
     sessions.py    conversations and how they are stored
     sandbox.py     client for the sandbox's socket
     models/        one adapter per protocol: ollama, openai_compat, anthropic
       text_tools.py  tool calls as plain text, for models that do not support them
     static/        the interface: plain JavaScript modules, no build step
+      app.js         pages and what they share; home.js, task.js, models.js, files.js: one each
+      chat.js        a conversation, from its stream of events
+      windows.js     live pictures of browsers
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket
-    desktop.py     starts and supervises Xvnc, Openbox and Chrome
+    desktop.py     the browsers: starts, supervises and removes Xvnc, Openbox and Chrome
     kernels.py     starts, interrupts and replaces REPL processes
     kernel.py      the REPL process itself
     lockdown.py    system call filter for the REPL
@@ -35,8 +40,15 @@ Some decisions that are not obvious:
   state without asking. That saves a step each time.
 - **Element ids are stable** as long as an element exists, so a model that uses an id from two
   steps ago usually still hits the right one.
-- **The REPL talks to Chrome directly** over the DevTools protocol. The server does not know anything
-  about browsers.
+- **The REPL talks to Chrome directly** over the DevTools protocol. The server only says which
+  browser a REPL belongs to.
+- **A helper is a session like any other**, with a parent. It has the same prompt and tools as a
+  single agent, but cannot delegate further. While helpers work, the lead lends them its own browser,
+  so a task never uses more browsers than you chose.
+- **A finished task keeps its browsers for ten minutes**, for a look or a follow-up. They are closed
+  earlier when another task needs the room.
+- **Browsers are numbered slots.** Number 3 always has the users `browser3` and `agent3`, the display
+  `:4` and port 9225. So the firewall rules and users can be fixed when the container starts.
 
 ## Tests
 
@@ -59,8 +71,9 @@ node --test tests/*.mjs
 uv run ruff check . && uv run ruff format --check .
 ```
 
-The tests in `tests/test_docker.py` check a running Flow from the inside: the firewall, the users
-and their rights, downloads, the live view. Start it, then:
+`tests/test_ui.py` clicks through the interface with a model that plays back a script. The tests in
+`tests/test_docker.py` check a running Flow from the inside: the firewall, the users and their
+rights, what browsers can see of each other, downloads, the live view. Start it, then:
 
 ```bash
 FLOW_TEST_DOCKER=1 uv run pytest tests/test_docker.py
@@ -86,7 +99,7 @@ noVNC is added when the image is built, so with this mount the live view needs a
 ## Adding a model provider
 
 Most need no code: if it has an OpenAI-compatible endpoint, add it to `PRESETS` in
-`static/settings.js`. For another protocol, write a class like the ones in `models/`. It needs
+`static/models.js`. For another protocol, write a class like the ones in `models/`. It needs
 `capabilities()`, `list_models()`, `stream()` and `close()`, and an entry in `PROVIDERS`.
 `tests/test_models.py` shows how to test it against recorded replies.
 

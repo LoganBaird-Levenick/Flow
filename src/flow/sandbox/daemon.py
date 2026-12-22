@@ -11,7 +11,6 @@ import contextlib
 import json
 import logging
 import os
-import pwd
 import shutil
 import signal
 import socket
@@ -26,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from .desktop import Desktop, DesktopConfig, Identity
+from .desktop import MAIN, BrowserError, Browsers, DesktopConfig, identity_of
 from .kernels import KernelConfig, KernelPool
 
 log = logging.getLogger("flow.sandbox")
@@ -36,16 +35,22 @@ MAX_LISTED = 2_000
 
 
 class Api:
-    def __init__(self, pool: KernelPool, workspace: Path, desktop: Desktop | None = None) -> None:
+    def __init__(self, pool: KernelPool, workspace: Path, browsers: Browsers | None = None) -> None:
         self.pool = pool
         self.workspace = workspace.resolve()
-        self.desktop = desktop
+        self.browsers = browsers
         self.running: set[asyncio.Task[None]] = set()
 
     def app(self) -> Starlette:
+        async def failed(_: Request, error: Exception) -> JSONResponse:
+            return JSONResponse({"error": str(error)}, 409)
+
         return Starlette(
             routes=[
                 Route("/health", self.health),
+                Route("/browsers", self.create_browser, methods=["POST"]),
+                Route("/browsers/{id}", self.remove_browser, methods=["DELETE"]),
+                Route("/browsers/{id}/screenshot", self.screenshot),
                 Route("/kernels/{name}/execute", self.execute, methods=["POST"]),
                 Route("/kernels/{name}/interrupt", self.interrupt, methods=["POST"]),
                 Route("/kernels/{name}", self.remove, methods=["DELETE"]),
@@ -53,23 +58,54 @@ class Api:
                 Route("/files/{path:path}", self.get_file, methods=["GET"]),
                 Route("/files/{path:path}", self.put_file, methods=["PUT"]),
                 Route("/files/{path:path}", self.delete_file, methods=["DELETE"]),
-            ]
+            ],
+            exception_handlers={BrowserError: failed},
         )
 
     async def health(self, _: Request) -> JSONResponse:
-        version = await self.desktop.version() if self.desktop else None
+        browsers = self.browsers
+        running = browsers.browsers if browsers else {}
         return JSONResponse(
             {
-                "chrome": version,
-                "chrome_sandbox": bool(self.desktop and self.desktop.sandboxed),
+                "chrome": await running[MAIN].version() if MAIN in running else None,
+                "chrome_sandbox": bool(browsers and browsers.sandboxed),
+                "browsers": [browser.describe() for browser in running.values()],
+                "max_browsers": browsers.maximum if browsers else 1,
                 "firewall": os.environ.get("FLOW_FIREWALL_STATE", "unknown"),
                 "repl_network": os.environ.get("FLOW_REPL_NETWORK_STATE", "unknown"),
             }
         )
 
+    # -- browsers -------------------------------------------------------------------------
+
+    def _browsers(self) -> Browsers:
+        if self.browsers is None:
+            raise BrowserError("There is only one browser here.")
+        return self.browsers
+
+    async def create_browser(self, request: Request) -> JSONResponse:
+        body = await request.json()
+        browser = await self._browsers().create(logins=bool(body.get("logins")))
+        return JSONResponse(browser.describe(), 201)
+
+    async def remove_browser(self, request: Request) -> Response:
+        browser = self._browsers().get(request.path_params["id"])
+        await self.pool.remove_all(browser.kernel_config)
+        await self._browsers().remove(browser.id)
+        return Response(status_code=204)
+
+    async def screenshot(self, request: Request) -> Response:
+        browser = self._browsers().get(request.path_params["id"])
+        return Response(await browser.screenshot(), media_type="image/jpeg")
+
+    # -- REPLs ----------------------------------------------------------------------------
+
     async def execute(self, request: Request) -> StreamingResponse:
         name = request.path_params["name"]
         body = await request.json()
+        config = None
+        if self.browsers is not None:
+            config = self.browsers.get(str(body.get("browser") or MAIN)).kernel_config
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
         async def pump() -> None:
@@ -81,6 +117,7 @@ class Api:
                     timeout=float(body.get("timeout", 120)),
                     limit=int(body.get("limit", 12_000)),
                     observe=bool(body.get("observe", True)),
+                    config=config,
                 ):
                     queue.put_nowait(event)
             except Exception as error:
@@ -181,41 +218,34 @@ def split_list(value: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in value.split(",") if part.strip())
 
 
-def identity_of(user: str) -> Identity:
-    """Look a user up; only root can become somebody else."""
-    if os.geteuid() != 0:
-        return Identity()
-    entry = pwd.getpwnam(user)
-    return Identity(entry.pw_uid, entry.pw_gid, tuple(os.getgrouplist(user, entry.pw_gid)))
-
-
 async def serve() -> None:
     def setting(name: str, default: str = "") -> str:
         return os.environ.get(f"FLOW_{name}") or default
 
     control = Path(setting("CONTROL_DIR", "/run/flow/control"))
     workspace = Path(setting("WORKSPACE", "/workspace"))
-    browser, agent = identity_of("browser"), identity_of("agent")
-    desktop = Desktop(
+    browsers = Browsers(
         DesktopConfig(
             screen=setting("SCREEN", "1280x800"),
             profile_dir=Path(setting("PROFILE_DIR", "/data/profile")),
             workspace=workspace,
             control_dir=control,
             policy_dir=Path(policies) if (policies := setting("POLICY_DIR")) else None,
+            browsers_dir=Path(setting("BROWSERS_DIR", "/data/browsers")),
+            max_browsers=int(setting("MAX_BROWSERS", "0")),
             chrome=setting("CHROME", "chromium"),
             chrome_sandbox=setting("CHROME_SANDBOX", "auto"),
             allowed_domains=split_list(setting("ALLOWED_DOMAINS")),
             blocked_domains=split_list(setting("BLOCKED_DOMAINS")),
             proxy=setting("PROXY"),
             lan=bool(setting("ALLOW_LAN")),
-            identity=browser,
         )
     )
+    agent = identity_of("agent")
     pool = KernelPool(
         KernelConfig(workspace=workspace, uid=agent.uid, gid=agent.gid, groups=agent.groups)
     )
-    api = Api(pool, workspace, desktop)
+    api = Api(pool, workspace, browsers)
 
     path = control / "sandbox.sock"
     path.unlink(missing_ok=True)
@@ -233,13 +263,16 @@ async def serve() -> None:
 
     serving = asyncio.create_task(server.serve(sockets=[listener]))
     try:
-        await desktop.start()
-        log.info("sandbox is ready: %s", await desktop.version())
+        await browsers.start()
+        log.info(
+            "sandbox is ready: %s, up to %s browsers",
+            await browsers.browsers[MAIN].version(), browsers.maximum,
+        )  # fmt: skip
         await stopping.wait()
     finally:
         server.should_exit = True
         await pool.close()
-        await desktop.stop()
+        await browsers.stop()
         await serving
 
 

@@ -294,6 +294,8 @@ class BrowserSession:
 
     async def element(self, element_id: int) -> Any:
         await self.page()
+        if isinstance(element_id, list) and len(element_id) == 1:  # as it looks in the state
+            element_id = element_id[0]
         if isinstance(element_id, str) and element_id.strip("[]").isdigit():
             element_id = int(element_id.strip("[]"))
         if not isinstance(element_id, int):

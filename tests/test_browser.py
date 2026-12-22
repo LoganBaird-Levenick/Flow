@@ -109,6 +109,15 @@ async def test_scrolling_and_reading(pool, site):
     assert (await run(pool, "links()[0]"))["output"] == f"('Second page', '{site}/second.html')\n"
 
 
+async def test_ids_as_models_write_them(pool, site):
+    for form in ("{}", "'{}'", "'[{}]'", "[{}]"):
+        state = (await run(pool, f"goto('{site}')"))["state"]
+        link = form.format(element(state, "Second page"))
+        assert "Title: Second" in (await run(pool, f"click({link})"))["state"], form
+    wrong = await run(pool, "click([1, 2])")
+    assert wrong["status"] == "error" and "numeric element id" in wrong["output"]
+
+
 async def test_stale_ids_get_a_helpful_error(pool, site):
     state = (await run(pool, f"goto('{site}')"))["state"]
     link = element(state, "Second page")

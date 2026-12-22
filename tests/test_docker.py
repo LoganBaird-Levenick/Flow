@@ -49,7 +49,17 @@ def api(url):
 @pytest.fixture(scope="module")
 def repl(api):
     """Runs code the way the agent's code runs. Returns the last value, passed as JSON."""
-    session = api.post("sessions", json={}).json()["id"]
+    yield from in_a_session(api, logins=True)
+
+
+@pytest.fixture(scope="module")
+def other(api, repl):
+    """The same in another browser, that of a task without logins."""
+    yield from in_a_session(api, logins=False)
+
+
+def in_a_session(api, logins):
+    session = api.post("sessions", json={"logins": logins}).json()["id"]
 
     def run(code: str) -> object:
         result = api.post(f"sessions/{session}/run", json={"code": code}).json()
@@ -73,8 +83,64 @@ def denied(action):
         return error.errno
     return False
 """)
+    run.session = session
     yield run
     api.delete(f"sessions/{session}")
+
+
+CONNECT_TO_DISPLAY = """
+def display(number):
+    import struct
+    with socket.socket(socket.AF_UNIX) as x:
+        x.connect(f'/tmp/.X11-unix/X{number}')
+        x.send(struct.pack('<BxHHHHxx', 0x6c, 11, 0, 0, 0))
+        return x.recv(1)[0]  # 1: come in, 0: no
+"""
+
+
+def test_browsers_are_out_of_reach_for_each_other(repl, other):
+    """An agent that a page has turned must not get at the logins in another browser."""
+    for run in (repl, other):
+        run(CONNECT_TO_DISPLAY)
+    homes = [run("print(json.dumps(os.environ['HOME']))") for run in (repl, other)]
+    ports = [run("print(os.environ['FLOW_CDP_URL'].split(':')[-1])") for run in (repl, other)]
+    assert homes[0] != homes[1] and ports[0] != ports[1]
+    for run, home, port, theirs, there in (
+        (repl, homes[0], ports[0], homes[1], ports[1]),
+        (other, homes[1], ports[1], homes[0], ports[0]),
+    ):
+        assert run(f"print(json.dumps(blocked('127.0.0.1', {port})))") is False
+        assert run(f"print(json.dumps(blocked('127.0.0.1', {there})))") == "ConnectionRefusedError"
+        assert run(f"print(json.dumps(denied(lambda: os.listdir({home!r}))))") is False
+        assert run(f"print(json.dumps(denied(lambda: os.listdir({theirs!r}))))") == 13
+        assert run(f"print(display({port} - 9221))") == run(f"print(display({there} - 9221))") == 0
+
+
+def test_logins_are_copied_only_if_the_task_may_have_them(api, repl, other):
+    cookie = "{'name': 'login', 'value': 'me', 'url': 'https://example.com/'}"
+    read = "print(json.dumps([c['value'] for c in context.cookies('https://example.com/')]))"
+    repl(f"context.add_cookies([{cookie}])")
+    assert repl(read) == ["me"] and other(read) == []
+    busy = threading.Thread(target=repl, args=("import time; time.sleep(6)",))
+    busy.start()
+    try:
+        for run in in_a_session(api, logins=True):
+            assert run(read) == ["me"]
+            assert run("print(json.dumps(os.environ['HOME']))") != "/data/browsers/main/home"
+            run(f"context.clear_cookies(); print(json.dumps({cookie}))")
+    finally:
+        busy.join()
+    assert repl(read) == ["me"]
+    repl("context.clear_cookies(name='login')")
+
+
+def test_nothing_is_left_of_a_closed_browser(api, repl):
+    users = "ps -eo uid= | sort -u; ls /data/browsers /run/flow/control/vnc; find /tmp -uid +1100"
+    before = compose("exec", "-T", "sandbox", "sh", "-c", users)
+    for run in in_a_session(api, logins=False):
+        run("_ = subprocess.Popen(['sleep', '600'], start_new_session=True), open('/tmp/x', 'w')")
+        assert compose("exec", "-T", "sandbox", "sh", "-c", users) != before
+    assert compose("exec", "-T", "sandbox", "sh", "-c", users) == before
 
 
 def test_everything_is_up(api):
@@ -209,13 +275,13 @@ for _ in range(50):
 def test_packages_can_be_installed(repl):
     repl("!pip install --quiet --force-reinstall cowsay")
     where = repl("import cowsay; print(json.dumps(cowsay.__file__))")
-    assert where.startswith("/workspace/.home/")
+    assert where.startswith("/data/browsers/main/home/")
 
 
 def test_live_view(url):
     parts = urlsplit(url)
     headers = {"Authorization": f"Bearer {parts.query.removeprefix('token=')}"}
-    address = f"ws://127.0.0.1:{parts.port}/api/vnc"
+    address = f"ws://127.0.0.1:{parts.port}/api/browsers/main/vnc"
     with connect(address, additional_headers=headers, subprotocols=["binary"]) as socket_:
         assert socket_.recv(timeout=10) == b"RFB 003.008\n"
 

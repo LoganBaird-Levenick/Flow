@@ -44,6 +44,7 @@ services:
     restart: unless-stopped
     environment:
       FLOW_SCREEN:
+      FLOW_MAX_BROWSERS:
       FLOW_ALLOW_LAN:
       FLOW_REPL_NETWORK:
       FLOW_ALLOWED_DOMAINS:
@@ -54,14 +55,15 @@ services:
     volumes:
       - control:/run/flow/control
       - profile:/data/profile
+      - browsers:/data/browsers
       - ${FLOW_WORKSPACE:-workspace}:/workspace
     networks: [internet]
     read_only: true
     tmpfs:
-      - /tmp:size=2g,mode=1777
+      - /tmp:size=4g,mode=1777
       - /run/flow/policies:mode=0755
     mem_limit: ${FLOW_SANDBOX_MEMORY:-4g}
-    pids_limit: 2048
+    pids_limit: 8192
     cap_drop: [ALL]
     cap_add:
       - NET_ADMIN # the firewall. Given up, with SETPCAP, before anything else starts.
@@ -82,6 +84,8 @@ services:
     image: ollama/ollama
     profiles: [ollama]
     restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL:
     volumes:
       - ollama:/root/.ollama
     networks: [server]
@@ -93,6 +97,7 @@ networks:
 volumes:
   data: # settings, API keys, conversations
   control: # the sockets between the two containers
-  profile: # the browser profile, with its logins
+  profile: # the main browser's profile, with its logins
+  browsers: # profiles of other browsers, while they are open, and what pip installed
   workspace: # files
   ollama: # models

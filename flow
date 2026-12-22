@@ -41,7 +41,15 @@ case $command in
         *) die "unknown option: $option" ;;
       esac
     done
-    docker info >/dev/null 2>&1 || die "Docker is not running, or you may not use it."
+    memory=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || die "Docker is not running, or you may not use it."
+    # How many browsers fit depends on this limit. Leave some memory for everything else.
+    if [[ -z ${FLOW_SANDBOX_MEMORY:-} ]] && ! grep -qs '^ *FLOW_SANDBOX_MEMORY=.' .env; then
+      share=60
+      [[ ${#profile[@]} -gt 0 ]] && share=40 # a model needs a lot as well
+      megabytes=$((memory / 1048576 * share / 100))
+      megabytes=$((megabytes < 4096 ? 4096 : megabytes > 12288 ? 12288 : megabytes))
+      export FLOW_SANDBOX_MEMORY=${megabytes}m
+    fi
     compose "${files[@]}" ${profile[@]+"${profile[@]}"} up --detach --build --wait \
       || die "Flow did not start. See ./flow logs"
     address=$(in_server url)
