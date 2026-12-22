@@ -15,9 +15,10 @@ folder browser browser   0700 /data/profile
 folder root    workspace 2775 /workspace
 folder agent   workspace 2755 /workspace/.home
 folder browser workspace 2775 /workspace/downloads
-folder root    flow      0750 /run/flow/control
+folder root    flow      0711 /run/flow/control   # passing through is all that anyone needs
 folder browser flow      2770 /run/flow/control/vnc
 folder root    root      0755 /run/flow/policies
+folder root    root      1777 /tmp/.X11-unix
 
 # -- firewall ------------------------------------------------------------------------------
 

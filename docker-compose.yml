@@ -60,7 +60,6 @@ services:
     tmpfs:
       - /tmp:size=2g,mode=1777
       - /run/flow/policies:mode=0755
-    shm_size: 1gb
     mem_limit: ${FLOW_SANDBOX_MEMORY:-4g}
     pids_limit: 2048
     cap_drop: [ALL]
@@ -72,6 +71,7 @@ services:
       - KILL # stop them
       - CHOWN # prepare the volumes
       - FOWNER
+      - FSETID
       - DAC_OVERRIDE # serve files from the workspace, whoever owns them
     security_opt:
       - no-new-privileges

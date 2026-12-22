@@ -398,14 +398,25 @@ def build_namespace(
             if new_tab:
                 await session.new_tab()
             page = await session.page()
-            try:
-                await page.goto(url, wait_until="domcontentloaded")
-            except Exception as error:
-                if "Download is starting" in str(error) or "ERR_ABORTED" in str(error):
-                    session.notes.append("The URL did not open as a page; it may be a download.")
-                    await asyncio.sleep(1.5)
-                    return
-                raise ToolError(f"Could not open {url}: {_brief(error, 2)}") from None
+            for last_try in (False, False, True):
+                try:
+                    await page.goto(url, wait_until="domcontentloaded")
+                    break
+                except Exception as error:
+                    message = str(error)
+                    if "Download is starting" in message or "ERR_ABORTED" in message:
+                        session.notes.append(
+                            "The URL did not open as a page; it may be a download."
+                        )
+                        await asyncio.sleep(1.5)
+                        return
+                    if "interrupted by another navigation" in message:
+                        if not re.search(r'to "(chrome-error|about):', message):
+                            break  # the site redirects by script
+                        if not last_try:  # the error page of an earlier attempt got in the way
+                            await asyncio.sleep(0.3)
+                            continue
+                    raise ToolError(f"Could not open {url}: {_brief(error, 2)}") from None
             await session.settle()
 
         call(run)

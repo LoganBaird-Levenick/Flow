@@ -188,6 +188,25 @@ async def test_screenshot_and_interrupt_mid_wait(pool, site):
     assert "Widget shop" in (await run(pool, "page.title()"))["output"]  # still connected
 
 
+async def test_navigation_right_after_a_failed_one(pool, site):
+    code = f"""
+for _ in range(4):
+    try: goto('http://127.0.0.1:1/')
+    except Exception as error: print(type(error).__name__)
+    goto('{site}/second.html')
+    print(page.title())
+"""
+    result = await run(pool, code)
+    assert result["status"] == "ok", result["output"]
+    assert result["output"].count("Second") == 4
+
+
+async def test_page_that_redirects_by_script(pool, site):
+    result = await run(pool, f"goto('{site}/redirect.html')")
+    assert result["status"] == "ok", result["output"]
+    assert "Title: Second" in result["state"]
+
+
 async def test_bad_url(pool):
     result = await run(pool, "goto('http://127.0.0.1:1/')")
     assert "Could not open" in result["output"] and "Traceback" not in result["output"]

@@ -11,7 +11,7 @@ from typing import Any
 
 from . import __version__
 
-DIM, BOLD, RED, RESET = "\x1b[2m", "\x1b[1m", "\x1b[31m", "\x1b[0m"
+DIM, RED, RESET = "\x1b[2m", "\x1b[31m", "\x1b[0m"
 
 
 class CommandError(Exception):
@@ -113,10 +113,14 @@ def run(options: argparse.Namespace) -> int:
 def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
     answer: str | None = None
     failed = False
+    streaming = ""  # what kind of text is on the screen right now
     path = f"sessions/{session}/answer"
     for event in client.events(session, after):
         match event["type"]:
             case "delta" if event["kind"] in ("thinking", "code", "output"):
+                if event["kind"] != streaming:
+                    streaming = event["kind"]
+                    terminal.line(f"─── {streaming}", DIM)
                 terminal.write(event["text"], DIM)
             case "reply":
                 if event.get("final"):
@@ -124,10 +128,13 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 elif event["text"]:
                     terminal.line(event["text"])
             case "code":
-                terminal.line(f"─── python ─── {_gist(event['code'])}", BOLD)
+                if streaming != "code":
+                    terminal.line(f"─── code\n{event['code']}", DIM)
+                streaming = ""
             case "result":
-                style = "" if event["status"] == "ok" else RED
-                terminal.line(f"─── {event['status']}, {event['duration']:.1f} s", style or DIM)
+                style = DIM if event["status"] == "ok" else RED
+                terminal.line(f"─── {event['status']}, {event['duration']:.1f} s", style)
+                streaming = ""
             case "ask":
                 client.call("POST", path, {"text": terminal.ask(event["question"]) or "Done."})
             case "approval":
@@ -145,12 +152,6 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
             terminal.write("\n")
         print(answer)
     return 0 if answer is not None and not failed else 1
-
-
-def _gist(code: str) -> str:
-    lines = [line.strip() for line in code.splitlines() if line.strip()]
-    first = next((x for x in lines if not x.startswith(("import ", "from "))), lines[0])
-    return first if len(first) <= 80 else first[:79] + "…"
 
 
 def serve(_: argparse.Namespace) -> int:
