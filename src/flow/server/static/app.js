@@ -4,7 +4,7 @@ import { picker } from "./controls.js";
 import { initDevices, notify } from "./devices.js";
 import { $, api, attempt, h, icon, keep, placeIcons, toast } from "./dom.js";
 import { initFiles, showFiles } from "./files.js";
-import { homeKnows, homeShows, initHome } from "./home.js";
+import { homeKnows, homeShows, initHome, takePage } from "./home.js";
 import { showLogins } from "./logins.js";
 import { initModels } from "./models.js";
 import { openPalette } from "./palette.js";
@@ -31,6 +31,7 @@ const asked = new Set(); // questions that the user has been told about
 const place = () => {
   const [, name = "", id = "", part = ""] = location.hash.split("/");
   if (name === "models") return ["settings", "models", ""]; // where it was at first
+  if (name === "from") return ["home", id, name]; // from the extension
   return [PAGES.has(name) ? name : "home", id, part];
 };
 
@@ -50,6 +51,7 @@ function navigate() {
   if (next !== "browser") leaveBrowser();
   if (next === "files") showFiles();
   if (next === "logins") showLogins();
+  if (part === "from") takePage(id);
   if (next === "settings") { showSettings(id, state); if (moved) learn(); }
   if (next === "home" && matchMedia("(pointer: fine)").matches) $("task").focus({ preventScroll: true }); // no keyboard on phones
   showLatest();

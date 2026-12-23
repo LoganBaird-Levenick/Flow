@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Hand this page to Flow</title>
+  <link rel="stylesheet" href="page.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <header>
+    <p class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 12c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0M4 21c4.5-4.5 7.5-4.5 12 0s7.5 4.5 12 0"/></svg>Flow</p>
+    <button type="button" class="quiet" id="more">Bring over logins…</button>
+  </header>
+
+  <form id="hand" hidden>
+    <p class="about"><strong id="title"></strong><small id="host"></small></p>
+    <textarea id="task" rows="3" maxlength="4000" placeholder="What should Flow do with this page?" aria-label="Task" autofocus></textarea>
+    <div class="ideas" id="ideas">
+      <button type="button">Compare this with other shops</button>
+      <button type="button">Find out more about this</button>
+      <button type="button">Check whether this is true</button>
+    </div>
+    <label class="toggle" id="with-text" hidden><span><strong id="text-label">Include the text of the page</strong><small id="text-hint">Flow opens the page itself. It needs the text only where it is not signed in.</small></span><input type="checkbox" role="switch" id="text"></label>
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <button class="primary" id="go">Continue in Flow</button>
+  </form>
+
+  <div id="cannot" hidden>
+    <p id="why"></p>
+    <button type="button" class="primary" id="connect" hidden>Connect to Flow</button>
+  </div>
+</body>
+</html>

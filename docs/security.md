@@ -57,6 +57,10 @@ gives it back when it is done. If you let it keep logins fresh, it stays allowed
 every half hour whether their session is a new one, and sends it. It has no server and no code from
 elsewhere.
 
+When you hand over a page, the extension may look at that one tab because you clicked its icon. Flow
+gets the address and the title, and the text only if you switch that on. No task starts with the key:
+Flow shows you the task, and you start it there.
+
 **What other programs can do.** The key for MCP opens only that connection. With it, a program can
 start tasks, with your logins too if it says so, and see those that it started.
 

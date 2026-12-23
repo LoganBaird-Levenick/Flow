@@ -16,6 +16,7 @@ src/flow/
     show.py        makes a routine from what the user has done once in the live window
     alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
     vault.py       saved passwords and passkeys
+    handed.py      the page that the extension hands over
     details.py     name, address and the like, for forms
     mailbox.py     one-time codes from the user's mail; managers.py: logins from Bitwarden
     cipher.py      encrypts passwords and keys before they are written to the disk
@@ -72,7 +73,7 @@ src/flow/
     bridge.py      makes Playwright's async API synchronous and interruptible
   cli.py           the `flow` command
 docker/            Dockerfile, entrypoint with the firewall, seccomp profile
-extension/         copies logins, bookmarks and settings from the user's browser into Flow;
+extension/         hands over the open page, and copies logins, bookmarks and settings from the user's browser into Flow;
                    fresh.js sends picked logins again when they change
 scripts/icons.mjs  picks the icons that the interface uses from Lucide
 scripts/app_icons.py   draws the icons for the home screen

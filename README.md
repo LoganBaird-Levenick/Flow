@@ -102,8 +102,8 @@ get there, all under **Browser** and **Logins**:
 - **Bring them over.** The extension in the folder `extension` copies what you select from Chrome,
   Edge, Brave or another browser built on Chromium: the cookies of single sites, bookmarks, and
   languages, time zone, zoom and theme. Open `chrome://extensions`, switch on developer mode, choose
-  **Load unpacked**, select the folder, and paste the code that Flow shows under **Browser → Bring
-  over**. From Firefox and Safari, export bookmarks and passwords and drop the files there.
+  **Load unpacked**, select the folder, click Flow's icon, and paste the code that Flow shows under
+  **Browser → Bring over**. From Firefox and Safari, export bookmarks and passwords and drop the files there.
 - **Save a user name and password.** When the agent meets a login page, it asks Flow to sign in.
   Flow types the password into the page itself, only on the site it belongs to, and while no code of
   the agent runs. If the site wants a code, Flow works it out when you saved the key for it, or asks
@@ -122,6 +122,9 @@ More that helps, all optional:
   mailbox you connect under **Logins** (IMAP; Gmail and others want an app password for this).
 - **Bitwarden.** Flow asks for the one login that a task needs. With Bitwarden's Agent Access, an
   early preview, you allow each one on your computer. With `bw serve` it also works for Vaultwarden.
+- **From the page you are on.** Click Flow's icon in your everyday browser, say what to do with the
+  page, such as "Compare this with other shops", and Flow opens with the task filled in. It gets the
+  address, and the text only if you say so.
 - **Logins that stay fresh.** Tick **Keep these logins fresh** in the extension, and Flow gets the
   new session when you sign in to one of these sites again in your everyday browser.
 

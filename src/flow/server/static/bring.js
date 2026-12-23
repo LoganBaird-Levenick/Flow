@@ -43,7 +43,7 @@ export const showBring = attempt(async (box) => {
       h("p", {}, "It copies what you choose from the Chrome, Edge or Brave you use every day: the sites where you are signed in, your bookmarks, languages, time zone, zoom and theme."),
       h("ol", { className: "steps panel pad" },
         h("li", {}, h("div", {}, h("p", {}, "In your browser, open ", h("code", {}, "chrome://extensions"), ", switch on developer mode, choose “Load unpacked” and select the folder ", h("code", {}, "extension"), " in Flow's folder."))),
-        h("li", {}, h("div", {}, h("p", {}, "Click Flow in the list of extensions and paste this code:"),
+        h("li", {}, h("div", {}, h("p", {}, "Click Flow in the list of extensions, then “Connect to Flow”, and paste this code:"),
           h("div", { className: "snippet" }, h("pre", { id: "import-code" }, code), button("copy", "Copy the code", { bare: true, onclick: () => copy(code) })))),
         h("li", {}, h("div", {}, h("p", {}, "Choose what to bring over. Nothing is copied before you have chosen it, and it goes to this computer only."))))),
     h("section", { className: "block" }, h("h2", {}, "From a file"),

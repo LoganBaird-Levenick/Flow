@@ -243,6 +243,22 @@ export function fillIn(task) {
   requestAnimationFrame(() => { fit(); $("page-home").scrollTo({ top: 0 }); $("task").focus(); });
 }
 
+/** Fill in the form with the page that the extension has handed over. */
+export const takePage = attempt(async (id) => {
+  history.replaceState(null, "", "#/");
+  const { url, title, text, task } = await api("GET", `handed/${id}`);
+  const { hostname } = new URL(url), area = $("task");
+  area.value = `${task}\n\nThis is about the page that I am on${title ? `, “${title}”` : ""}: ${url}`;
+  if (text) {
+    area.value += "\nWhat I see there is in the attached file.";
+    attach([new File([`${title}\n${url}\n\n${text}`], `${hostname.replace(/^www\./, "")}.md`, { type: "text/markdown" })]); // a .txt could be a table
+  }
+  setRepeat(null);
+  fit();
+  area.focus();
+  area.setSelectionRange(task.length, task.length);
+});
+
 export function homeKnows({ models, active, sandbox }) {
   settings = { models, active };
   maximum = sandbox?.max_browsers || 1;

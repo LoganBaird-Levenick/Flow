@@ -1,16 +1,19 @@
-"""The extension that copies logins, bookmarks and settings from the user's browser into Flow."""
+"""The extension: it brings logins, bookmarks and settings into Flow, and the page that is open."""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 
+import httpx2 as httpx
 import pytest
 from playwright.async_api import async_playwright, expect
 
 from .conftest import find_chrome
-from .test_agent import browsers, flow, sandbox  # noqa: F401
+from .test_agent import TOKEN, Script, browsers, flow, sandbox, say  # noqa: F401
+from .test_browser import site  # noqa: F401
 from .test_ui import serve
 
 FOLDER = Path(__file__).parents[1] / "extension"
@@ -97,13 +100,13 @@ async def test_logins_stay_fresh(page, flow, browsers):  # noqa: F811
     """A picked site is sent again after the user has signed in there anew."""
     context = page.context
 
-    async def signed_in(value: str, site: str = "mail.test") -> None:
+    async def signed_in(value: str, on: str = "mail.test") -> None:
         await context.add_cookies(
             [
                 {
                     "name": "sid",
                     "value": value * 20,
-                    "domain": f".{site}",
+                    "domain": f".{on}",
                     "path": "/",
                     "httpOnly": True,
                 }
@@ -138,8 +141,8 @@ async def test_logins_stay_fresh(page, flow, browsers):  # noqa: F811
     flow.server.fleet.leases["main"].user = None
     await renew()
     assert [c["value"] for c in browsers.cookies] == ["b" * 20]
-    [site] = [s for s in (await flow.http.get("/api/browser/sites")).json() if s["fresh"]]
-    assert site["site"] == "mail.test"
+    [fresh] = [s for s in (await flow.http.get("/api/browser/sites")).json() if s["fresh"]]
+    assert fresh["site"] == "mail.test"
 
     await page.reload()
     await page.get_by_role("button", name="Stop for mail.test").click()
@@ -160,3 +163,62 @@ async def test_a_wrong_code(page, browsers):  # noqa: F811
     await connect.click()
     await expect(problem).to_contain_text("does not answer")
     assert browsers.settings["languages"] == []
+
+
+async def test_handing_over_a_page(page, flow, site, workspace):  # noqa: F811
+    """The small window behind the icon, for the tab in front."""
+    context = page.context
+    shop = await context.new_page()
+    await shop.goto(f"{site}/index.html")
+    popup = await context.new_page()
+    # In a test it is a tab of its own, so the tab in front has to be named.
+    await popup.add_init_script(
+        f"const real = chrome.tabs.query.bind(chrome.tabs);"
+        f"chrome.tabs.query = () => real({{ url: '{site}/*' }});"
+    )
+    address = page.url.replace("page.html", "popup.html")
+    await popup.goto(address)
+    await expect(popup.locator("#cannot")).to_contain_text("you hand the page")
+    await page.get_by_label("Connection code").fill(page.code)
+    await page.get_by_role("button", name="Connect", exact=True).click()
+    await expect(page.locator("#connected")).to_be_visible()
+
+    await popup.goto(address)
+    await expect(popup.locator("#title")).to_have_text(await shop.title())
+    await expect(popup.get_by_role("switch")).not_to_be_checked()
+    await shop.evaluate("getSelection().selectAllChildren(document.querySelector('h1'))")
+    await popup.goto(address)
+    await expect(popup.get_by_role("switch", name="text that you selected")).to_be_checked()
+    await popup.get_by_role("button", name="Compare this with other shops").click()
+    await context.request.get(
+        f"{page.code.split('#')[0]}login?token={TOKEN}"
+    )  # so that this browser is signed in to Flow
+    async with context.expect_page() as opened:
+        await popup.get_by_role("button", name="Continue in Flow").click()
+    started = await opened.value
+    task = started.get_by_label("Task", exact=True)
+    await expect(task).to_have_value(re.compile(f"^Compare this.*“.+”: {re.escape(site)}", re.S))
+    await expect(started.locator("#attached")).to_contain_text("127.0.0.1.md")
+    assert started.url.endswith("/#/")
+    flow.model = Script(say("Done."))
+    await started.get_by_role("button", name="Start", exact=True).click()
+    await expect(started.locator("#log-slot")).to_contain_text("Done.")
+    [file] = workspace.rglob("127.0.0.1.md")
+    assert (await shop.locator("h1").inner_text()) in file.read_text()
+
+
+async def test_what_the_key_of_the_extension_opens(flow):  # noqa: F811
+    key = {"Authorization": f"Bearer {flow.server.settings.token_for('import')}"}
+    transport = httpx.ASGITransport(app=flow.server.app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as other:
+        page = {"url": "https://shop.test/lamp", "title": "A  lamp", "task": "Compare"}
+        given = await other.post("/api/import", json={"page": page}, headers=key)
+        id = given.json()["page"]
+        assert (await other.get(f"/api/handed/{id}", headers=key)).status_code == 401
+        wrong = {"page": {"url": "javascript:alert(1)"}}
+        assert (await other.post("/api/import", json=wrong, headers=key)).status_code == 400
+    assert (await flow.http.get(f"/api/handed/{id}")).json()["title"] == "A lamp"
+    assert flow.server.store.sessions == {}
+    for _ in range(30):
+        flow.server.personal.handed.put(page)
+    assert (await flow.http.get(f"/api/handed/{id}")).status_code == 404

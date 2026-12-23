@@ -13,6 +13,7 @@ from starlette.routing import Route
 
 from . import importer
 from .fleet import MAIN
+from .handed import Handed
 from .importer import ImportProblem
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ async def body_of(request: Request) -> dict[str, Any]:
 class Personal:
     def __init__(self, server: Server) -> None:
         self.server = server
+        self.handed = Handed()
 
     def routes(self) -> list[Route]:
         post, put, delete = ["POST"], ["PUT"], ["DELETE"]
@@ -53,6 +55,7 @@ class Personal:
             Route("/api/browser/sites/{site}", self.forget_site, methods=delete),
             Route("/api/import", self.import_bundle, methods=post),
             Route("/api/import/file", self.import_file, methods=post),
+            Route("/api/handed/{id}", self.get_handed),
         ]
 
     # -- logins ---------------------------------------------------------------------------
@@ -156,6 +159,8 @@ class Personal:
         body = await body_of(request)
         if not body:  # the extension wants to know whether its token is right
             return JSONResponse({})
+        if isinstance(body.get("page"), dict):
+            return JSONResponse({"page": self.handed.put(body["page"])})
         cookies = importer.cookies(body["cookies"]) if body.get("cookies") else []
         result = await self._bring_in(cookies, body.get("bookmarks"), body.get("settings"))
         if isinstance(body.get("kept"), list):
@@ -170,6 +175,9 @@ class Personal:
             for site in kept[:500]
         }
         settings.save()
+
+    async def get_handed(self, request: Request) -> JSONResponse:
+        return JSONResponse(self.handed.get(request.path_params["id"]))
 
     async def import_file(self, request: Request) -> JSONResponse:
         """A file that some program has exported. Its content says what it is."""
