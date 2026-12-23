@@ -1,6 +1,7 @@
 // Renders a session's event stream: as a conversation, and as a notebook of what ran.
 import { select } from "./controls.js";
-import { api, attempt, h, icon, seconds } from "./dom.js";
+import { api, attempt, dollars, h, icon, seconds } from "./dom.js";
+import { citing } from "./sources.js";
 import { markdown } from "./markdown.js";
 import { describe, plain, stateOf } from "./tasks.js";
 
@@ -30,6 +31,7 @@ export class Conversation {
     this.changed = changed;
     this.steps = new Map(); // tool-call id -> nodes
     this.parts = new Map(); // session id of a helper -> its row in the plan
+    this.sources = new Map(); // number -> where a fact comes from
     this.live = null;
     this.lastSeq = 0;
     this.meter = { text: "", title: "" };
@@ -139,12 +141,38 @@ export class Conversation {
     this.add(h("section", { className: "plan" }, h("h3", {}, icon("users"), parts.length > 1 ? `Split into ${parts.length} parts` : "Handed on one part"), h("ol", {}, rows)));
   }
 
-  on_user({ text }) { this.add(h("div", { className: "user" }, text)); }
+  on_user({ text }) {
+    const limit = this.steps.get("limit");
+    if (limit?.row) { limit.row.remove(); limit.node.classList.add("done"); }
+    this.add(h("div", { className: "user" }, text));
+  }
 
-  on_reply({ text, thinking, usage }) {
+  on_source(source) { this.sources.set(source.n, source); }
+
+  /** A fresh look has compared the answer with the task. */
+  on_final_check({ outcome, missing }) {
+    const good = outcome === "done";
+    this.add(h("div", { className: `notice ${good ? "info" : "warning"}` }, icon(good ? "circle-check" : "scan-search"),
+      good ? h("span", {}, "Compared with the task: nothing is missing.") : h("div", {}, "Compared with the task, this is missing, so the agent goes on:", markdown(missing))));
+  }
+
+  /** The model has cost as much as it may. */
+  on_limit({ kind, limit, text }) {
+    this.settle();
+    const more = attempt(async () => {
+      await api("PATCH", `sessions/${this.id}`, { budget: limit * 2 });
+      await this.post("message", { text: "Go on." });
+    });
+    const row = kind === "task" ? h("div", { className: "row" }, h("button", { className: "primary", onclick: more }, `Go on, up to ${dollars(limit * 2)}`)) : null;
+    const node = h("div", { className: "card" }, heading("gauge", "The limit is reached"), h("p", {}, text), row);
+    this.steps.set("limit", { node, row });
+    this.add(node);
+  }
+
+  on_reply({ text, thinking, usage, final }) {
     this.clearLive();
     if (thinking) this.add(h("details", { className: "thinking" }, h("summary", {}, "Thought", icon("chevron-right", "small")), h("div", {}, thinking)));
-    if (text) this.add(markdown(text));
+    if (text) this.add(citing(markdown(text), this.sources, (name) => `/api/sessions/${this.id}/images/${name}`, final));
     if (usage?.input && usage.context) {
       const used = usage.input + usage.output;
       this.meter = {

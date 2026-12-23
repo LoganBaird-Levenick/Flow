@@ -1,5 +1,5 @@
 // Routines: tasks that repeat, what they found, and when they run next.
-import { APPROVALS, limitField, moneyWords, NOTIFY, pickLogins, siteFields } from "./choices.js";
+import { APPROVALS, budgetField, limitField, moneyWords, NOTIFY, pickLogins, siteFields } from "./choices.js";
 import { actions, blank, dialog, field, select, sure, toggle } from "./controls.js";
 import { $, api, attempt, button, copy, h, icon, keep, seconds, toast } from "./dom.js";
 import { markdown } from "./markdown.js";
@@ -169,10 +169,11 @@ function edit(routine) {
     const tell = () => { which.textContent = some.length ? `Only for ${some.join(", ")}` : "Only for some sites…"; which.hidden = !logins.input.checked; };
     tell();
     const sites = siteFields(routine), { root: limit, field: limitLine } = limitField(routine.spend);
+    const budget = budgetField(routine.budget);
     const forget = toggle("Ask again about what I have allowed", false, null, routine.allowed.map(allowedWords).join(", "));
     return h("form", { className: "fields", onsubmit: attempt(async (event) => {
       event.preventDefault();
-      const changes = { title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value, approve: approve.value, logins: logins.input.checked, login_sites: some, spend: limit.value, ...sites.read() };
+      const changes = { title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value, approve: approve.value, logins: logins.input.checked, login_sites: some, spend: limit.value, budget: budget.value, ...sites.read() };
       if (forget.input.checked) changes.allowed = [];
       if (task.value.trim() !== routine.task) changes.task = task.value;
       await save(routine, changes);
@@ -185,6 +186,7 @@ function edit(routine) {
       field("Tell me", notify), field("Ask me", approve),
       h("div", { className: "wide" }, logins, which),
       ...sites.fields, limitLine,
+      field("Each run may cost", budget, "In US dollars, for the model. Empty: the usual limit from the settings.", "wide"),
       routine.allowed.length ? h("div", { className: "wide" }, forget) : null,
       h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, "Cancel"), h("button", { className: "primary" }, "Save")));
   });

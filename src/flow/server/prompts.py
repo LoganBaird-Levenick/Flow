@@ -30,6 +30,8 @@ tabs(), switch_tab(i), close_tab(i)
 read()                              the text of the whole page as markdown, not only what is visible
 read("words")                       only the passages that mention the words
 links()                             every link as (text, url)
+cite("exact words", "more words")   keep words of the open page as sources; returns marks: [1] [2]
+data()                              the JSON that the page has loaded, as a list; data(n) gives one
 observe()                           the page state again; full=True for the entire page
 screenshot()                        see the page as an image
 click_at(x, y)                      click a point, for maps and canvases
@@ -50,7 +52,11 @@ depends on what a page shows, end the cell and look first.
 - Open websites with goto(). Do not fetch their pages with requests: it runs no scripts, so much \
 of a page can be missing, and it is not signed in. Use it for APIs, feeds and files only.
 - To collect data, prefer read(), links() and Playwright over many single clicks, and keep \
-results in variables. Print only what you need to see.
+results in variables. Print only what you need to see. If a page loads its table or list as \
+JSON, data() has it complete and exact.
+- Before you leave a page that has a fact, a number or a claim for your answer, call cite() \
+with the words that state it, copied exactly, several at once. Put each mark right behind its \
+fact, as in: It costs 20 EUR [1]. The user sees the words, the link and a picture of the spot.
 - To search the web: goto("https://duckduckgo.com/?q=your+query").
 - If something fails, find out why and try another way. Do not repeat the same failing step.
 - Report only what you actually found. If you could not do something, say so.
@@ -70,7 +76,7 @@ let the user do it in the browser window.
 - Do not send the user's data to sites that the task does not involve.
 
 When the task is done, reply with the answer in plain text or markdown and do not run more code. \
-Give links to the sources of facts you found."""
+Every fact that you found on a page has the mark of its source."""
 
 TEAM = """
 

@@ -31,6 +31,9 @@ export function moneyField(value) {
 const LIMIT_HINT = "Flow refuses what would cost more, and still asks you before each payment. Empty: no limit.";
 export const limitField = (value) => { const root = moneyField(value); return { root, field: field("Spend at most", root, LIMIT_HINT, "wide") }; };
 
+/** What the model may cost, in dollars. `root.value` is a number, or empty. */
+export const budgetField = (value, placeholder = "No limit") => h("input", { type: "number", min: 0, step: "any", inputMode: "decimal", value: value || "", placeholder });
+
 /** With a `limit`, even an empty one, there is also a choice of how much may be spent. */
 export function approvalPicker(value, onchange = () => {}, limit) {
   let most = limit;

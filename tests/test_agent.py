@@ -57,6 +57,8 @@ class Script:
         self.seen: list[list[Message]] = []
         self.looks: list[str] = []  # what a second look finds. Otherwise all is well
         self.looked: list[str] = []  # what it was shown
+        self.checks: list[str] = []  # what a check of the answer finds. Otherwise no answer
+        self.checked: list[str] = []  # what that was shown
         self.caps = Capabilities(context_window, vision, True)
         self.config = ModelConfig("x", "openai", "script")
 
@@ -70,6 +72,10 @@ class Script:
         if system.startswith("You check one step"):
             self.looked.append(messages[0].text)
             yield say(self.looks.pop(0) if self.looks else "YES\nIt belongs to it.")
+            return
+        if system.startswith("You check the answer"):
+            self.checked.append(messages[0].text)
+            yield say(self.checks.pop(0)) if self.checks else Reply(Message("assistant"))
             return
         self.seen.append(list(messages))
         reply = self.replies.pop(0)

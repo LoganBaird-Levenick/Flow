@@ -2,7 +2,7 @@
 import { Conversation } from "./chat.js";
 import { approvalPicker, moneyWords, siteWords } from "./choices.js";
 import { actions, dialog, field, sure } from "./controls.js";
-import { $, api, attempt, autosize, button, h, icon, keep } from "./dom.js";
+import { $, api, attempt, autosize, button, dollars, h, icon, keep, short } from "./dom.js";
 import { makeRoutine } from "./routines.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { LiveView, columns } from "./windows.js";
@@ -10,6 +10,15 @@ import { LiveView, columns } from "./windows.js";
 const SHAPE = 1280 / 800;
 const CAPTION = 30; // the height of a tile's caption, as in style.css
 const GAP = 12;
+
+/** What models have read, written and cost for a task. */
+function costTag({ tokens, cost }) {
+  const read = tokens.input || 0, written = tokens.output || 0;
+  if (!read && !written) return null;
+  const words = `${read.toLocaleString()} tokens read and ${written.toLocaleString()} written by models`;
+  const unknown = tokens.unpriced ? " Not all of it has a known price: enter it in the settings of the model." : "";
+  return h("span", { className: "tag", title: `${words}.${unknown}` }, icon(cost ? "coins" : "cpu", "small"), cost ? `${dollars(cost)}${unknown ? " and more" : ""}` : `${short(read + written)} tokens`);
+}
 
 let page = null;
 let approve = null;
@@ -188,11 +197,12 @@ class TaskPage {
     keep($("task-title"), [task.title], () => task.title);
     $("task-title").title = task.title;
     const open = windows.length;
-    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large, task.sites, task.use_sites, task.spent], () => [
+    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large, task.sites, task.use_sites, task.spent, task.tokens, task.cost], () => [
       this.pausing ? h("span", { className: "state live" }, "Finishing this step…") : stateChip(shown),
       task.browsers > 1 && open && !large ? h("span", { className: "hint" }, `${open} of ${task.browsers} browsers open`) : null,
       task.sites.length ? h("span", { className: "tag", title: `Opens only: ${task.sites.join(", ")}` }, icon("lock", "small"), siteWords(task.sites)) : null,
       task.use_sites.length ? h("span", { className: "tag", title: `Fills in and sends only on: ${task.use_sites.join(", ")}` }, icon("mouse-pointer-click", "small"), siteWords(task.use_sites)) : null,
+      costTag(task),
       ...Object.entries(task.spent).map(([currency, amount]) => h("span", { className: "tag", title: task.spend ? `Spent, of at most ${moneyWords(task.spend)}` : "Spent in this task" }, icon("wallet", "small"), moneyWords(`${amount} ${currency}`))),
     ]);
 

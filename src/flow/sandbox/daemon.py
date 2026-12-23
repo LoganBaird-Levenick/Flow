@@ -281,6 +281,7 @@ class Api:
                     limit=int(body.get("limit", 12_000)),
                     observe=bool(body.get("observe", True)),
                     config=browser.kernel_config if browser else None,
+                    cited=int(body.get("cited", 0)),
                 ):
                     if event["type"] == "done":
                         if guard:

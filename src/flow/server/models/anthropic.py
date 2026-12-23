@@ -199,7 +199,9 @@ class Anthropic:
             details = response.stop_details
             why = getattr(details, "explanation", None) or getattr(details, "category", None)
             note = "The model declined this request" + (f": {why}" if why else ".")
-            return Reply(Message("assistant", text=text or note), stop="refusal", thinking=thinking)
+            return Reply(
+                Message("assistant", text=text or note), _usage(usage), thinking, "refusal"
+            )
         return Reply(
             message=Message(
                 "assistant",
@@ -208,12 +210,7 @@ class Anthropic:
                 native={"content": blocks} if blocks else None,
                 native_model=self.config.model,
             ),
-            usage=Usage(
-                (usage.input_tokens or 0)
-                + (usage.cache_read_input_tokens or 0)
-                + (usage.cache_creation_input_tokens or 0),
-                usage.output_tokens or 0,
-            ),
+            usage=_usage(usage),
             thinking=thinking,
             stop="tools"
             if reason == "tool_use"
@@ -240,6 +237,12 @@ class Anthropic:
         if isinstance(error, anthropic.APIConnectionError):
             return ModelError(f"Cannot reach the Anthropic API: {error}")
         return ModelError(f"{label}: {error}")
+
+
+def _usage(usage: Any) -> Usage:
+    cached, written = usage.cache_read_input_tokens or 0, usage.cache_creation_input_tokens or 0
+    total = (usage.input_tokens or 0) + cached + written
+    return Usage(total, usage.output_tokens or 0, cached, written)
 
 
 def _safe_id(call_id: str) -> str:

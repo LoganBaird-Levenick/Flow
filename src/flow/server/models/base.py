@@ -79,8 +79,11 @@ class Tool:
 
 @dataclass(frozen=True)
 class Usage:
-    input_tokens: int = 0
+    input_tokens: int = 0  # all of them, those from the cache as well
     output_tokens: int = 0
+    cached: int = 0  # of the input: read from the provider's cache, which costs less
+    written: int = 0  # of the input: written to the cache, which costs more
+    cost: float | None = None  # in dollars, if it is known
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,7 @@ class Capabilities:
     context_window: int
     vision: bool
     tools: bool
+    price: tuple[float, float, float] | None = None  # for a million tokens, see costs.py
 
 
 @dataclass(frozen=True)
@@ -137,9 +141,13 @@ class ModelConfig:
     api_key: str = ""
     context_window: int | None = None  # None: ask the provider
     vision: bool | None = None  # None: ask the provider
-    tools: Literal["auto", "native", "text"] = "auto"
+    tools: Literal["auto", "native", "text", "clicks"] = "auto"
     effort: str = ""
     temperature: float | None = None
+    # Dollars for a million tokens. None: look it up.
+    price_input: float | None = None
+    price_output: float | None = None
+    price_cached: float | None = None
 
     @property
     def label(self) -> str:

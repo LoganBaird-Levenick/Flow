@@ -66,6 +66,7 @@ class Routine:
     login_sites: list[str] = field(default_factory=list)
     use_sites: list[str] = field(default_factory=list)
     spend: str = ""
+    budget: float = 0
     approve: str = "important"
     model: str = ""
     allowed: list[str] = field(default_factory=list)  # clicks that need no question any more

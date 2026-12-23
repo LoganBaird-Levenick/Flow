@@ -93,13 +93,20 @@ class Steps:
             result = await self.sandbox.execute(
                 self.session.id, code, browser=self.session.browser, timeout=timeout,
                 limit=self.limit, observe=observe, on_output=on_output or self.show_output,
-                guard=self.rules(guard),
+                guard=self.rules(guard), cited=len(self.session.sources),
             )  # fmt: skip
+            self._keep_sources(result)
             self.stopped |= result.stopped.keys()
             if result.status != "waiting":
                 return result
             for item in result.held:  # a sensitive page is open that the agent would see
                 await self._settle(item, look=False)
+
+    def _keep_sources(self, result: CellResult) -> None:
+        for source in result.sources:
+            picture = source.pop("picture", "")
+            name = self.session.save_image("image/jpeg", picture)[1] if picture else ""
+            self.session.add_source(source, name)
 
     def rules(self, guard: str) -> dict[str, Any]:
         """What the sandbox is to hold back. See flow.sandbox.guard."""

@@ -28,8 +28,9 @@ from .agent import Agent
 from .alerts import Alerts
 from .automation import Automation
 from .check import Checks
-from .choices import approval, chosen
+from .choices import approval, chosen, clean_budget
 from .config import Settings
+from .costs import Costs, Metered
 from .devices import Devices
 from .fleet import MAIN, Fleet
 from .installation import Installation
@@ -67,6 +68,7 @@ class Server:
         self.fleet = Fleet(sandbox)
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
+        self.costs = Costs(settings)
         self.safety = Safety(settings)
         self.mailbox = Mailbox(settings)
         self.manager = Manager(settings)
@@ -83,30 +85,41 @@ class Server:
 
     # -- running the agent ----------------------------------------------------------------
 
-    def connection(
-        self, session: Session, brief: bool = False
-    ) -> Callable[[], Awaitable[ChatModel]]:
-        """A way to the model of a task, or to one that does not think for long."""
+    def connection(self, session: Session, role: str = "") -> Callable[[], Awaitable[ChatModel]]:
+        """A way to the model of a task, or to the one that has a role in it."""
 
         async def connect() -> ChatModel:
-            config = self.settings.model_for(session.model)
+            config = self.settings.role(role) if role else None
+            config = config or self.settings.model_for(session.model)
             if config is None:
                 raise ModelError("No model is set up yet. Add one in the settings.")
-            return await self.connect(for_short_answers(config) if brief else config)
+            if role == "checks":  # a click waits for the answer
+                config = for_short_answers(config)
+            return Metered(await self.connect(config), self.costs, session)
 
         return connect
+
+    def second_model(self, session: Session) -> Callable[[], Awaitable[ChatModel]] | None:
+        """For when the first one fails. A check or a benchmark is about one model only."""
+        second = self.settings.role("fallback")
+        first = self.settings.model_for(session.model)
+        if session.origin == "check" or second is None or (first and first.id == second.id):
+            return None
+        return self.connection(session, "fallback")
 
     def steps(self, session: Session) -> Steps:
         return Steps(
             session, self.sandbox, self.vault, self.routines, self.safety, self.mailbox,
             self.manager,
-            self.connection(session, brief=True), limit=20_000,
+            self.connection(session, "checks"), limit=20_000,
         )  # fmt: skip
 
     def agent(self, session: Session) -> Agent:
+        checks = self.settings.results.get("final_check", True) and session.origin != "check"
         return Agent(
-            session, self.sandbox, self.connection(session), self.fleet, self.team,
-            self.steps(session), self.routines, self.settings.max_steps,
+            session, self.sandbox, self.connection(session, "helpers" if session.lead else ""),
+            self.fleet, self.team, self.steps(session), self.routines, self.costs,
+            self.second_model(session), checks, self.settings.max_steps,
         )  # fmt: skip
 
     def start(self, session: Session, text: str) -> None:
@@ -171,6 +184,19 @@ class Server:
     async def delete_model(self, request: Request) -> JSONResponse:
         self.settings.remove_model(request.path_params["id"])
         return JSONResponse(self.settings.public())
+
+    async def put_roles(self, request: Request) -> JSONResponse:
+        """Which model does what, what they may cost, and whether answers are checked."""
+        body = await body_of(request)
+        self.settings.set_roles(body.get("roles") or {})
+        self.costs.set_limits(body.get("limits") or {})
+        if "final_check" in body:
+            self.settings.results["final_check"] = bool(body["final_check"])
+            self.settings.save()
+        return JSONResponse(self.settings.public())
+
+    async def get_costs(self, _: Request) -> JSONResponse:
+        return JSONResponse(self.costs.public())
 
     async def activate_model(self, request: Request) -> JSONResponse:
         id = request.path_params["id"]
@@ -241,6 +267,8 @@ class Server:
         if "approve" in body:
             for one in (session, *session.helpers):
                 one.approve = approval(body["approve"])
+        if "budget" in body:
+            session.budget = clean_budget(body["budget"])
         if title := str(body.get("title") or "").strip():
             session.title = title[:120]
         session.save()
@@ -496,6 +524,8 @@ class Server:
                 Route("/api/models", self.put_model, methods=post),
                 Route("/api/models/available", self.available_models, methods=post),
                 Route("/api/models/discover", self.discover),
+                Route("/api/models/roles", self.put_roles, methods=["PUT"]),
+                Route("/api/costs", self.get_costs),
                 *self.installation.routes(),
                 Route("/api/models/{id}", self.delete_model, methods=delete),
                 Route("/api/models/{id}/activate", self.activate_model, methods=post),

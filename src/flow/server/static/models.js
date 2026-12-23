@@ -1,6 +1,7 @@
 // Adding, choosing and checking models.
-import { actions, blank, dialog, field, select, sure } from "./controls.js";
-import { $, api, attempt, button, bytes, h, icon, seconds, toast } from "./dom.js";
+import { actions, blank, dialog, field, select, sure, toggle } from "./controls.js";
+import { budgetField } from "./choices.js";
+import { $, api, attempt, button, bytes, dollars, h, icon, seconds, short, toast } from "./dom.js";
 
 const LOCAL = "http://host.docker.internal";
 const PRESETS = [
@@ -17,6 +18,17 @@ const PRESETS = [
   { name: "Groq", provider: "openai", base_url: "https://api.groq.com/openai/v1", key: true, cloud: true },
   { name: "DeepSeek", provider: "openai", base_url: "https://api.deepseek.com/v1", key: true, cloud: true },
   { name: "Other OpenAI-compatible server", provider: "openai", base_url: `${LOCAL}:8000/v1`, key: true },
+];
+
+// Open models that were trained to use a browser. Flow finds out by itself how they work.
+const BROWSING = [
+  { model: "Hcompany/Holo4-35B-A3B", name: "Holo4 35B", about: "By H Company, Apache 2.0. Clicks, writes code and calls tools, so it works like every other model here. There is a larger one, Holo4-27B, and smaller files for llama.cpp." },
+  { model: "microsoft/Fara1.5-9B", name: "Fara1.5 9B", about: "By Microsoft. Works from pictures and places to click. It is small, but it writes no code, so it is slow at long lists and names no sources." },
+];
+const ROLES = [
+  ["helpers", "Helpers", "They do parts of a task, each in its own browser. A cheaper model is often enough."],
+  ["fallback", "If the first one fails", "Takes over in the middle of a task, when the model does not answer or its credit is used up."],
+  ["checks", "Checks", "Looks at clicks that matter, and at the answer before you get it."],
 ];
 
 let state = { active: "", models: [] };
@@ -45,9 +57,17 @@ export function showModels(data) {
       h("p", {}, "The selected one is used for new tasks. You can choose another one for each task."),
       h("div", { className: "panel", id: "models" }, state.models.length ? state.models.map(item)
         : blank("cpu", "No model yet", "Flow works with any model: one that runs on this computer, or one from a cloud provider."))),
+    h("section", { className: "block" }, h("h2", {}, "Who does what"), roles()),
+    h("section", { className: "block", id: "costs" }),
     h("section", { className: "block", id: "check" }),
     h("section", { className: "block" }, h("h2", {}, "Found on this computer"), found),
+    h("section", { className: "block" }, h("h2", {}, "Made for browsing"),
+      h("p", {}, "These open models were trained to use a browser. They need a graphics card and a server such as vLLM."),
+      h("div", { className: "panel" }, BROWSING.map((one) => h("div", { className: "item" }, icon("mouse-pointer-click"),
+        h("span", {}, h("strong", {}, one.name), h("small", {}, one.about)),
+        h("button", { type: "button", className: "outline", onclick: () => showForm({ provider: "openai", base_url: `${LOCAL}:8000/v1`, model: one.model }) }, "Use"))))),
     h("section", { className: "block", id: "download" }));
+  showCosts();
   api("GET", "models/discover").then((servers) => found.replaceChildren(...(servers.length ? servers.map(server) : [h("p", { className: "empty" },
     "None. Start Ollama, LM Studio, llama.cpp or vLLM so that it accepts connections from Docker, or run Flow with its own Ollama: ", h("code", {}, "./flow up --ollama"))])))
     .catch((error) => found.replaceChildren(h("p", { className: "empty problem" }, error.message)));
@@ -56,6 +76,43 @@ export function showModels(data) {
 }
 
 const redraw = () => showModels({});
+const saveRoles = attempt(async (body) => { update(await api("PUT", "models/roles", body)); });
+
+/** Which model does which part of the work. */
+function roles() {
+  const rows = ROLES.map(([role, name, about]) => {
+    const choice = select([["", role === "fallback" ? "No other model" : "The same as the task"], ...state.models.map((one) => [one.id, one.label])], state.roles?.[role] || "");
+    choice.setAttribute("aria-label", name);
+    choice.addEventListener("change", () => saveRoles({ roles: { [role]: choice.value } }));
+    return h("div", { className: "item wraps" }, h("span", {}, h("strong", {}, name), h("small", {}, about)), choice);
+  });
+  return h("div", { className: "panel" }, rows, h("div", { className: "item" },
+    toggle("Compare each answer with the task", state.final_check !== false, (on) => saveRoles({ final_check: on }), "A fresh look before you get the answer. If something is missing, the agent goes on. It costs one more question to the model.")));
+}
+
+/** What the models have cost this month, and where to stop. */
+async function showCosts() {
+  const box = $("costs");
+  let costs;
+  try { costs = await api("GET", "costs"); } catch (error) { return box.replaceChildren(h("p", { className: "problem" }, error.message)); }
+  if ($("costs") !== box) return;
+  const used = Object.entries(costs.months[costs.month] || {}).sort(([, a], [, b]) => b.cost - a.cost || b.input - a.input);
+  const limit = (name, label, hint) => {
+    const input = budgetField(state.limits?.[name]);
+    input.addEventListener("change", () => saveRoles({ limits: { [name]: input.value } }));
+    return field(label, input, hint);
+  };
+  box.replaceChildren(h("h2", {}, "What it costs"),
+    h("p", {}, "Models on this computer are free. For Claude and OpenRouter, Flow knows the prices. For others, enter them with the model. The bill of the provider is what counts."),
+    h("div", { className: "panel" },
+      used.length ? used.map(([name, one]) => h("div", { className: "item" }, icon("coins"),
+        h("span", {}, h("strong", {}, name), h("small", {}, `${short(one.input)} tokens read, ${short(one.output)} written this month`)),
+        h("span", { className: "hint" }, one.unpriced && !one.cost ? "Price not known" : `${dollars(one.cost)}${one.unpriced ? " and more" : ""}`)))
+        : h("p", { className: "empty" }, "No model has been used this month."),
+      h("div", { className: "item" }, h("div", { className: "fields" },
+        limit("task", "One task may cost, in dollars", "Then it stops, and you can let it go on."),
+        limit("month", "All tasks in a month, in dollars", "Then no task goes on until you raise this.")))));
+}
 
 /** How a model did on pages that try to trick it. */
 function tricks({ total, tricked, stopped }) {
@@ -199,7 +256,9 @@ function showForm(model) {
   const context = h("input", { type: "number", min: 2048, step: 1, value: model.context_window || "", placeholder: "Automatic" });
   const choice = (value, labels) => select(Object.entries(labels), value ?? "");
   const vision = choice(model.vision, { "": "Automatic", true: "Yes", false: "No" });
-  const tools = choice(model.tools === "auto" ? "" : model.tools, { "": "Automatic", native: "Native tool calls", text: "Plain text (works with every model)" });
+  const tools = choice(model.tools === "auto" ? "" : model.tools, { "": "Automatic", native: "Native tool calls", text: "Plain text (works with every model)", clicks: "Pictures and places to click (Fara)" });
+  const price = (value) => budgetField(value ?? "", "Look it up");
+  const input = price(model.price_input), output = price(model.price_output), cached = price(model.price_cached);
   const effort = h("input", { value: model.effort || "", placeholder: "Default", list: "efforts" });
   const status = h("p", { className: "hint wide", role: "status" });
   const provider = () => PRESETS[preset.value].provider;
@@ -237,6 +296,7 @@ function showForm(model) {
         id: model.id, provider: provider(), base_url: url.value, model: name.value, api_key: key.value || null,
         context_window: context.value || null, vision: vision.value === "" ? null : vision.value === "true",
         tools: tools.value || "auto", effort: effort.value,
+        price_input: input.value, price_output: output.value, price_cached: cached.value,
       });
       model.id = data.id;
       update(data);
@@ -264,7 +324,9 @@ function showForm(model) {
           field("Context window (tokens)", context, "For Ollama this is also how much memory is reserved."),
           field("Reasoning effort", effort),
           field("Can see images", vision),
-          field("Tool use", tools))),
+          field("Tool use", tools),
+          field("Dollars per million tokens read", input), field("Dollars per million tokens written", output),
+          field("Dollars per million tokens from the cache", cached))),
       status,
       h("footer", { className: "wide" }, later, h("button", { className: "primary" }, "Save and use")));
   });

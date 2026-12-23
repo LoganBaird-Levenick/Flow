@@ -8,6 +8,7 @@ from collections.abc import Callable
 from .agent import Agent
 from .fleet import Fleet
 from .sessions import Session, SessionStore
+from .sources import renumber
 
 HELPER_MESSAGE = """\
 You are one of several agents that work on a larger task at the same time, each in a browser \
@@ -24,7 +25,7 @@ The whole task, which is not yours to do:
 
 Do only your part. As soon as you have what it asks for, stop and answer. The answer goes to the \
 agent that puts everything together, not to the user: give the facts it needs, complete and \
-short, with the URL where you found each. Say plainly what you could not find."""
+short, each with the mark of its source from cite(). Say plainly what you could not find."""
 
 
 class Team:
@@ -68,14 +69,17 @@ class Team:
         finally:
             lead.emit("delegated", id=call)
         await self.fleet.reclaim(lead)
-        return "\n\n".join(self._report(n, h) for n, h in enumerate(helpers, 1))
+        return "\n\n".join(self._report(n, h, lead) for n, h in enumerate(helpers, 1))
 
     @staticmethod
-    def _report(number: int, helper: Session) -> str:
+    def _report(number: int, helper: Session, lead: Session) -> str:
         outcome = {
             "done": "",
             "stopped": "The user stopped this part. Do not start it again.",
             "failed": f"This part failed: {helper.trouble or 'unknown reason'}",
         }[helper.outcome or "failed"]
-        text = "\n".join(t for t in (outcome, helper.conclusion) if t) or "(no answer)"
+        answer = helper.conclusion
+        if answer:
+            answer = renumber(answer, lead.adopt_sources(helper, answer))
+        text = "\n".join(t for t in (outcome, answer) if t) or "(no answer)"
         return f'<part number="{number}" title="{helper.title}">\n{text}\n</part>'

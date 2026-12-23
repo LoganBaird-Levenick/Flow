@@ -12,7 +12,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
-from . import money, prompts
+from . import finish, money, prompts
+from .costs import Costs
 from .fleet import Fleet
 from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
 from .models.base import without_native
@@ -93,6 +94,9 @@ class Agent:
         team: Team,
         steps: Steps,
         routines: Routines,
+        costs: Costs,
+        fallback: Callable[[], Awaitable[ChatModel]] | None = None,
+        final_check: bool = False,
         max_steps: int = 150,
     ) -> None:
         self.session = session
@@ -108,8 +112,11 @@ class Agent:
             learns=bool(session.routine) and not session.parent,
         )
         self.connect = connect
+        self.fallback = fallback  # to the model that takes over when the first one fails
+        self.costs = costs
+        self.final_check = final_check and not session.lead  # the lead looks at reports itself
         self.max_steps = max_steps
-        self.model: ChatModel
+        self.model: ChatModel | None = None
         self.context_window = 0
         self.vision = False
         self.used_tokens = 0  # as of the latest reply
@@ -128,15 +135,10 @@ class Agent:
     async def run(self, text: str) -> None:
         session = self.session
         session.begin()
-        model: ChatModel | None = None
         outcome, trouble = "failed", ""
         try:
-            model = self.model = await self.connect()
+            await self._meet_the_model()
             async with self.fleet.use(session):
-                capabilities = await model.capabilities()
-                self.context_window = capabilities.context_window
-                self.vision = capabilities.vision
-                self.steps.limit = self.limit
                 self._keep_history_valid()
                 session.history.append(Message("user", await self._with_context(text)))
                 session.save()
@@ -158,8 +160,40 @@ class Agent:
             self._answer_open_calls()
             session.unpaused.set()
             session.end(outcome, trouble)
-            if model is not None:
-                await model.close()
+            if self.model is not None:
+                await self.model.close()
+
+    async def _meet_the_model(self) -> None:
+        try:
+            await self._use(self.connect)
+        except ModelError as error:
+            if not await self._switch(error):
+                raise
+
+    async def _use(self, connect: Callable[[], Awaitable[ChatModel]]) -> None:
+        if self.model is not None:
+            await self.model.close()
+        self.model = await connect()
+        capabilities = await self.model.capabilities()
+        self.context_window = capabilities.context_window
+        self.vision = capabilities.vision
+        self.steps.limit = self.limit
+
+    async def _switch(self, error: ModelError) -> bool:
+        """Go on with the second model, once the first has failed for good."""
+        if self.fallback is None:
+            return False
+        connect, self.fallback = self.fallback, None
+        first = self.model.config.label if self.model is not None else "The model"
+        await self._use(connect)
+        session = self.session
+        # Reasoning belongs to the model that has written it.
+        session.history = [without_native(m) for m in session.history]
+        self.used_tokens = self.measured = 0
+        session.stream("reset", "")
+        text = f"{first} failed: {error} Going on with {self.model.config.label}."
+        session.emit("notice", level="info", text=text)
+        return True
 
     def _keep_history_valid(self) -> None:
         """Reasoning is only accepted back with the same system prompt and tools.
@@ -221,9 +255,13 @@ class Agent:
     async def _loop(self) -> str:
         """Until there is a final answer. Returns why there is none, or nothing."""
         session = self.session
-        nudges = 0
+        nudges = checks = 0
+        worked = False
         for _ in range(self.max_steps):
             await session.wait_while_paused()
+            if limit := self.costs.reached(session):
+                session.emit("limit", **limit)
+                return limit["text"]
             await self._deliver_inbox()
             await self._compact_if_needed()
             reply = await self._ask_model()
@@ -245,10 +283,25 @@ class Agent:
                 continue
 
             final = not calls and not session.inbox
-            self._emit_reply(reply, final=final)
+            if final and worked and self.final_check and checks < finish.ROUNDS:
+                checks += 1
+                check = await self._look_at_answer(text)
+                final = check.word != "missing" and not session.inbox
+                self._emit_reply(reply, final=final)
+                if check.word:
+                    session.emit("final_check", outcome=check.word, missing=check.missing)
+                if check.word == "missing":
+                    session.history.append(
+                        Message("user", finish.BACK.format(missing=check.missing))
+                    )
+                    session.save()
+                    continue
+            else:
+                self._emit_reply(reply, final=final)
             if final:
                 return ""
             nudges = 0 if calls else nudges
+            worked = worked or bool(calls)
             for call in calls:
                 if reply.stop == "length":
                     message = "Your reply was cut off, so this code was not run. Write less code."
@@ -262,6 +315,17 @@ class Agent:
         session.emit("notice", level="info", text=text)
         return text
 
+    async def _look_at_answer(self, answer: str) -> finish.Check:
+        """Whether everything is there that the user has asked for."""
+        session = self.session
+        session.step = "checking the answer"
+        session.publish_team()
+        check = await finish.final_look(
+            self.steps.connect, session.user_messages, answer, finish.steps_of(session.events)
+        )
+        session.count("final check", check.usage)
+        return check
+
     def _emit_reply(self, reply: Reply, final: bool) -> None:
         self.session.emit(
             "reply",
@@ -272,6 +336,7 @@ class Agent:
                 "input": reply.usage.input_tokens,
                 "output": reply.usage.output_tokens,
                 "context": self.context_window,
+                "cost": reply.usage.cost,
             },
         )
 
@@ -294,7 +359,10 @@ class Agent:
                     self.model = TextTools(self.model)
                     continue
                 if not error.retryable or attempt >= len(RETRY_DELAYS):
-                    raise
+                    if error.context_overflow or not await self._switch(error):
+                        raise
+                    attempt = 0
+                    continue
                 delay = RETRY_DELAYS[attempt]
                 attempt += 1
                 session.stream("reset", "")
@@ -302,6 +370,7 @@ class Agent:
                 await asyncio.sleep(delay)
 
     async def _stream(self, history: Sequence[Message], show: bool = True) -> Reply:
+        assert self.model is not None
         async for event in self.model.stream(self.system, history, self.tools):
             if isinstance(event, Delta):
                 if show:

@@ -78,6 +78,10 @@ TOOLS: list[dict[str, Any]] = [
                         "The most it may spend, such as 50 EUR. The user confirms each payment."
                     ),
                 },
+                "budget": {
+                    "type": "number",
+                    "description": "The most that the model may cost for this, in US dollars.",
+                },
             },
             "required": ["task"],
         },
@@ -194,7 +198,7 @@ class Mcp:
         if not task:
             raise ToolError("Say what to do, as `task`.")
         browsers = arguments.get("browsers") or 1
-        limits = ("sites", "use_sites", "login_sites", "spend")
+        limits = ("sites", "use_sites", "login_sites", "spend", "budget")
         session = self.server.new_session({
             "browsers": browsers, "logins": bool(arguments.get("logins", False)),
             **{name: arguments.get(name) for name in limits},
@@ -220,7 +224,7 @@ class Mcp:
             return [_text(f"{head} is still running: {session.step}\nCall wait_for_task.")]
         match session.outcome:
             case "done":
-                return [_text(session.conclusion)]
+                return [_text(session.conclusion_with_sources)]
             case "stopped":
                 raise ToolError(f"{head} was stopped.")
             case _:

@@ -54,6 +54,7 @@ class OpenAICompatible:
         headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
         self.http = httpx.AsyncClient(headers=headers, timeout=TIMEOUT, transport=transport)
         self._capabilities: Capabilities | None = None
+        self._price: tuple[float, float, float] | None = None
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -83,6 +84,7 @@ class OpenAICompatible:
                 context_window=context or (128_000 if hosted else 16_384),
                 vision=bool(vision),
                 tools=config.tools != "text",
+                price=self._price,
             )
         return self._capabilities
 
@@ -102,6 +104,7 @@ class OpenAICompatible:
                         context = entry[name]
                 if vision is None and entry.get("type") in ("vlm", "llm"):
                     vision = entry["type"] == "vlm"
+                self._price = self._price or _price(entry.get("pricing"))
                 modalities = (entry.get("architecture") or {}).get("input_modalities")
                 if vision is None and modalities:
                     vision = "image" in modalities
@@ -218,8 +221,13 @@ class OpenAICompatible:
             if "error" in chunk:
                 raise http_error(int(_code(chunk)), error_detail(json.dumps(chunk)), self.config)
             if counts := chunk.get("usage"):
+                details_in = counts.get("prompt_tokens_details") or {}
+                cost = counts.get("cost")  # OpenRouter says what it charges
                 usage = Usage(
-                    counts.get("prompt_tokens") or 0, counts.get("completion_tokens") or 0
+                    counts.get("prompt_tokens") or 0,
+                    counts.get("completion_tokens") or 0,
+                    details_in.get("cached_tokens") or 0,
+                    cost=float(cost) if isinstance(cost, int | float) else None,
                 )
             for choice in (chunk.get("choices") or [])[:1]:
                 finish = choice.get("finish_reason") or finish
@@ -321,6 +329,18 @@ class OpenAICompatible:
         return ModelError(
             f"Cannot reach {self.config.label} at {self.base_url}: {reason}", retryable=True
         )
+
+
+def _price(pricing: Any) -> tuple[float, float, float] | None:
+    """OpenRouter lists dollars for one token. We count in millions."""
+    try:
+        fresh = float(pricing["prompt"])
+        cached = float(pricing.get("input_cache_read") or fresh)
+        prices = (fresh, float(pricing["completion"]), cached)
+    except (KeyError, TypeError, ValueError):
+        return None
+    millions = tuple(round(price * 1_000_000, 6) for price in prices)
+    return millions if min(millions) >= 0 else None  # type: ignore[return-value]
 
 
 def _code(chunk: dict[str, Any]) -> int:

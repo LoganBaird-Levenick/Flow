@@ -85,6 +85,11 @@ export function bytes(value) {
   return `${(value / 1000 ** step).toFixed(step > 1 && value < 10 * 1000 ** step ? 1 : 0)} ${["bytes", "kB", "MB", "GB"][step]}`;
 }
 
+/** What models cost, in dollars. */
+export const dollars = (amount) => (amount >= 0.01 || !amount
+  ? new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(amount) : `$${amount.toPrecision(2)}`);
+export const short = (number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(number);
+
 export function seconds(value) {
   if (value < 10) return `${value.toFixed(1)} s`;
   return value < 100 ? `${Math.round(value)} s` : `${Math.floor(value / 60)} min ${Math.round(value % 60)} s`;

@@ -7,6 +7,7 @@ import os
 from dataclasses import replace
 from typing import Any
 
+from . import clicks
 from .anthropic import Anthropic
 from .base import (
     Capabilities,
@@ -71,6 +72,8 @@ async def connect(config: ModelConfig) -> ChatModel:
     except BaseException:
         await model.close()
         raise
+    if config.tools == "clicks" or (config.tools == "auto" and clicks.suits(config.model)):
+        return clicks.Clicks(model)
     return model if capabilities.tools else TextTools(model)
 
 

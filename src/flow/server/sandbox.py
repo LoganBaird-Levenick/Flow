@@ -30,6 +30,7 @@ class CellResult:
     held: list[dict[str, Any]] = field(default_factory=list)  # clicks and visits to decide on
     stopped: dict[str, str] = field(default_factory=dict)  # sites that may only be read
     reports: list[dict[str, Any]] = field(default_factory=list)  # what report() was called with
+    sources: list[dict[str, Any]] = field(default_factory=list)  # what cite() was called with
 
 
 def _reason(response: httpx.Response) -> str:
@@ -160,16 +161,18 @@ class Sandbox:
         limit: int = 12_000,
         observe: bool = True,
         guard: dict[str, Any] | None = None,
+        cited: int = 0,
         on_output: Callable[[str], Awaitable[None]] | None = None,
     ) -> CellResult:
         """Run a cell. Cancelling the call interrupts the cell.
 
+        `cited` is how many sources the task has already, so that cite() can go on counting.
         `guard` are the rules for what is held back, see flow.sandbox.guard. Without them
         nothing is.
         """
         body = {
             "code": code, "browser": browser, "timeout": timeout, "limit": limit,
-            "observe": observe, "guard": guard,
+            "observe": observe, "guard": guard, "cited": cited,
         }  # fmt: skip
         result = CellResult()
         parts: list[str] = []
@@ -199,6 +202,8 @@ class Sandbox:
                             result.stopped = event["sites"]
                         case "report":
                             result.reports.append({k: event[k] for k in ("value", "alert")})
+                        case "source":
+                            result.sources.append({k: v for k, v in event.items() if k != "type"})
                         case "done":
                             result.status = event["status"]
                             result.state = event.get("state")

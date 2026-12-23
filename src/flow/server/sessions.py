@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from .choices import approval, choices_of
 from .models.base import Image, Message, Usage
+from .sources import in_words, spot, used
 
 ID = re.compile(r"^[0-9a-f]{16}$")
 EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
@@ -25,9 +26,10 @@ EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 # What is kept of a session, and what of that everybody may see.
 PUBLIC = (
     "created", "updated", "approve", "browsers", "logins", "login_sites", "sites", "use_sites",
-    "spend", "spent", "origin", "routine", "model", "parent", "outcome", "started", "finished",
+    "spend", "spent", "budget", "cost", "tokens", "origin", "routine", "model", "parent",
+    "outcome", "started", "finished",
 )  # fmt: skip
-SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed")
+SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed", "sources")
 
 
 @dataclass
@@ -56,6 +58,9 @@ class Session:
     use_sites: list[str] = field(default_factory=list)  # others may only be read. None: all
     spend: str = ""  # the most it may spend, such as "50 EUR"
     spent: dict[str, str] = field(default_factory=dict)  # amounts by currency
+    budget: float = 0  # the most that models may cost for it, in dollars. 0: the usual limit
+    cost: float = 0  # what they have cost, helpers included
+    tokens: dict[str, int] = field(default_factory=dict)  # input, output; see costs.py
     allowed: list[str] = field(default_factory=list)  # what needs no question, see safety.py
     origin: str = ""  # who started it: "" for the user, or routine | mcp | check
     routine: str = ""  # the routine it is a run of, or that it was the model for
@@ -69,6 +74,7 @@ class Session:
     told: str = ""  # which system prompt and tools the history was made with
     variables: list[str] = field(default_factory=list)  # what the REPL holds
     notes: list[str] = field(default_factory=list)  # for the model, with the next message
+    sources: list[dict[str, Any]] = field(default_factory=list)  # what was cited, see sources.py
     events: list[dict[str, Any]] = field(default_factory=list)
 
     # Not saved.
@@ -138,6 +144,11 @@ class Session:
         final = (e["text"] for e in reversed(self.events) if e["type"] == "reply" and e["final"])
         return next(final, "")
 
+    @property
+    def conclusion_with_sources(self) -> str:
+        """The same for places that show only text."""
+        return in_words(self.conclusion, self.sources)
+
     # -- the team -------------------------------------------------------------------------
 
     def team(self) -> dict[str, Any]:
@@ -178,7 +189,30 @@ class Session:
     def count(self, what: str, usage: Usage) -> None:
         """Note what a model has read and written for this task, besides its replies."""
         if usage.input_tokens or usage.output_tokens:
-            self.emit("usage", what=what, input=usage.input_tokens, output=usage.output_tokens)
+            self.emit(
+                "usage", what=what, input=usage.input_tokens, output=usage.output_tokens,
+                cost=usage.cost,
+            )  # fmt: skip
+
+    def add_source(self, source: dict[str, Any], image: str = "") -> dict[str, Any]:
+        """Keep where a fact comes from. The picture is one of the session's images."""
+        source = {**source, "n": len(self.sources) + 1, "image": image, "link": spot(source)}
+        self.sources.append(source)
+        self.emit("source", **source)
+        return source
+
+    def adopt_sources(self, helper: Session, text: str) -> dict[int, int]:
+        """Take over the sources of a helper's report. Returns their new numbers."""
+        numbers = {}
+        for source in used(text, helper.sources):
+            image = source["image"]
+            if image:
+                target = self.folder / "images" / image
+                target.parent.mkdir(exist_ok=True)
+                with contextlib.suppress(OSError):
+                    shutil.copyfile(helper.folder / "images" / image, target)
+            numbers[source["n"]] = self.add_source(source, image)["n"]
+        return numbers
 
     # -- waiting for the user -------------------------------------------------------------
 

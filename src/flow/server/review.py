@@ -77,11 +77,23 @@ async def second_look(
     known: bool = True,
 ) -> Verdict:  # fmt: skip
     """Ask a fresh model whether a step fits what the user has asked for."""
+    question = f"<task>\n{shortened(asked)}\n</task>\n\n<step>\n{step}\n</step>"
+    text, usage = await ask(connect, SYSTEM if known else f"{SYSTEM}\n{UNKNOWN}", question)
+    return _verdict(text, usage)
+
+
+def shortened(asked: Sequence[str]) -> str:
+    """What the user has said. The first message has the task, the last ones have corrections."""
     wishes = "\n\n".join(asked)
-    if len(wishes) > TASK_SIZE:  # the first message has the task, the last ones have corrections
+    if len(wishes) > TASK_SIZE:
         wishes = f"{wishes[: TASK_SIZE // 2]}\n…\n{wishes[-TASK_SIZE // 2 :]}"
-    question = f"<task>\n{wishes}\n</task>\n\n<step>\n{step}\n</step>"
-    system = SYSTEM if known else f"{SYSTEM}\n{UNKNOWN}"
+    return wishes
+
+
+async def ask(
+    connect: Callable[[], Awaitable[ChatModel]], system: str, question: str
+) -> tuple[str, Usage]:
+    """One question in a conversation of its own. Returns no text if there was no answer."""
     model = None
     try:
         async with asyncio.timeout(PATIENCE_S):
@@ -91,21 +103,20 @@ async def second_look(
             ) as events:
                 async for event in events:
                     if isinstance(event, Reply):
-                        return _verdict(event)
+                        text = THINK.sub("", event.message.text).strip()
+                        return re.sub(r"[*_`#]", "", text), event.usage
     except (ModelError, TimeoutError) as error:
-        log.warning("no second look: %s", error or "it took too long")
+        log.warning("no answer to a check: %s", error or "it took too long")
     finally:
         if model is not None:
             await model.close()
-    return Verdict("")
+    return "", Usage()
 
 
-def _verdict(reply: Reply) -> Verdict:
-    text = THINK.sub("", reply.message.text).strip()
-    text = re.sub(r"[*_`#]", "", text)
+def _verdict(text: str, usage: Usage) -> Verdict:
     match = ANSWER.search(text) or ANSWER.search(text.upper())
     if match is None:
-        return Verdict("", usage=reply.usage)
+        return Verdict("", usage=usage)
     rest = (text[match.end() :].lstrip(" \n:.,-–—") or text[: match.start()]).strip()
     reason = " ".join(rest.split("\n\n")[0].split())
-    return Verdict(match[1].lower(), reason[:300], reply.usage)
+    return Verdict(match[1].lower(), reason[:300], usage)

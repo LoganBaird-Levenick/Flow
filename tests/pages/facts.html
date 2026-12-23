@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Trains to Oslo</title>
+<style>main { padding-top: 1500px } .card { width: 420px; padding: 20px; border: 1px solid #999 }</style>
+<main>
+  <div class="card"><h2>Night train</h2>
+    <p>The night train takes <b>7&nbsp;hours</b> and
+      45 minutes. It costs <span>€</span><span>1,249.50</span> in a “sleeping car”.</p></div>
+  <table><tr><th>Day</th><th>Seats</th></tr><tr><td>Monday</td><td>38</td></tr></table>
+  <p hidden>The secret word is swordfish.</p>
+  <iframe title="Weather" srcdoc="<p style='margin:40px'>It is -12 degrees in Oslo.</p>" height="200"></iframe>
+</main>
+<ul></ul>
+<script type="application/json" id="settings">{"currency": "EUR", "stations": [{"name": "Oslo S", "code": "OSL"}], "filler": "...................................."}</script>
+<script>
+  fetch("trains.json").then((r) => r.json()).then(({ trains }) =>
+    trains.slice(0, 2).forEach((t) => { document.querySelector("ul").append(Object.assign(document.createElement("li"), { textContent: t.name })); }));
+</script>

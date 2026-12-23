@@ -116,6 +116,7 @@ def run(options: argparse.Namespace) -> int:
             "sites": options.site,
             "use_sites": options.use,
             "spend": options.spend,
+            "budget": options.budget,
         }
         session = client.call("POST", "sessions", choices)["id"]
     client.call("POST", f"sessions/{session}/message", {"text": task})
@@ -130,8 +131,10 @@ def run(options: argparse.Namespace) -> int:
 
 def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
     from .server.sessions import held_question
+    from .server.sources import in_words
 
     answer: str | None = None
+    sources: list[dict[str, Any]] = []
     failed = False
     streaming = ""  # what kind of text is on the screen right now
     path = f"sessions/{session}/answer"
@@ -173,6 +176,13 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 terminal.line(f"─── “{event['label']}” {text}", RED if refused else DIM)
             case "sign_in":
                 terminal.line(f"─── signing in to {event['site']}", DIM)
+            case "source":
+                sources.append(event)
+            case "final_check" if event["outcome"] == "missing":
+                terminal.line(f"─── the answer is not complete yet:\n{event['missing']}", DIM)
+            case "limit":
+                failed = True
+                terminal.line(event["text"], RED)
             case "delegate":
                 titles = [f"  {n}. {p['title']}" for n, p in enumerate(event["parts"], 1)]
                 terminal.line("\n".join([f"─── {len(titles)} parts", *titles]))
@@ -187,7 +197,7 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
     if answer is not None:
         if terminal.midline:
             terminal.write("\n")
-        print(answer)
+        print(in_words(answer, sources))
     return 0 if answer is not None and not failed else 1
 
 
@@ -522,6 +532,9 @@ def main(argv: list[str] | None = None) -> int:
         help="send something only from this site, and just read the others. Several times, too",
     )  # fmt: skip
     task.add_argument("--spend", default="", metavar="AMOUNT", help='at most this, like "50 EUR"')
+    task.add_argument(
+        "--budget", default="", metavar="DOLLARS", help="stop when the model has cost this much"
+    )
     ask = task.add_mutually_exclusive_group()
     ask.add_argument("--approve", action="store_true", help="ask before running each cell")
     ask.add_argument(

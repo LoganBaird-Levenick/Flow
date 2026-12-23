@@ -29,6 +29,7 @@ class Crew:
         self.lead = Script(*lead)
         self.helpers = {name: Script(*replies) for name, replies in helpers.items()}
         self.seen = self.lead.seen
+        self.config = self.lead.config
         self.tools: list[str] = []
 
     async def capabilities(self):
@@ -42,7 +43,7 @@ class Crew:
             script = self.helpers[part[1]]
         else:
             script = self.lead
-            self.tools = [tool.name for tool in tools]
+            self.tools = [tool.name for tool in tools] or self.tools
         async for event in script.stream(system, messages, tools):
             yield event
 
@@ -59,6 +60,14 @@ def team(flow):  # noqa: F811
 
     flow.team = begin
     return flow
+
+
+async def until(condition):
+    for _ in range(500):
+        if condition():
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("it never happened")
 
 
 WHERE = "import os, time; time.sleep(.3); print(os.environ['WHERE'])"
@@ -127,8 +136,7 @@ async def test_stopping_one_part_and_failing_parts(team):
     slow = code("import time; time.sleep(20)")
     crew = Crew([delegate("a", "b"), say("ok")], a=[slow], b=[ModelError("No credit.")])
     session = await team.team(crew)
-    while len(session.helpers) < 2 or session.helpers[0].step == "":
-        await asyncio.sleep(0.02)
+    await until(lambda: len(session.helpers) == 2 and session.helpers[0].step)
     await team.http.post(f"/api/sessions/{session.helpers[0].id}/stop")
     await team.finish()
     assert [h.outcome for h in session.helpers] == ["stopped", "failed"]
@@ -140,8 +148,7 @@ async def test_stopping_the_task_stops_everyone(team):
     slow = code("import time; time.sleep(20)")
     crew = Crew([delegate("a", "b", "c")], a=[slow], b=[slow], c=[slow])
     session = await team.team(crew)
-    while [h.status for h in session.helpers] != ["running", "running", "queued"]:
-        await asyncio.sleep(0.02)
+    await until(lambda: [h.status for h in session.helpers] == ["running", "running", "queued"])
     await team.post("stop")
     assert session.status == "idle" and session.outcome == "stopped"
     assert [h.outcome for h in session.helpers] == ["stopped"] * 3

@@ -20,8 +20,10 @@ KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
 KEPT = (
-    "active", "address", "alerts", "checks", "fresh", "keep_days", "mailbox", "manager", "safety",
+    "active", "address", "alerts", "checks", "fresh", "keep_days", "limits", "mailbox", "manager",
+    "results", "roles", "safety",
 )  # fmt: skip
+ROLES = ("helpers", "fallback", "checks")
 
 
 @dataclass
@@ -38,6 +40,9 @@ class Settings:
     checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
     fresh: dict[str, float] = field(default_factory=dict)  # when the extension last sent a session
     keep_days: int = 0  # finished tasks are deleted after this time. 0: never
+    limits: dict[str, float] = field(default_factory=dict)  # see costs.py
+    results: dict[str, Any] = field(default_factory=dict)  # final_check: see finish.py
+    roles: dict[str, str] = field(default_factory=dict)  # which model does what, see role()
     safety: dict[str, Any] = field(default_factory=dict)  # see safety.py
     mailbox: dict[str, Any] = field(default_factory=dict)  # see mailbox.py
     manager: dict[str, Any] = field(default_factory=dict)  # see managers.py
@@ -138,6 +143,25 @@ class Settings:
         config = wanted.get(id) or wanted.get(self.active)
         return self.with_key(config) if config else None
 
+    def role(self, name: str) -> ModelConfig | None:
+        """The model for a certain part of the work, if the user has chosen one.
+
+        "helpers" do parts of a task, "checks" look at steps and answers, and "fallback" takes
+        over when the first model fails.
+        """
+        found = next((m for m in self.models if m.id == self.roles.get(name)), None)
+        return self.with_key(found) if found else None
+
+    def set_roles(self, values: dict[str, Any]) -> None:
+        known = {m.id for m in self.models}
+        for name in ROLES:
+            if name in values:
+                id = str(values[name] or "")
+                if id and id not in known:
+                    raise Problem("There is no such model.")
+                self.roles[name] = id
+        self.save()
+
     @staticmethod
     def with_key(config: ModelConfig) -> ModelConfig:
         # Only for the provider's own endpoint: a key must not travel to some other server.
@@ -160,7 +184,8 @@ class Settings:
         key = data.get("api_key")
         if key is None and current and current.base_url == base_url:
             key = current.api_key
-        tools = data.get("tools") if data.get("tools") in ("native", "text") else "auto"
+        known = ("native", "text", "clicks")
+        tools = data.get("tools") if data.get("tools") in known else "auto"
         config = ModelConfig(
             id=current.id if current else uuid.uuid4().hex[:12],
             provider=provider,
@@ -172,9 +197,10 @@ class Settings:
             vision=data.get("vision") if isinstance(data.get("vision"), bool) else None,
             tools=tools,
             effort=str(data.get("effort") or "").strip(),
-            temperature=float(data["temperature"])
-            if data.get("temperature") not in (None, "")
-            else None,
+            temperature=_number(data.get("temperature")),
+            price_input=_number(data.get("price_input")),
+            price_output=_number(data.get("price_output")),
+            price_cached=_number(data.get("price_cached")),
         )
         if current:
             self.models[self.models.index(current)] = config
@@ -189,6 +215,7 @@ class Settings:
     def remove_model(self, id: str) -> None:
         self.models = [m for m in self.models if m.id != id]
         self.checks.pop(id, None)
+        self.roles = {name: used for name, used in self.roles.items() if used != id}
         if self.active == id:
             self.active = self.models[0].id if self.models else ""
         self.save()
@@ -203,7 +230,12 @@ class Settings:
             data["label"] = config.label
             data["check"] = self.checks.get(config.id)
             models.append(data)
-        return {"active": self.active, "models": models}
+        roles = {name: self.roles.get(name, "") for name in ROLES}
+        limits = {name: self.limits.get(name, 0) for name in ("task", "month")}
+        return {
+            "active": self.active, "models": models, "roles": roles, "limits": limits,
+            "final_check": self.results.get("final_check", True),
+        }  # fmt: skip
 
     def token(self) -> str:
         """The secret that opens the UI. Made once, unless FLOW_TOKEN sets it."""
@@ -218,3 +250,7 @@ class Settings:
     def token_for(self, purpose: str) -> str:
         """A token that is good for one thing only, for programs that need no more."""
         return hmac.new(self.token().encode(), purpose.encode(), "sha256").hexdigest()[:40]
+
+
+def _number(value: Any) -> float | None:
+    return None if value in (None, "") else float(value)

@@ -253,6 +253,7 @@ class Kernel:
     def handle(self, request: dict[str, Any]) -> None:
         self.limit = int(request.get("limit", self.limit))
         self.images = 0
+        self.session.cited = int(request.get("cited", self.session.cited))
         status, state = "interrupted", None
         self.busy = True
         try:

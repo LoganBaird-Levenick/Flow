@@ -13,6 +13,7 @@ from typing import Any
 from starlette.exceptions import HTTPException
 
 from . import money
+from .problems import Problem
 from .vault import host_of
 
 MAX_BROWSERS = 16
@@ -65,6 +66,19 @@ def clean_limit(value: Any) -> str:
     return limit.plain()
 
 
+def clean_budget(value: Any) -> float:
+    """Dollars for the model, as somebody types them. Nothing: the limit from the settings."""
+    if value in (None, "", False):
+        return 0.0
+    try:
+        amount = float(str(value).strip().removeprefix("$").removesuffix("USD").replace(",", "."))
+    except ValueError:
+        amount = -1
+    if not 0 <= amount < 1_000_000:
+        raise Problem("Write the limit as an amount in dollars, as in 2.50.")
+    return round(amount, 4)
+
+
 CHOICES: dict[str, Callable[[Any], Any]] = {
     "approve": approval,
     "browsers": number_of_browsers,
@@ -73,6 +87,7 @@ CHOICES: dict[str, Callable[[Any], Any]] = {
     "sites": clean_sites,  # the only ones it may open. Empty: all
     "use_sites": clean_sites,  # it may send something from these only, and read the rest
     "spend": clean_limit,
+    "budget": clean_budget,
     "model": lambda value: str(value or ""),
 }
 

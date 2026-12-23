@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import quotes, traffic
 from .bridge import Bridge, LazyProxy, Proxy
 
 SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
@@ -68,6 +69,9 @@ class BrowserSession:
         self._frames: dict[int, Any] = {}  # element id -> frame that owns it
         self._next_id = 1
         self._connecting = asyncio.Lock()
+        self.traffic = traffic.Traffic()
+        self.cited = 0  # how many sources the task has so far
+        self.marks: dict[tuple[str, str], int] = {}  # (address, words) -> number
 
     # -- connection ---------------------------------------------------------------------
 
@@ -95,6 +99,7 @@ class BrowserSession:
         self._context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
         self._context.on("page", self._on_page)
         self._context.on("dialog", self._on_dialog)
+        self.traffic.watch(self._context)
         self._target_ids.clear()
         self._page = None
 
@@ -277,6 +282,8 @@ class BrowserSession:
             )
         if data["covered"]:
             header.append(f"{data['covered']} elements are covered by an overlay and not listed.")
+        if news := self.traffic.news(page):
+            header.append(news)
         body = "\n".join(lines) or "(no visible text or controls; try screenshot())"
         if len(body) > limit:
             body = body[:limit].rsplit("\n", 1)[0] + "\n… cut here; use scroll() or read()"
@@ -574,6 +581,56 @@ def build_namespace(
         )
         return list(dict.fromkeys((text, href) for text, href in found))
 
+    def cite(*words: str, url: str = "", text: str = "") -> Text:
+        """Keep words from the open page as the source of a fact. Returns a mark such as [1].
+
+        For a file or an API, give its address as `url` and what it says as `text`.
+        """
+        marks, missing = [], []
+        for quote in words:
+            quote = quotes.plain(str(quote))
+            if len(quotes.essence(quote)) < 2 or len(quote) > quotes.LONGEST:
+                raise ToolError(
+                    "Give cite() a sentence or a few words, exactly as the page has it."
+                )
+            if text:
+                if not url:
+                    raise ToolError("Give the address, too: cite(words, url=…, text=…).")
+                known = quotes.essence(quote) in quotes.essence(str(text))
+                source = {"url": url, "title": "", "quote": quote, "picture": ""} if known else None
+            else:
+                source = call(quotes.find, session, quote)
+            if source is None:
+                missing.append(quote)
+                continue
+            key = (source["url"], source["quote"])
+            if key not in session.marks:
+                session.cited += 1
+                session.marks[key] = session.cited
+                emit(type="source", **source)
+            marks.append(f"[{session.marks[key]}]")
+        if missing:
+            done = f"These are kept: {' '.join(marks)}. " if marks else ""
+            raise ToolError(
+                f"{done}This page does not say: {'; '.join(repr(m) for m in missing)}. Open the "
+                "page that does, and use its words exactly as read() shows them."
+            )
+        return Text(" ".join(marks))
+
+    def data(number: int | None = None) -> Any:
+        """The JSON that the page has loaded: a list of it, or one as Python values."""
+
+        async def found() -> list[traffic.Answer]:
+            page = await session.page()
+            return session.traffic.of(page) + await traffic.embedded(page)
+
+        answers = call(found)
+        if number is None:
+            return Text(traffic.listing(answers, limit()))
+        if not 0 <= number < len(answers):
+            raise ToolError(f"There is no data({number}). Look at data() first.")
+        return answers[number].value
+
     def screenshot(full_page: bool = False, path: str | None = None) -> None:
         """Show the page as an image (only useful if you can see images)."""
 
@@ -637,8 +694,8 @@ def build_namespace(
 
     helpers = [
         goto, click, fill, select, hover, upload, press, type_text, click_at, scroll, back, observe,
-        read, links, screenshot, display, report, el, tabs, switch_tab, close_tab, accept_dialogs,
-        wait,
+        read, cite, data, links, screenshot, display, report, el, tabs, switch_tab, close_tab,
+        accept_dialogs, wait,
     ]  # fmt: skip
     return {
         **{helper.__name__: helper for helper in helpers},
