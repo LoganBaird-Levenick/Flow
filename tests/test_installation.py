@@ -218,14 +218,22 @@ async def test_the_bridge_for_programs_that_start_a_command(flow, monkeypatch, c
         settings = flow.server.settings
         monkeypatch.setattr(Settings, "load", classmethod(lambda _: settings))
         settings.port = int(address.rsplit(":", 1)[1])
+        about = {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
         lines = [
             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "server/discover", "params": {"_meta": about}},
+            {"jsonrpc": "2.0", "id": 3, "method": "nope", "params": {"_meta": about}},
         ]
         monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(x) + "\n" for x in lines)))
         assert await asyncio.to_thread(cli.main, ["mcp"]) == 0
-        (reply,) = capsys.readouterr().out.splitlines()
-        assert json.loads(reply)["id"] == 1 and "browse_task" in reply
+        replies = {r["id"]: r for r in map(json.loads, capsys.readouterr().out.splitlines())}
+        assert len(replies) == 3 and "browse_task" in json.dumps(replies[1])
+        assert replies[2]["result"]["supportedVersions"][0] == "2026-07-28"
+        assert replies[3]["error"]["code"] == -32601  # handed on as it is
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(lines[0]) + "\n"))
     assert await asyncio.to_thread(cli.main, ["mcp"]) == 0
     assert "Flow is not running" in json.loads(capsys.readouterr().out)["error"]["message"]

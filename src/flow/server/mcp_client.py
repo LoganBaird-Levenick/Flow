@@ -161,7 +161,7 @@ class McpClient:
             params = {**params, "_meta": {META + name: value for name, value in meta.items()}}
             extra = {"Mcp-Method": method, **(headers or {})}
             if "name" in params:
-                extra["Mcp-Name"] = _header(params["name"])
+                extra["Mcp-Name"] = as_header(params["name"])
         message = {"jsonrpc": "2.0", "id": id, "method": method, "params": params}
         answer = await self._post(message, extra)
         if answer is None:
@@ -261,12 +261,19 @@ async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
 # -- values that also have to be in a header --------------------------------------------------
 
 
-def _header(value: Any) -> str:
+def as_header(value: Any) -> str:
     text = str(value).lower() if isinstance(value, bool) else str(value)
     plain = all(" " <= c <= "~" or c == "\t" for c in text)
     if plain and text == text.strip() and not ENCODED.fullmatch(text):
         return text
     return f"=?base64?{base64.b64encode(text.encode()).decode()}?="
+
+
+def from_header(value: str) -> str:
+    if ENCODED.fullmatch(value):
+        with contextlib.suppress(ValueError):
+            return base64.b64decode(value[9:-2], validate=True).decode()
+    return value
 
 
 def _marked(schema: Any, path: tuple[str, ...] = ()) -> list[tuple[str, tuple[str, ...], Any]]:
@@ -306,5 +313,5 @@ def _param_headers(schema: dict[str, Any], arguments: dict[str, Any]) -> dict[st
         for step in path:
             value = value.get(step) if isinstance(value, dict) else None
         if isinstance(value, str | int | bool):
-            headers[f"Mcp-Param-{name}"] = _header(value)
+            headers[f"Mcp-Param-{name}"] = as_header(value)
     return headers

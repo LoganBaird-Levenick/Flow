@@ -20,7 +20,11 @@ from .vault import host_of
 if TYPE_CHECKING:
     from .sessions import Session
 
-DEFAULTS = {"second_look": True, "sensitive": True, "more": [], "always": []}
+DEFAULTS = {
+    "second_look": True, "sensitive": True, "more": [], "always": [],
+    "programs_allow": True,  # another program may ask its user what Flow wants to know
+}  # fmt: skip
+SWITCHES = ("second_look", "sensitive", "programs_allow")
 MAX_ALWAYS = 500
 
 
@@ -106,9 +110,7 @@ class Safety:
         return {name: self[name] for name in DEFAULTS}
 
     def change(self, values: dict[str, Any]) -> None:
-        new: dict[str, Any] = {
-            name: bool(values[name]) for name in ("second_look", "sensitive") if name in values
-        }
+        new: dict[str, Any] = {name: bool(values[name]) for name in SWITCHES if name in values}
         if "more" in values:
             new["more"] = clean_sites(values["more"])
         self._save(**new)

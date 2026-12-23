@@ -423,6 +423,8 @@ def mcp(_: argparse.Namespace) -> int:
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    from .server.mcp import headers_for
+
     client = Client()
     client.http.headers["Authorization"] = f"Bearer {client.settings.token_for('mcp')}"
     client.http.headers["Accept"] = "application/json, text/event-stream"
@@ -431,13 +433,19 @@ def mcp(_: argparse.Namespace) -> int:
 
     def hand_on(line: str) -> None:
         try:
-            reply = client.request("POST", address, content=line, timeout=120).text
-        except CommandError as error:
-            with contextlib.suppress(ValueError, AttributeError):
-                if (id := json.loads(line).get("id")) is None:
-                    return  # a notification has no answer
-                problem = {"code": -32000, "message": str(error)}
-                reply = json.dumps({"jsonrpc": "2.0", "id": id, "error": problem})
+            message = json.loads(line)
+        except ValueError:
+            message = None
+        try:
+            headers = headers_for(message)
+            # An answer with an error is an answer too, so it is not looked at here.
+            reply = client.http.post(address, content=line, headers=headers, timeout=120).text
+        except client.errors as error:
+            id = message.get("id") if isinstance(message, dict) else None
+            if id is None:
+                return  # a notification has no answer
+            problem = {"code": -32000, "message": f"Flow is not running: {error}"}
+            reply = json.dumps({"jsonrpc": "2.0", "id": id, "error": problem})
         if reply:
             with writing:
                 sys.stdout.write(f"{reply}\n")

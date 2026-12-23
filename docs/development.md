@@ -23,7 +23,7 @@ src/flow/
     choices.py     what can be chosen for a task, and how each choice is checked
     installation.py  backup.py, downloads.py: backups, clean-up, fetching models
     importer.py    reads what browsers and password managers export
-    mcp.py         Flow as an MCP server
+    mcp.py         Flow as an MCP server, for the version of July 2026 and for older ones
     services.py    other programs whose tools the agent may use; mcp_client.py, oauth.py: how to reach them
     check.py       small tasks that show what a model can do
     attacks.py     those whose pages try to trick it

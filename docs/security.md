@@ -69,6 +69,13 @@ Flow shows you the task, and you start it there.
 **What other programs can do.** The key for MCP opens only that connection. With it, a program can
 start tasks, with your logins too if it says so, and see those that it started.
 
+A program can also show you a question of its task and bring back your answer. MCP leaves it to the
+program to really ask you, so Flow does not rely on it for what matters most: paying, opening a bank
+or the like, and filling in your details can only be allowed in Flow itself. Nor can a program allow
+anything for good. **Settings → Other agents** has a switch that keeps every click in Flow. What the
+program has to send back with your answer is encrypted, belongs to that one call, and is good for an
+hour.
+
 **Your API keys and conversations.** They are in the `server` container, which never runs code from
 the model. The two containers have no common network. They share one folder with two sockets, which
 only the control process and the display server in the sandbox can open. Keys are stored encrypted,

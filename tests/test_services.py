@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from flow.server import services as module
-from flow.server.mcp_client import LEGACY, MODERN, _header, _usable
+from flow.server.mcp_client import LEGACY, MODERN, _usable, as_header
 from flow.server.models import Message, Reply, Tool, ToolCall
 from flow.server.models.text_tools import MORE, TextTools, _to_text, parse
 from flow.server.oauth import is_safe
@@ -91,7 +91,7 @@ class Calendar:
             self.events.append(given)
             return self.answer(body, {"content": [{"type": "text", "text": "Saved."}]})
         if self.modern:
-            assert request.headers["mcp-param-day"] == _header(given["day"])
+            assert request.headers["mcp-param-day"] == as_header(given["day"])
         return self.answer(body, {"content": [], "structuredContent": {"events": self.events}})
 
     def answer(self, body, result, headers=None) -> Response:
@@ -189,9 +189,12 @@ def test_marks_that_are_wrong():
     assert not _usable(tool(a={"items": {"x-mcp-header": "Deep"}}))
     twice = {"type": "string", "x-mcp-header": "A"}
     assert not _usable(tool(a=twice, b={**twice, "x-mcp-header": "a"}))
-    assert _header("us-west1") == "us-west1" and _header(True) == "true"
-    assert _header("Köln") == f"=?base64?{base64.b64encode('Köln'.encode()).decode()}?="
-    assert _header(" a").startswith("=?base64?") and _header("=?base64?eA==?=") != "=?base64?eA==?="
+    assert as_header("us-west1") == "us-west1" and as_header(True) == "true"
+    assert as_header("Köln") == f"=?base64?{base64.b64encode('Köln'.encode()).decode()}?="
+    assert (
+        as_header(" a").startswith("=?base64?")
+        and as_header("=?base64?eA==?=") != "=?base64?eA==?="
+    )
 
 
 # -- keys -------------------------------------------------------------------------------------

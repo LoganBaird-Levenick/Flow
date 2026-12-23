@@ -297,6 +297,10 @@ command for Claude Code and the configuration for others. A program can hand ove
 wait for the answer, or run Python in a browser itself. The key it gets opens nothing but that. For
 programs that want to start a command instead of opening an address, there is `./flow mcp`.
 
+If Flow has a question during such a task, a program that speaks the version of July 2026 can show it
+to you, and you answer there. Payments, banks and your details are only ever confirmed in Flow. Older
+programs are told that a question waits in Flow's window. They keep working as before.
+
 ## How it works
 
 ```

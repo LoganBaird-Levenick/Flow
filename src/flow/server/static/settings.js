@@ -99,11 +99,13 @@ const subscribe = ({ server, topic }) => [
 // -- other agents -------------------------------------------------------------------------
 
 const showPrograms = attempt(async () => {
-  const { mcp, address } = await api("GET", "connections");
+  const [{ mcp, address }, safety] = await Promise.all([api("GET", "connections"), api("GET", "safety")]);
   render(
     h("section", { className: "block" }, h("h2", {}, "Let other agents use Flow"),
       h("p", {}, "Flow speaks MCP. Assistants and coding agents can hand it tasks for the browser, or run Python in it. Their tasks show up here like yours, and follow the same rules."),
       Object.entries(mcp).map(([name, text]) => h("div", { className: "field" }, h("span", { className: "label" }, name), h("div", { className: "snippet" }, h("pre", {}, text), button("copy", `Copy for ${name}`, { bare: true, onclick: () => copy(text) })))),
+      h("div", { className: "panel pad" },
+        toggle("Let me allow clicks from there", safety.programs_allow, attempt(async (on) => { await api("PUT", "safety", { programs_allow: on }); }), "If a program can show you what Flow asks, you can answer there. Payments, banks and your personal details stay here, whatever you choose. Without this, only plain questions are passed on.")),
       h("div", { className: "callout plain" }, icon("key-round"), h("p", {}, "This key only opens the MCP connection. A program that has it can start tasks, also with your logins if it asks for them. It cannot see your passwords, your settings or your own tasks."))),
     h("section", { className: "block" }, h("h2", {}, "Bring over your browser"),
       h("p", {}, "The extension for Chrome, Edge and Brave copies logins, bookmarks and settings into Flow."),
