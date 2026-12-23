@@ -27,13 +27,14 @@ const facts = ({ repeat, browsers, logins }) => {
 let settings = { active: "", models: [] };
 let files = [];
 let maximum = 1;
+let apart = false; // whether tasks without logins have a folder of their own
 let wanted = 1; // how many browsers the user chose, even if there is no room for them now
 let repeat = null; // a schedule, or null for a task that is done once
 let notify = "changes";
 let fit = () => {};
 let model, logins, approve, sites, again;
 
-const keepChoices = () => remember(LAST, { browsers: wanted, logins: logins.value, approve: approve.value });
+const keepChoices = () => remember(LAST, { browsers: wanted, logins: logins.all, approve: approve.value });
 
 // -- how many browsers --------------------------------------------------------------------
 
@@ -91,16 +92,17 @@ function attach(list) {
 async function upload() {
   if (!files.length) return "";
   const taken = new Set((await api("GET", "files")).map((file) => file.path));
+  const folder = apart && !logins.value ? "without-logins/" : "";
   const names = [];
   for (const file of files) {
     const [, stem, ending] = /^(.*?)(\.[^.]*)?$/s.exec(file.name);
     let name = file.name;
-    for (let n = 2; taken.has(name); n++) name = `${stem} (${n})${ending || ""}`;
-    taken.add(name);
-    await api("PUT", `files/${encodeURIComponent(name)}`, file);
+    for (let n = 2; taken.has(folder + name); n++) name = `${stem} (${n})${ending || ""}`;
+    taken.add(folder + name);
+    await api("PUT", `files/${folder}${encodeURIComponent(name)}`, file);
     names.push(name);
   }
-  return `\n\nAttached files, in /workspace: ${names.join(", ")}`;
+  return `\n\nAttached files, in the working directory: ${names.join(", ")}`;
 }
 
 // -- the form -----------------------------------------------------------------------------
@@ -124,7 +126,7 @@ const start = attempt(async () => {
   $("start").disabled = true;
   try {
     const task = text + await upload();
-    const choices = { browsers: Math.min(wanted, maximum), logins: logins.value, approve: approve.value, sites: sites.value, model: model.value };
+    const choices = { browsers: Math.min(wanted, maximum), ...logins.choices, ...approve.choices, ...sites.choices, model: model.value };
     let next;
     if (repeat) {
       const routine = await api("POST", "routines", { ...choices, model: "", task, schedule: repeat, zone: zone(), notify });
@@ -136,7 +138,8 @@ const start = attempt(async () => {
     }
     $("task").value = "";
     files = [];
-    sites.value = [];
+    sites.choices = {};
+    approve.limit = "";
     setRepeat(null);
     showAttached();
     fit();
@@ -147,6 +150,7 @@ const start = attempt(async () => {
 export function homeKnows({ models, active, sandbox }) {
   settings = { models, active };
   maximum = sandbox?.max_browsers || 1;
+  apart = Boolean(sandbox?.own_folder);
   showFleet();
   const settle = () => { model.value = settings.active; location.hash = "#/settings/models"; };
   model.setOptions([
@@ -175,9 +179,9 @@ export function initHome(activated) {
   wanted = last.browsers || 1;
   model = picker({ label: "Model", name: "cpu", options: [{ value: "+", label: "Choose a model" }], value: "+",
     onchange: attempt(async (id) => activated(await api("POST", `models/${id}/activate`))) });
-  logins = loginsPicker(last.logins !== false && last.logins !== "", keepChoices);
-  approve = approvalPicker(last.approve || "important", keepChoices);
-  sites = sitesPicker([]);
+  logins = loginsPicker(last.logins ?? true, keepChoices);
+  approve = approvalPicker(last.approve || "important", keepChoices, "");
+  sites = sitesPicker();
   repeatChip();
   $("options").append(model, logins, approve, sites, again);
 

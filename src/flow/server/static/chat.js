@@ -1,4 +1,5 @@
 // Renders a session's event stream: as a conversation, and as a notebook of what ran.
+import { select } from "./controls.js";
 import { api, attempt, h, icon, seconds } from "./dom.js";
 import { markdown } from "./markdown.js";
 import { describe, plain, stateOf } from "./tasks.js";
@@ -9,6 +10,9 @@ const SIGNED_IN = {
   signed_in: "Signed in", needs_code: "The site asks for a code", rejected: "The site refused the login",
   elsewhere: "The form is on another site", no_form: "Found no form", already: "Was signed in already", failed: "Did not work",
 };
+
+const SENSITIVE = { bank: "a bank", money: "a payment or investment service", health: "a health service", state: "a government service", added: "one of the sites that you want to be asked about" };
+const hostOf = (url) => { try { return new URL(url).hostname || url; } catch { return url; } };
 
 /** Set the small sign in front of a step. */
 function setMark(node, name, kind = "") {
@@ -232,16 +236,35 @@ export class Conversation {
     this.add(card);
   }
 
-  /** A click that would send, buy, publish or delete something. The page waits for the user. */
-  on_hold({ id, label, url }) {
+  /** A click that would send, buy, publish or delete something, or a visit to a bank. It waits for the user. */
+  on_hold({ id, kind, label, url, cost, sure, fields = [], doubt, why, repeats, scopes = ["once"] }) {
+    const host = hostOf(url), visit = kind === "visit", name = label ? `“${label}”` : "a button without words";
     const input = h("input", { placeholder: "Or say what to do" });
-    const decide = (approved) => attempt(() => this.post("answer", { approved, text: approved ? "" : input.value }));
-    let host = url;
-    try { host = new URL(url).hostname || url; } catch { /* shown as it is */ }
-    const row = h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Allow"), input, h("button", { className: "outline", onclick: decide(false) }, "Don't"));
-    const node = h("div", { className: "card" }, heading("hand", `Press “${label}”?`), h("p", {}, `The agent wants to press this on ${host}. Nothing has been sent yet: look at the page before you decide.`), row);
+    const scope = select(scopes.map((one) => [one, { once: "Just this once", task: repeats ? "In every run of this routine" : "For this whole task", always: `Always on ${host}` }[one]]), scopes[0]);
+    scope.setAttribute("aria-label", "How long this applies");
+    const decide = (approved) => attempt(() => this.post("answer", { approved, scope: scope.value, text: approved ? "" : input.value }));
+    const row = h("div", { className: "stack" },
+      h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Allow"), scopes.length > 1 ? scope : null),
+      h("div", { className: "row" }, input, h("button", { className: "outline", onclick: decide(false) }, "Don't")));
+    const node = h("div", { className: "card" },
+      visit ? heading("landmark", `Open ${host}?`) : heading(cost ? "wallet" : "hand", cost && sure ? `Press ${name} for ${cost}?` : `Press ${name}?`),
+      h("p", {}, visit ? `This is ${SENSITIVE[why] || "a sensitive site"}, and you are signed in there. If you allow it, the agent sees your data and can act for you.`
+        : `The agent wants to press this on ${host}. Nothing has been sent yet: look at the page before you decide.`),
+      cost && !sure ? h("p", {}, `The page does not say plainly what it costs. The highest amount near the button is ${cost}.`) : null,
+      doubt ? h("p", { className: "doubt" }, icon("scan-search"), h("span", {}, doubt)) : null,
+      fields.length ? h("details", { open: fields.length < 4 }, h("summary", {}, "What goes with it"), h("dl", {}, fields.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]))) : null,
+      row);
     this.steps.set(`hold-${id}`, { node, row });
     this.add(node);
+  }
+
+  /** A click that was settled without the user: allowed before, or stopped by the second look. */
+  on_checked({ label, url, outcome, by, reason }) {
+    if (by === "choice") return;
+    const name = label ? `“${label}”` : "a button";
+    const text = outcome === "refused" ? `Not pressed: ${name} on ${hostOf(url)}. ${reason}`
+      : by === "look" ? `Checked and pressed: ${name}` : `Pressed ${name}, as you have allowed ${by === "always" ? "for good" : "for this task"}`;
+    this.add(h("div", { className: `notice ${outcome === "refused" ? "warning" : "info"}` }, icon(outcome === "refused" ? "shield" : "shield-check"), h("span", {}, text)));
   }
 
   on_sign_in({ id, site, account }) {

@@ -1,5 +1,5 @@
 // Routines: tasks that repeat, what they found, and when they run next.
-import { APPROVALS, NOTIFY, siteList } from "./choices.js";
+import { APPROVALS, limitField, moneyWords, NOTIFY, pickLogins, siteFields } from "./choices.js";
 import { actions, blank, dialog, field, select, sure, toggle } from "./controls.js";
 import { $, api, attempt, button, copy, h, icon, keep, seconds, toast } from "./dom.js";
 import { markdown } from "./markdown.js";
@@ -111,6 +111,12 @@ function showOne(routine, changed) {
   });
 }
 
+/** "press shop.test add to list" or "open bank.test" for people. */
+function allowedWords(what) {
+  const [action, host, ...label] = what.split(" ");
+  return action === "open" ? `opening ${host}` : `“${label.join(" ")}” on ${host}`;
+}
+
 const capital = (text) => text && text[0].toUpperCase() + text.slice(1);
 
 function facts(routine) {
@@ -119,9 +125,12 @@ function facts(routine) {
     ["Next", !routine.enabled ? "Paused" : capital(soon(routine.next_run)) || "When you start it"],
     ["Tells you", NOTIFY.find(([key]) => key === routine.notify)[1]],
     ["Task", routine.task],
-    ["Logins", routine.logins ? "Yours" : "None"],
-    routine.sites.length ? ["Sites", routine.sites.join(", ")] : null,
+    ["Logins", !routine.logins ? "None" : routine.login_sites.join(", ") || "Yours"],
+    routine.sites.length ? ["Opens only", routine.sites.join(", ")] : null,
+    routine.use_sites.length ? ["Sends only from", routine.use_sites.join(", ")] : null,
     ["Asks you", APPROVALS.find(({ value }) => value === routine.approve).label],
+    routine.spend ? ["Spends at most", `${moneyWords(routine.spend)} each time`] : null,
+    routine.allowed.length ? ["Needs no question", routine.allowed.map(allowedWords).join(", ")] : null,
   ].filter(Boolean);
 }
 
@@ -154,11 +163,17 @@ function edit(routine) {
     const schedule = scheduleFields(routine.schedule);
     const notify = select(NOTIFY, routine.notify);
     const approve = select(APPROVALS.map((one) => [one.value, one.label]), routine.approve);
-    const logins = toggle("May use your logins", routine.logins);
-    const sites = h("textarea", { rows: 2, value: routine.sites.join("\n"), placeholder: "All sites" });
+    let some = routine.login_sites;
+    const which = h("button", { type: "button", className: "outline", onclick: attempt(async () => { some = await pickLogins(some) || some; tell(); }) });
+    const logins = toggle("May use your logins", routine.logins, () => tell());
+    const tell = () => { which.textContent = some.length ? `Only for ${some.join(", ")}` : "Only for some sites…"; which.hidden = !logins.input.checked; };
+    tell();
+    const sites = siteFields(routine), { root: limit, field: limitLine } = limitField(routine.spend);
+    const forget = toggle("Ask again about what I have allowed", false, null, routine.allowed.map(allowedWords).join(", "));
     return h("form", { className: "fields", onsubmit: attempt(async (event) => {
       event.preventDefault();
-      const changes = { title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value, approve: approve.value, logins: logins.input.checked, sites: siteList(sites.value) };
+      const changes = { title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value, approve: approve.value, logins: logins.input.checked, login_sites: some, spend: limit.value, ...sites.read() };
+      if (forget.input.checked) changes.allowed = [];
       if (task.value.trim() !== routine.task) changes.task = task.value;
       await save(routine, changes);
       close();
@@ -168,8 +183,9 @@ function edit(routine) {
       field("Task", task, routine.script ? "If you change this, the agent writes a new script the next time." : null, "wide"),
       field("When", schedule, null, "wide"),
       field("Tell me", notify), field("Ask me", approve),
-      field("Open only these sites", sites, "One per line. Empty: all sites.", "wide"),
-      h("div", { className: "wide" }, logins),
+      h("div", { className: "wide" }, logins, which),
+      ...sites.fields, limitLine,
+      routine.allowed.length ? h("div", { className: "wide" }, forget) : null,
       h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, "Cancel"), h("button", { className: "primary" }, "Save")));
   });
 }

@@ -45,6 +45,11 @@ class DevTools:
             self._reader.cancel()
             await asyncio.gather(self._reader, return_exceptions=True)
 
+    async def closed(self) -> None:
+        """Until the other side hangs up."""
+        if self._reader is not None:
+            await asyncio.wait([self._reader])
+
     async def _read(self) -> None:
         assert self._socket is not None
         try:

@@ -18,7 +18,7 @@ export const showFiles = attempt(async () => {
   const chooser = h("input", { type: "file", multiple: true, hidden: true, onchange: () => upload(chooser.files) });
   $("files-tools").replaceChildren(chooser, button("upload", "Upload files", { className: "outline", onclick: () => chooser.click() }));
   $("files").replaceChildren(
-    h("p", { className: "lead" }, "What tasks download and save, and what you give them. All tasks and browsers share these files, in the folder /workspace."),
+    h("p", { className: "lead" }, "What tasks download and save, and what you give them. Tasks that may use your logins share one folder. Tasks without logins have one of their own, called without-logins, so that files from unknown sites stay apart from yours."),
     files.length
       ? h("table", {},
           h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { className: "num" }, "Size"), h("th", { className: "num when" }, "Changed"), h("th", {}, h("span", { className: "sr" }, "Actions")))),

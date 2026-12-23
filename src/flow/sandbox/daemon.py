@@ -27,6 +27,7 @@ from starlette.routing import Route
 
 from .desktop import MAIN, Browser, BrowserError, Browsers, DesktopConfig, identity_of
 from .devtools import FAILURES
+from .guard import Rules
 from .kernels import KernelConfig, KernelPool
 from .settings import SEARCH_ENGINES, SettingsError, site_of
 from .signin import Login
@@ -35,12 +36,18 @@ log = logging.getLogger("flow.sandbox")
 
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_LISTED = 2_000
+# In lists of files, the folder of tasks without logins looks like one inside the other folder.
+VISITORS = "without-logins"
 
 
 class Api:
-    def __init__(self, pool: KernelPool, workspace: Path, browsers: Browsers | None = None) -> None:
+    def __init__(
+        self, pool: KernelPool, workspace: Path, browsers: Browsers | None = None,
+        visitors: Path | None = None,
+    ) -> None:  # fmt: skip
         self.pool = pool
         self.workspace = workspace.resolve()
+        self.visitors = visitors.resolve() if visitors else None
         self.browsers = browsers
         self.running: set[asyncio.Task[None]] = set()
 
@@ -86,6 +93,7 @@ class Api:
                 "chrome_sandbox": bool(browsers and browsers.sandboxed),
                 "browsers": [browser.describe() for browser in running.values()],
                 "max_browsers": browsers.maximum if browsers else 1,
+                "own_folder": self.visitors is not None,  # for tasks without logins
                 "firewall": os.environ.get("FLOW_FIREWALL_STATE", "unknown"),
                 "repl_network": os.environ.get("FLOW_REPL_NETWORK_STATE", "unknown"),
             }
@@ -101,7 +109,8 @@ class Api:
     async def create_browser(self, request: Request) -> JSONResponse:
         body = await request.json()
         browser = await self._browsers().create(
-            logins=bool(body.get("logins")), sites=body.get("sites") or ()
+            logins=bool(body.get("logins")),
+            **{name: body.get(name) or () for name in ("sites", "login_sites", "use_sites")},
         )
         return JSONResponse(browser.describe(), 201)
 
@@ -133,10 +142,14 @@ class Api:
     async def decide(self, request: Request) -> JSONResponse:
         """Let a click happen that was held back, or drop it."""
         browser = self._browsers().get(request.path_params["id"])
-        allowed = bool((await request.json()).get("allowed"))
+        id, allowed = request.path_params["held"], bool((await request.json()).get("allowed"))
         done = False
-        if browser.guard:
-            done = await browser.guard.decide(request.path_params["held"], allowed)
+        if id.startswith("open-"):  # a tab with a sensitive site. See Rules.approved for a yes.
+            if not allowed:
+                await browser.leave(id.removeprefix("open-"))
+            done = True
+        elif browser.guard:
+            done = await browser.guard.decide(id, allowed)
         return JSONResponse({"done": done})
 
     # -- the user's settings and logins ---------------------------------------------------
@@ -197,9 +210,15 @@ class Api:
             guard = None
             try:
                 if browser is not None:
-                    await browser.free.wait()
-                    if body.get("guard"):
-                        guard = await browser.watch(queue.put_nowait)
+                    await browser.ready()
+                    rules = Rules.from_json(body.get("guard") or {})
+                    if rules.visits and (tabs := await browser.sensitive_tabs(rules)):
+                        for tab in tabs:
+                            queue.put_nowait(tab)
+                        queue.put_nowait({"type": "done", "status": "waiting"})
+                        return  # the code has not run, and is sent again after the answer
+                    if rules.clicks:
+                        guard = await browser.watch(queue.put_nowait, rules)
                 async for event in self.pool.execute(
                     name,
                     str(body["code"]),
@@ -208,9 +227,12 @@ class Api:
                     observe=bool(body.get("observe", True)),
                     config=browser.kernel_config if browser else None,
                 ):
-                    if event["type"] == "done" and guard:
-                        await guard.disarm()
-                        guard = None
+                    if event["type"] == "done":
+                        if guard:
+                            await guard.disarm()
+                            guard = None
+                        if browser and browser.fence and (sites := browser.fence.take_stopped()):
+                            queue.put_nowait({"type": "stopped", "sites": sites})
                     queue.put_nowait(event)
             except Exception as error:
                 log.exception("cell failed")
@@ -244,18 +266,30 @@ class Api:
 
     # -- files ----------------------------------------------------------------------------
 
-    def _path(self, request: Request) -> Path:
-        path = (self.workspace / request.path_params["path"]).resolve()
-        if path == self.workspace or not path.is_relative_to(self.workspace):
+    def _find(self, request: Request) -> tuple[Path, Path]:
+        """Where a file is, and the folder that it must not lead out of."""
+        name, base = request.path_params["path"], self.workspace
+        if self.visitors and name.startswith(f"{VISITORS}/"):
+            name, base = name.removeprefix(f"{VISITORS}/"), self.visitors
+        path = (base / name).resolve()
+        if path == base or not path.is_relative_to(base):
             raise HTTPException(400, "The path is outside the workspace.")
-        return path
+        return path, base
+
+    def _name(self, path: Path, base: Path) -> str:
+        name = str(path.relative_to(base))
+        return f"{VISITORS}/{name}" if base == self.visitors else name
 
     async def list_files(self, _: Request) -> JSONResponse:
-        return JSONResponse(await asyncio.to_thread(self._scan))
+        def scan() -> list[dict[str, Any]]:
+            bases = [self.workspace, *([self.visitors] if self.visitors else [])]
+            return [file for base in bases for file in self._scan(base)]
 
-    def _scan(self) -> list[dict[str, Any]]:
-        found = []
-        for root, folders, files in os.walk(self.workspace):
+        return JSONResponse(await asyncio.to_thread(scan))
+
+    def _scan(self, base: Path) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for root, folders, files in os.walk(base):
             folders[:] = sorted(f for f in folders if not f.startswith((".", "__pycache__")))
             for name in sorted(files):
                 path = Path(root) / name
@@ -263,20 +297,20 @@ class Api:
                     continue
                 with contextlib.suppress(OSError):
                     info = path.stat()
-                    relative = str(path.relative_to(self.workspace))
-                    found.append({"path": relative, "size": info.st_size, "mtime": info.st_mtime})
+                    shown = self._name(path, base)
+                    found.append({"path": shown, "size": info.st_size, "mtime": info.st_mtime})
                 if len(found) >= MAX_LISTED:
                     return found
         return found
 
     async def get_file(self, request: Request) -> FileResponse:
-        path = self._path(request)
+        path, _ = self._find(request)
         if not path.is_file():
             raise HTTPException(404, "There is no such file.")
         return FileResponse(path, filename=path.name)
 
     async def put_file(self, request: Request) -> JSONResponse:
-        path = self._path(request)
+        path, base = self._find(request)
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f".{path.name}.part")
         partial.unlink(missing_ok=True)
@@ -297,10 +331,10 @@ class Api:
             partial.replace(path)
         finally:
             partial.unlink(missing_ok=True)
-        return JSONResponse({"path": str(path.relative_to(self.workspace)), "size": size})
+        return JSONResponse({"path": self._name(path, base), "size": size})
 
     async def delete_file(self, request: Request) -> Response:
-        path = self._path(request)
+        path, _ = self._find(request)
         if path.is_dir():
             await asyncio.to_thread(shutil.rmtree, path)
         else:
@@ -318,11 +352,13 @@ async def serve() -> None:
 
     control = Path(setting("CONTROL_DIR", "/run/flow/control"))
     workspace = Path(setting("WORKSPACE", "/workspace"))
+    visitors = Path(folder) if (folder := setting("VISITORS_DIR")) else None
     browsers = Browsers(
         DesktopConfig(
             screen=setting("SCREEN", "1280x800"),
             profile_dir=Path(setting("PROFILE_DIR", "/data/profile")),
             workspace=workspace,
+            visitors_dir=visitors,
             control_dir=control,
             policy_dir=Path(policies) if (policies := setting("POLICY_DIR")) else None,
             browsers_dir=Path(setting("BROWSERS_DIR", "/data/browsers")),
@@ -339,7 +375,7 @@ async def serve() -> None:
     pool = KernelPool(
         KernelConfig(workspace=workspace, uid=agent.uid, gid=agent.gid, groups=agent.groups)
     )
-    api = Api(pool, workspace, browsers)
+    api = Api(pool, workspace, browsers, visitors)
 
     path = control / "sandbox.sock"
     path.unlink(missing_ok=True)

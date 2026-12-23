@@ -12,8 +12,10 @@ folder() { # owner group mode path
   install -d -o "$1" -g "$2" -m "$3" -- "$4"
 }
 folder browser browser   0700 /data/profile
-folder root    workspace 2775 /workspace
-folder root    workspace 2775 /workspace/downloads
+folder root    workspace 2775 /private/workspace  # only the group workspace gets into /private
+folder root    workspace 2775 /private/workspace/downloads
+folder root    visitors  2775 /without-logins
+folder root    visitors  2775 /without-logins/downloads
 folder root    root      0711 /data/browsers      # one folder each, made by the daemon
 folder root    flow      0711 /run/flow/control   # passing through is all that anyone needs
 folder root    flow      0711 /run/flow/control/vnc

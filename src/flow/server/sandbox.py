@@ -20,14 +20,15 @@ class SandboxError(Exception):
 
 @dataclass
 class CellResult:
-    status: str = "died"  # ok | error | interrupted | timeout | timeout-died | died
+    status: str = "died"  # ok | error | interrupted | timeout | timeout-died | died | waiting
     output: str = ""
     state: str | None = None  # the page after the cell, if the cell used the browser
     images: list[tuple[str, str]] = field(default_factory=list)  # (mime, base64)
     variables: list[str] = field(default_factory=list)
     duration: float = 0
     fresh: bool = False  # the REPL was started for this cell
-    held: list[dict[str, str]] = field(default_factory=list)  # clicks that the user decides on
+    held: list[dict[str, Any]] = field(default_factory=list)  # clicks and visits to decide on
+    stopped: dict[str, str] = field(default_factory=dict)  # sites that may only be read
     reports: list[dict[str, Any]] = field(default_factory=list)  # what report() was called with
 
 
@@ -78,8 +79,14 @@ class Sandbox:
 
     # -- browsers -------------------------------------------------------------------------
 
-    async def create_browser(self, logins: bool = False, sites: Sequence[str] = ()) -> str:
-        body = {"logins": logins, "sites": list(sites)}
+    async def create_browser(
+        self, logins: bool = False, sites: Sequence[str] = (), login_sites: Sequence[str] = (),
+        use_sites: Sequence[str] = (),
+    ) -> str:  # fmt: skip
+        body = {
+            "logins": logins, "sites": list(sites), "login_sites": list(login_sites),
+            "use_sites": list(use_sites),
+        }  # fmt: skip
         response = await self.request("POST", "/browsers", json=body, timeout=90)
         return response.json()["id"]
 
@@ -136,10 +143,14 @@ class Sandbox:
         timeout: float = 120,
         limit: int = 12_000,
         observe: bool = True,
-        guard: bool = False,
+        guard: dict[str, Any] | None = None,
         on_output: Callable[[str], Awaitable[None]] | None = None,
     ) -> CellResult:
-        """Run a cell. Cancelling the call interrupts the cell."""
+        """Run a cell. Cancelling the call interrupts the cell.
+
+        `guard` are the rules for what is held back, see flow.sandbox.guard. Without them
+        nothing is.
+        """
         body = {
             "code": code, "browser": browser, "timeout": timeout, "limit": limit,
             "observe": observe, "guard": guard,
@@ -167,7 +178,9 @@ class Sandbox:
                         case "image":
                             result.images.append((event["mime"], event["data"]))
                         case "held":
-                            result.held.append({k: event[k] for k in ("id", "label", "url")})
+                            result.held.append({k: v for k, v in event.items() if k != "type"})
+                        case "stopped":
+                            result.stopped = event["sites"]
                         case "report":
                             result.reports.append({k: event[k] for k in ("value", "alert")})
                         case "done":

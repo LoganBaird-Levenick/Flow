@@ -39,6 +39,7 @@ from .personal import Personal, body_of
 from .problems import Problem
 from .push import Push
 from .routines import Routines
+from .safety import Safety
 from .sandbox import Sandbox, SandboxError
 from .sessions import Session, SessionStore
 from .steps import Steps
@@ -64,6 +65,7 @@ class Server:
         self.fleet = Fleet(sandbox)
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
+        self.safety = Safety(settings)
         self.devices = Devices(settings)
         self.push = Push(settings, self.devices)
         self.alerts = Alerts(settings, self.push)
@@ -77,19 +79,27 @@ class Server:
 
     # -- running the agent ----------------------------------------------------------------
 
-    def steps(self, session: Session) -> Steps:
-        return Steps(session, self.sandbox, self.vault, self.routines, limit=20_000)
+    def connection(self, session: Session) -> Callable[[], Awaitable[ChatModel]]:
+        """A way to the model of a task."""
 
-    def agent(self, session: Session) -> Agent:
         async def connect() -> ChatModel:
             config = self.settings.model_for(session.model)
             if config is None:
                 raise ModelError("No model is set up yet. Add one in the settings.")
             return await self.connect(config)
 
+        return connect
+
+    def steps(self, session: Session) -> Steps:
+        return Steps(
+            session, self.sandbox, self.vault, self.routines, self.safety,
+            self.connection(session), limit=20_000,
+        )  # fmt: skip
+
+    def agent(self, session: Session) -> Agent:
         return Agent(
-            session, self.sandbox, connect, self.fleet, self.team, self.steps(session),
-            self.routines, self.settings.max_steps,
+            session, self.sandbox, self.connection(session), self.fleet, self.team,
+            self.steps(session), self.routines, self.settings.max_steps,
         )  # fmt: skip
 
     def start(self, session: Session, text: str) -> None:
@@ -507,6 +517,7 @@ class Server:
                 *self.devices.routes(),
                 *self.personal.routes(),
                 *self.automation.routes(),
+                *self.safety.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],

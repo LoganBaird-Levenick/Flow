@@ -2,8 +2,8 @@
 
 A task holds one or more browsers and lends each of them to one session at a time: to the
 task's own session, or to a helper. The main browser is the one that keeps logins; a task that
-may use them gets it if it is free, and a copy of its logins otherwise. A task that may open
-certain sites only always gets the copy.
+may use them gets it if it is free, and a copy of its logins otherwise. A task with limits, such
+as certain sites or certain logins only, always gets the copy.
 """
 
 from __future__ import annotations
@@ -22,6 +22,11 @@ log = logging.getLogger("flow.fleet")
 
 MAIN = "main"
 KEEP_OPEN_S = 600  # how long the browsers of a finished task stay, for a look or a follow-up
+
+
+def limited(task: Session) -> bool:
+    """Whether a task may do less than the main browser can. That one is the user's own."""
+    return bool(not task.logins or task.sites or task.login_sites or task.use_sites)
 
 
 @dataclass
@@ -70,7 +75,7 @@ class Fleet:
         task = user.lead or user
         status = user.status
         await self._refresh()
-        if self.maximum < 2 and (task.sites or not task.logins):
+        if self.maximum < 2 and limited(task):
             raise SandboxError(
                 "This needs a second browser, and the sandbox has room for one. See "
                 "FLOW_SANDBOX_MEMORY in .env.example."
@@ -105,13 +110,15 @@ class Fleet:
         if own:
             return own[0]
         main = self.leases[MAIN]
-        # The main browser is the user's own, so it opens every site.
-        return main if task.logins and not task.sites and main.idle else None
+        return main if main.idle and not limited(task) else None
 
     async def _open(self, task: Session, user: Session) -> Lease:
         self._opening += 1
         try:
-            id = await self.sandbox.create_browser(logins=task.logins, sites=task.sites)
+            id = await self.sandbox.create_browser(
+                logins=task.logins, sites=task.sites, login_sites=task.login_sites,
+                use_sites=task.use_sites,
+            )  # fmt: skip
             lease = self.leases[id] = Lease(id, task, user)
             return lease
         finally:

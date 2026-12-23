@@ -83,10 +83,13 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/flow-sandbox
 
 # browser: a display and Chrome. agent: the REPLs. They share files through `workspace`. There
 # is a pair for every browser, so that an agent cannot get at the logins in another one.
+# visitors: takes the place of workspace in tasks without logins. They have files of their own,
+# and cannot see those of other tasks: /private keeps them out, whoever may read what is in it.
 # offline: takes the place of agent if a task may open certain sites only. See the firewall.
 # flow: the server's group. It may open the control sockets, and nobody else may.
 RUN groupadd --gid 10001 flow \
     && groupadd --gid 1100 workspace \
+    && groupadd --gid 1101 visitors \
     && useradd --uid 1001 --groups workspace --no-create-home --home-dir /data/profile browser \
     && useradd --uid 1002 --groups workspace --no-create-home --home-dir /data/browsers/main/home agent \
     && for n in $(seq 15); do \
@@ -94,10 +97,15 @@ RUN groupadd --gid 10001 flow \
         && useradd --uid $((1300 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "agent$n" \
         && useradd --uid $((1400 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "offline$n" \
         || exit 1; \
-    done
-ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies
+    done \
+    && install -d -o root -g workspace -m 0750 /private \
+    && install -d -o root -g workspace -m 2775 /private/workspace \
+    && install -d -o root -g visitors -m 2775 /without-logins \
+    && ln -s /private/workspace /workspace
+ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies \
+    FLOW_VISITORS_DIR=/without-logins
 WORKDIR /
-VOLUME /data/profile /data/browsers /workspace
+VOLUME /data/profile /data/browsers /without-logins
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=1s CMD \
     ["python", "-Im", "flow.sandbox.health"]
 ENTRYPOINT ["tini", "--", "flow-sandbox"]

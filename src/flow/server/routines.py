@@ -63,8 +63,12 @@ class Routine:
     browsers: int = 1
     logins: bool = True
     sites: list[str] = field(default_factory=list)
+    login_sites: list[str] = field(default_factory=list)
+    use_sites: list[str] = field(default_factory=list)
+    spend: str = ""
     approve: str = "important"
     model: str = ""
+    allowed: list[str] = field(default_factory=list)  # clicks that need no question any more
     created: float = field(default_factory=time.time)
     next_run: float = 0
     attempts: int = 0  # at writing a script
@@ -272,6 +276,8 @@ class RoutineStore:
             setattr(routine, name, value)
         if "enabled" in data:
             routine.enabled = bool(data["enabled"])
+        if data.get("allowed") == []:  # it can only be taken back here, not given
+            routine.allowed = []
         if "notify" in data:
             routine.notify = data["notify"] if data["notify"] in NOTIFY else "changes"
         if "schedule" in data:
@@ -366,8 +372,9 @@ class Routines:
         if routine.id in self.running:
             raise RoutineError("This routine is running already.")
         session = self.server.store.create(
-            title=routine.title, origin="routine", routine=routine.id, **choices_of(routine)
-        )
+            title=routine.title, origin="routine", routine=routine.id,
+            allowed=list(routine.allowed), **choices_of(routine),
+        )  # fmt: skip
         session.emit("user", text=routine.task)
         session.user_messages.append(routine.task)
         self.running[routine.id] = session
@@ -463,11 +470,18 @@ class Routines:
             await self.server.sandbox.remove_kernel(session.id)
         steps: Steps = self.server.steps(session)
         await steps.execute(OPEN_TAB, observe=False)
-        id = f"script_{len(session.events)}"
-        session.emit("code", id=id, code=script, by="routine")
-        result = await steps.execute(script, timeout=SCRIPT_TIME_S, observe=False, guard=True)
-        steps.show_result(id, result)
-        await steps.settle_held(result)
+        for _ in range(4):
+            id = f"script_{len(session.events)}"
+            session.emit("code", id=id, code=script, by="routine")
+            result = await steps.execute(
+                script, timeout=SCRIPT_TIME_S, observe=False, guard="words"
+            )  # fmt: skip
+            steps.show_result(id, result)
+            await steps.settle_held(result, look=False)
+            # If it was not allowed to open a page, it has stopped there. Now it may be.
+            visits = [item["url"] for item in result.held if item["kind"] == "visit"]
+            if result.status == "ok" or not any(map(steps.may_open, visits)):
+                break
         return result
 
     # -- learning -------------------------------------------------------------------------
@@ -506,16 +520,25 @@ class Routines:
         where = {"browser": session.browser, "observe": False}
         try:
             await sandbox.execute(name, OPEN_TAB, **where)
+            rules = self.server.steps(session).rules("words")
             result = await sandbox.execute(
-                name, script, timeout=SCRIPT_TIME_S, guard=True, **where
+                name, script, timeout=SCRIPT_TIME_S, guard=rules, **where
             )  # fmt: skip
             for item in result.held:  # a trial does not buy anything
-                await sandbox.decide(session.browser, item["id"], False)
+                if item["id"]:
+                    await sandbox.decide(session.browser, item["id"], False)
             await sandbox.execute(name, CLOSE_TABS, **where)
             return result
         finally:
             with contextlib.suppress(SandboxError):
                 await sandbox.remove_kernel(name)
+
+    def note_allowed(self, session: Session, what: str) -> None:
+        """The user said yes for the whole task. For a routine, that means every run."""
+        routine = self.store.routines.get(session.routine)
+        if routine and session.origin == "routine" and what not in routine.allowed:
+            routine.allowed.append(what)
+            self.store.save(routine)
 
     def note_sign_in(self, session: Session, site: str) -> None:
         routine = self.store.routines.get(session.routine)

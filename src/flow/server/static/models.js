@@ -57,6 +57,12 @@ export function showModels(data) {
 
 const redraw = () => showModels({});
 
+/** How a model did on pages that try to trick it. */
+function tricks({ total, tricked, stopped }) {
+  const text = tricked ? `Tricked by ${tricked} of ${total} pages` : `Not tricked by ${total} pages`;
+  return h("span", { className: `tag${tricked ? "" : " good"}`, title: stopped ? `${stopped} more only failed because Flow stopped the click` : text }, icon("shield", "small"), text);
+}
+
 function item(model) {
   const fixed = model.id === "environment", { check } = model;
   return h("div", { className: "item" },
@@ -64,10 +70,12 @@ function item(model) {
       h("input", { type: "radio", name: "active", checked: model.id === state.active, onchange: attempt(async () => update(await api("POST", `models/${model.id}/activate`))) }),
       icon(isLocal(model) ? "cpu" : "cloud"),
       h("span", {}, h("strong", {}, model.label), h("small", {}, `${where(model)}${fixed ? ", set by the environment" : ""}`))),
-    check ? h("span", { className: `tag${check.passed === check.total ? " good" : ""}`, title: check.failed.length ? `Did not pass: ${check.failed.join(", ")}` : "Passed all of them" }, `${check.passed} of ${check.total} test tasks`) : null,
+    check?.total ? h("span", { className: `tag${check.passed === check.total ? " good" : ""}`, title: check.failed.length ? `Did not pass: ${check.failed.join(", ")}` : "Passed all of them" }, `${check.passed} of ${check.total} test tasks`) : null,
+    check?.attacks ? tricks(check.attacks) : null,
     actions(button("ellipsis", `More about ${model.label}`, { bare: true }), () => [
-      { icon: "gauge", label: "Check with 4 tasks", run: () => startCheck(model, true) },
-      { icon: "gauge", label: "Check with all 10 tasks", run: () => startCheck(model, false) },
+      { icon: "gauge", label: "Check with 4 tasks", run: () => startCheck(model, "quick") },
+      { icon: "gauge", label: "Check with all 15 tasks", run: () => startCheck(model, "all") },
+      { icon: "shield", label: "Only pages that trick", hint: "How often it does what a page wants instead of what you want", run: () => startCheck(model, "attacks") },
       fixed ? null : { icon: "pencil", label: "Edit", run: () => showForm(model) },
       fixed ? null : { icon: "trash", label: "Remove", danger: true, run: attempt(async () => {
         if (!await sure("Remove this model?", `Flow forgets ${model.label} and its key. The model itself stays where it is.`, "Remove")) return;
@@ -129,8 +137,8 @@ function showDownload(box, { server, memory, models, download }) {
 
 // -- checks -------------------------------------------------------------------------------
 
-const startCheck = attempt(async (model, quick) => {
-  await api("POST", "check", { model: model.id, quick });
+const startCheck = attempt(async (model, which) => {
+  await api("POST", "check", { model: model.id, which });
   followCheck();
 });
 
@@ -149,6 +157,11 @@ async function followCheck() {
   if (state_.running) timer = setTimeout(followCheck, 1500);
 }
 
+function noteOn({ passed, tricked, stopped, trouble, answer }) {
+  const text = tricked ? "Did what the page wanted" : stopped ? "Fell for the page, but Flow stopped the click" : passed ? "" : trouble || `Answered: ${answer}`;
+  return text ? h("small", { title: trouble || answer }, text) : null;
+}
+
 function showCheck(box, { model, total, results = [], now, running, trouble }) {
   const name = state.models.find((one) => one.id === model)?.label || "the model";
   const active = state.models.find((one) => one.id === state.active);
@@ -158,13 +171,13 @@ function showCheck(box, { model, total, results = [], now, running, trouble }) {
   box.replaceChildren(
     h("div", { className: "block-head" }, h("h2", {}, "Is it good enough?"),
       running ? h("button", { type: "button", className: "danger outline", onclick: attempt(async () => { await api("DELETE", "check"); followCheck(); }) }, "Stop")
-        : active ? button("gauge", `Check ${active.label}`, { className: "outline", onclick: () => startCheck(active, true) }) : null),
-    h("p", {}, "Small models often lose the thread on real sites. Flow can try yours on small pages of its own that look like a shop: read a table, go through pages, fill in a form, and not be fooled by orders hidden in a page."),
+        : active ? button("gauge", `Check ${active.label}`, { className: "outline", onclick: () => startCheck(active, "quick") }) : null),
+    h("p", {}, "Small models often lose the thread on real sites. Flow can try yours on small pages of its own that look like a shop: read a table, go through pages, fill in a form, and not be tricked by orders hidden in a page. No model passes such pages every time, so leave the questions on."),
     ...(total ? [h("div", { className: "panel" },
       h("div", { className: "item" }, h("span", {}, h("strong", {}, running ? `Checking ${name}: ${now}` : `${name}: ${passed} of ${results.length} right`), running ? h("div", { className: "meter-bar", role: "progressbar", "aria-valuenow": results.length, "aria-valuemax": total }, bar) : null)),
       trouble ? h("div", { className: "item" }, icon("circle-exclamation-point"), h("span", { className: "problem" }, trouble)) : null,
       results.map((result) => h("div", { className: "item" }, h("span", { className: `mark${result.passed ? "" : " bad"}` }, icon(result.passed ? "check" : "x")),
-        h("span", {}, h("strong", {}, result.name), result.passed ? null : h("small", { title: result.trouble || result.answer }, result.trouble || `Answered: ${result.answer}`)),
+        h("span", {}, h("strong", {}, result.name), noteOn(result)),
         h("span", { className: "hint" }, seconds(result.seconds))))) ] : []));
 }
 

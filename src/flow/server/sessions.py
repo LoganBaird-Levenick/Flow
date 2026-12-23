@@ -17,17 +17,17 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .choices import approval, choices_of
-from .models.base import Image, Message
+from .models.base import Image, Message, Usage
 
 ID = re.compile(r"^[0-9a-f]{16}$")
 EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 
 # What is kept of a session, and what of that everybody may see.
 PUBLIC = (
-    "created", "updated", "approve", "browsers", "logins", "sites", "origin", "routine",
-    "model", "parent", "outcome", "started", "finished",
+    "created", "updated", "approve", "browsers", "logins", "login_sites", "sites", "use_sites",
+    "spend", "spent", "origin", "routine", "model", "parent", "outcome", "started", "finished",
 )  # fmt: skip
-SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes")
+SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed")
 
 
 @dataclass
@@ -51,7 +51,12 @@ class Session:
     approve: str = "important"  # when the user is asked, see choices.py
     browsers: int = 1  # how many it may use at the same time
     logins: bool = True  # whether they know the user's logins
+    login_sites: list[str] = field(default_factory=list)  # only the logins for these. None: all
     sites: list[str] = field(default_factory=list)  # the only ones they may open. None: all
+    use_sites: list[str] = field(default_factory=list)  # others may only be read. None: all
+    spend: str = ""  # the most it may spend, such as "50 EUR"
+    spent: dict[str, str] = field(default_factory=dict)  # amounts by currency
+    allowed: list[str] = field(default_factory=list)  # what needs no question, see safety.py
     origin: str = ""  # who started it: "" for the user, or routine | mcp | check
     routine: str = ""  # the routine it is a run of, or that it was the model for
     model: str = ""  # the id of a model, if not the one in use
@@ -77,6 +82,7 @@ class Session:
     task: asyncio.Task[None] | None = None
     pending: Pending | None = None
     inbox: list[str] = field(default_factory=list)  # messages sent while the agent works
+    harmless: set[str] = field(default_factory=set)  # buttons that a second look found nothing in
     unpaused: asyncio.Event = field(default_factory=asyncio.Event)
     subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     listener: Callable[[Session], None] | None = None  # is told when the status changes
@@ -168,6 +174,11 @@ class Session:
                     yield None
         finally:
             self.subscribers.discard(queue)
+
+    def count(self, what: str, usage: Usage) -> None:
+        """Note what a model has read and written for this task, besides its replies."""
+        if usage.input_tokens or usage.output_tokens:
+            self.emit("usage", what=what, input=usage.input_tokens, output=usage.output_tokens)
 
     # -- waiting for the user -------------------------------------------------------------
 
@@ -263,9 +274,26 @@ def headline(code: str) -> str:
     return (telling or lines or [""])[0].lstrip("# ")[:160]
 
 
+SENSITIVE = {
+    "bank": "a bank", "money": "a payment or investment service", "health": "a health service",
+    "state": "a government service", "added": "one of the sites that you want to be asked about",
+}  # fmt: skip
+
+
 def held_question(event: dict[str, Any]) -> str:
+    """What the user is asked about a click or a visit that is held back."""
     host = urlsplit(event["url"]).hostname or "this page"
-    return f"May Flow press “{event['label']}” on {host}?"
+    if event.get("kind") == "visit":
+        what = SENSITIVE.get(event.get("why", ""), "a sensitive site")
+        return f"May Flow open {host} with your login? It is {what}."
+    button = f"“{event['label']}”" if event["label"] else "a button without words"
+    question = f"May Flow press {button} on {host}?"
+    if event.get("cost"):
+        about = "It costs" if event.get("sure") else "It could cost"
+        question += f" {about} {event['cost']}."
+    if event.get("doubt"):
+        question += f" A second look is not sure about it: {event['doubt']}"
+    return question
 
 
 def _pending(session: Session) -> dict[str, Any] | None:

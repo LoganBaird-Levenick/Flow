@@ -61,6 +61,23 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "array", "items": {"type": "string"},
                     "description": "If given, no other sites can be opened.",
                 },
+                "use_sites": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": (
+                        "If given, only these can be used. All others can be read, but nothing "
+                        "can be sent from them."
+                    ),
+                },
+                "login_sites": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "With `logins`: use only the user's logins for these sites.",
+                },
+                "spend": {
+                    "type": "string",
+                    "description": (
+                        "The most it may spend, such as 50 EUR. The user confirms each payment."
+                    ),
+                },
             },
             "required": ["task"],
         },
@@ -177,9 +194,10 @@ class Mcp:
         if not task:
             raise ToolError("Say what to do, as `task`.")
         browsers = arguments.get("browsers") or 1
+        limits = ("sites", "use_sites", "login_sites", "spend")
         session = self.server.new_session({
             "browsers": browsers, "logins": bool(arguments.get("logins", False)),
-            "sites": arguments.get("sites") or [],
+            **{name: arguments.get(name) for name in limits},
         }, origin="mcp")  # fmt: skip
         self.server.say(session, task)
         return await self._wait(session)
@@ -233,8 +251,9 @@ class Mcp:
         steps = self.server.steps(session)
         async with self.server.fleet.use(session, wait=False):
             session.emit("code", id=id, code=code, by="program")
-            result = await steps.execute(code, timeout=timeout, guard=True)
+            result = await steps.execute(code, timeout=timeout, guard="words")
             steps.show_result(id, result)
+            result.held = [item for item in result.held if item["id"]]
             for item in result.held:  # nobody waits here for the user
                 await self.server.sandbox.decide(session.browser, item["id"], False)
         session.outcome = "done"

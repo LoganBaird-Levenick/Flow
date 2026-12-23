@@ -3,6 +3,9 @@
 The main browser is always there and keeps its profile. Others are made for a task and thrown
 away after it. Every browser has two Unix users of its own, one for Chrome and one for the
 REPLs that drive it, so that an agent in one browser cannot get at the logins in another.
+
+A task without logins also has a folder of its own for files. What it brings home from unknown
+sites does not lie next to what other tasks have fetched from the user's accounts.
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import grp
 import json
 import logging
 import os
@@ -21,14 +25,16 @@ import subprocess
 import urllib.request
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from . import settings as browser_settings
 from .devtools import FAILURES, devtools
-from .guard import Guard
+from .fence import Fence
+from .guard import Guard, Rules, visit
 from .kernels import KernelConfig
+from .pages import host_of
 from .settings import DEFAULTS, belongs, site_of
 from .signin import Login, sign_in
 
@@ -65,6 +71,14 @@ def identity_of(user: str) -> Identity:
     return Identity(entry.pw_uid, entry.pw_gid, tuple(os.getgrouplist(user, entry.pw_gid)))
 
 
+def as_visitor(identity: Identity) -> Identity:
+    """The same user, but for the files of tasks without logins instead of all others."""
+    if identity.uid is None:
+        return identity
+    own, other = (grp.getgrnam(name).gr_gid for name in ("workspace", "visitors"))
+    return replace(identity, groups=tuple(other if g == own else g for g in identity.groups))
+
+
 @dataclass(frozen=True)
 class DesktopConfig:
     screen: str
@@ -73,6 +87,7 @@ class DesktopConfig:
     control_dir: Path
     policy_dir: Path | None
     browsers_dir: Path = Path("/data/browsers")  # homes, and profiles of the other browsers
+    visitors_dir: Path | None = None  # files of tasks without logins. None: with all others
     max_browsers: int = 0  # 0: as many as the memory allows
     chrome: str = "chromium"
     chrome_sandbox: str = "auto"  # auto | require | off
@@ -208,20 +223,27 @@ class Browser:
 
     def __init__(
         self, config: DesktopConfig, number: int, sandboxed: bool,
-        settings: dict[str, Any] | None = None, sites: tuple[str, ...] = (),
+        settings: dict[str, Any] | None = None, sites: Sequence[str] = (),
+        use_sites: Sequence[str] = (), logins: bool = True,
     ) -> None:  # fmt: skip
         self.config = config
         self.number = number
         self.sandboxed = sandboxed
         self.settings = settings or dict(DEFAULTS)
-        self.sites = sites  # the only ones it may open. Empty: all
+        self.sites = tuple(sites)  # the only ones it may open. Empty: all
+        self.use_sites = tuple(use_sites)  # the only ones it may send something from. Empty: all
         self.main = number == 0
         self.id = MAIN if self.main else secrets.token_hex(6)
         suffix = "" if self.main else str(number)
         self.identity = identity_of(f"browser{suffix}")
         # The firewall keeps users called "offline" away from the network, so that code in the
-        # REPL cannot reach what the browser may not open.
-        self.agent = identity_of(f"{'offline' if sites else 'agent'}{suffix}")
+        # REPL cannot reach what the browser may not open or send.
+        limited = bool(sites or use_sites)
+        self.agent = identity_of(f"{'offline' if limited else 'agent'}{suffix}")
+        self.workspace = config.workspace
+        if not logins and config.visitors_dir is not None:
+            self.workspace = config.visitors_dir
+            self.identity, self.agent = as_visitor(self.identity), as_visitor(self.agent)
         self.folder = config.browsers_dir / (MAIN if self.main else str(number))
         self.profile = config.profile_dir if self.main else self.folder / "profile"
         self.port = CDP_PORT + number
@@ -231,7 +253,7 @@ class Browser:
         # Chrome looks for policy in its working directory. See docker/Dockerfile.
         self.policy = config.policy_dir / str(number) if config.policy_dir else None
         self.kernel_config = KernelConfig(
-            workspace=config.workspace,
+            workspace=self.workspace,
             home=self.folder / "home",
             cdp_url=f"http://127.0.0.1:{self.port}",
             uid=self.agent.uid,
@@ -242,12 +264,18 @@ class Browser:
         self.new_bookmarks: dict[str, Any] = {}
         self.bookmarks_added = 0
         self.guard: Guard | None = None
+        self.fence: Fence | None = None
+        self._fencing: asyncio.Task[None] | None = None
+        self.fenced = asyncio.Event()  # nothing is sent from pages that are only to be read
+        if not self.use_sites:
+            self.fenced.set()
         self.free = asyncio.Event()  # cells may run
         self.free.set()
 
     def describe(self) -> dict[str, Any]:
         return {
-            "id": self.id, "number": self.number, "main": self.main, "sites": list(self.sites)
+            "id": self.id, "number": self.number, "main": self.main, "sites": list(self.sites),
+            "use_sites": list(self.use_sites),
         }  # fmt: skip
 
     # -- life -----------------------------------------------------------------------------
@@ -292,6 +320,26 @@ class Browser:
         service("Chrome", self._chrome_command, self._prepare_profile)
 
         await self._chrome_is_up()
+        if self.use_sites:
+            self._fencing = asyncio.create_task(self._keep_fenced(), name=f"fence-{self.number}")
+            async with asyncio.timeout(20):
+                await self.fenced.wait()
+
+    async def _keep_fenced(self) -> None:
+        """Put the fence up again whenever Chrome has been restarted."""
+        while True:
+            with contextlib.suppress(*FAILURES):
+                self.fence = Fence(await self.address(), self.use_sites)
+                await self.fence.open()
+                self.fenced.set()
+                await self.fence.closed()
+            self.fenced.clear()
+            await asyncio.sleep(0.2)
+
+    async def ready(self) -> None:
+        """Until cells may run."""
+        await self.free.wait()
+        await self.fenced.wait()
 
     async def _chrome_is_up(self) -> None:
         async def answers() -> bool:
@@ -309,8 +357,12 @@ class Browser:
         await self._chrome_is_up()
 
     async def stop(self) -> None:
-        if self.guard:
-            await self.guard.close()
+        if self._fencing:
+            self._fencing.cancel()
+            await asyncio.gather(self._fencing, return_exceptions=True)
+        for watcher in (self.guard, self.fence):
+            if watcher:
+                await watcher.close()
         for service in reversed(self.services):
             await service.stop(5 if self.main else 1)  # Chrome needs time to save a profile
         self.services.clear()
@@ -365,7 +417,9 @@ class Browser:
         for extra in self.config.policy_dir.glob("*.json"):  # from whoever runs the container
             shutil.copyfile(extra, self.policy / extra.name)
         partial = self.policy / "flow.new"
-        rules = browser_settings.policy(self.config, self.settings, self.sites)
+        rules = browser_settings.policy(
+            self.config, self.settings, self.sites, self.workspace / "downloads"
+        )
         partial.write_text(json.dumps(rules, indent=2))
         partial.chmod(0o644)
         partial.replace(self.policy / "flow.json")
@@ -496,11 +550,15 @@ class Browser:
                     done += 1
             return done
 
-    async def copy_logins(self, source: Browser) -> None:
-        """Take over the cookies of another browser, as far as this one may use them."""
+    async def copy_logins(self, source: Browser, only: Sequence[str] = ()) -> None:
+        """Take over the cookies of another browser, as far as this one may use them.
+
+        `only` are the sites that the task is to be signed in to. Empty: all.
+        """
+        limits = [sites for sites in (self.sites, only) if sites]
         await self.add_cookies(
             cookie for cookie in await source.cookies()
-            if not self.sites or any(belongs(cookie["domain"], site) for site in self.sites)
+            if all(any(belongs(cookie["domain"], site) for site in sites) for sites in limits)
         )  # fmt: skip
 
     async def known_sites(self) -> list[dict[str, Any]]:
@@ -548,16 +606,41 @@ class Browser:
         except FAILURES as error:
             raise BrowserError(f"The browser does not respond: {error}") from None
 
-    async def watch(self, on_held: Callable[[dict[str, Any]], None]) -> Guard:
-        """Begin to hold back what the user wants to decide."""
+    async def watch(
+        self, on_held: Callable[[dict[str, Any]], None], rules: Rules | None = None
+    ) -> Guard:
+        """Begin to hold back what has to be decided."""
         if self.guard:
             await self.guard.close()
         try:
-            self.guard = Guard(await self.address(), on_held)
+            self.guard = Guard(await self.address(), on_held, rules)
             await self.guard.arm()
         except FAILURES as error:
             raise BrowserError(f"The browser does not respond: {error}") from None
         return self.guard
+
+    async def sensitive_tabs(self, rules: Rules) -> list[dict[str, Any]]:
+        """Tabs that an agent would see, although the user has to agree to that first."""
+        found: dict[str, dict[str, Any]] = {}
+        try:
+            for tab in await self.pages():
+                host = host_of(tab["url"])
+                if (kind := rules.sensitive(host)) and host not in found:
+                    known = [c for c in await self.cookies() if belongs(host, c["domain"])]
+                    if rules.signs_in(host, known):
+                        found[host] = visit(host, tab["url"], kind, f"open-{host}")
+        except FAILURES as error:
+            raise BrowserError(f"The browser does not respond: {error}") from None
+        return list(found.values())
+
+    async def leave(self, host: str) -> None:
+        """Take tabs away from a site that the agent is not to see."""
+        with contextlib.suppress(*FAILURES):
+            for tab in await self.pages():
+                if host_of(tab["url"]) == host:
+                    await devtools(
+                        tab["webSocketDebuggerUrl"], "Page.navigate", {"url": "about:blank"}
+                    )
 
 
 def xauthority(display: str, secret: bytes) -> bytes:
@@ -719,19 +802,24 @@ class Browsers:
 
     # -- life -----------------------------------------------------------------------------
 
-    async def create(self, logins: bool = False, sites: Sequence[str] = ()) -> Browser:
+    async def create(
+        self, logins: bool = False, sites: Sequence[str] = (), login_sites: Sequence[str] = (),
+        use_sites: Sequence[str] = (),
+    ) -> Browser:  # fmt: skip
         sites = self._allowed(sites)
         free = [n for n in range(1, self.maximum) if n not in self._numbers]
         if not free:
             raise BrowserError(f"No more than {self.maximum} browsers fit into the sandbox.")
         number = free[0]
         self._numbers.add(number)
-        browser = Browser(self.config, number, self.sandboxed, self.settings, tuple(sites))
+        browser = Browser(
+            self.config, number, self.sandboxed, self.settings, sites, use_sites, logins
+        )
         try:
             await browser.start()
             if logins:
                 try:
-                    await browser.copy_logins(self.browsers[MAIN])
+                    await browser.copy_logins(self.browsers[MAIN], login_sites)
                 except FAILURES as error:
                     log.warning("could not copy the logins: %s", error)
         except BaseException:

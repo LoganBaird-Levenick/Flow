@@ -55,6 +55,8 @@ class Script:
     def __init__(self, *replies, context_window: int = 100_000, vision: bool = False) -> None:
         self.replies = list(replies)
         self.seen: list[list[Message]] = []
+        self.looks: list[str] = []  # what a second look finds. Otherwise all is well
+        self.looked: list[str] = []  # what it was shown
         self.caps = Capabilities(context_window, vision, True)
         self.config = ModelConfig("x", "openai", "script")
 
@@ -65,6 +67,10 @@ class Script:
         pass
 
     async def stream(self, system, messages, tools):
+        if system.startswith("You check one step"):
+            self.looked.append(messages[0].text)
+            yield say(self.looks.pop(0) if self.looks else "YES\nIt belongs to it.")
+            return
         self.seen.append(list(messages))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -88,6 +94,9 @@ class FakeBrowsers:
         self.browsers = {}
         self.log: list[str] = []
         self.holds: list[dict] = []  # clicks that the next guarded cell makes
+        self.rules: list[dict] = []  # what the guard was told to hold back
+        self.tabs: list[dict] = []  # sensitive pages that are open
+        self.stopped: dict[str, str] = {}  # sites that wanted to send something
         self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
         self.settings = dict(DEFAULTS)
         self.bookmarks: dict = {}
@@ -102,12 +111,34 @@ class FakeBrowsers:
         browser.version = browser.screenshot = self._nothing
         browser.free = asyncio.Event()
         browser.free.set()
+        browser.ready = self._nothing
         browser.guard = SimpleNamespace(disarm=self._nothing, decide=self._decide)
 
-        async def watch(on_held):
-            if self.holds:
-                on_held({"type": "held", **self.holds.pop(0)})
+        def take_stopped():
+            stopped, self.stopped = self.stopped, {}
+            return stopped
+
+        browser.fence = SimpleNamespace(take_stopped=take_stopped)
+
+        async def watch(on_held, rules):
+            self.rules.append(vars(rules))
+            holds = self.holds.pop(0) if self.holds else []
+            for held in holds if isinstance(holds, list) else [holds]:
+                on_held({"type": "held", "kind": "click", "known": True, **held})
             return browser.guard
+
+        async def sensitive_tabs(rules):
+            return [
+                {"type": "held", "kind": "visit", "url": f"https://{tab}/", "label": tab,
+                 "why": "bank", "id": f"open-{tab}"}
+                for tab in self.tabs if tab not in rules.approved
+            ]  # fmt: skip
+
+        async def leave(host):
+            self.log.append(f"leave {host}")
+            self.tabs = [tab for tab in self.tabs if tab != host]
+
+        browser.sensitive_tabs, browser.leave = sensitive_tabs, leave
 
         async def sign_in(login):
             self.log.append(f"sign in {login.site} {login.username} {login.password} {login.code}")
@@ -149,12 +180,15 @@ class FakeBrowsers:
             raise BrowserError("This browser is closed.")
         return self.browsers[id]
 
-    async def create(self, logins: bool, sites=()) -> SimpleNamespace:
+    async def create(self, logins: bool, sites=(), login_sites=(), use_sites=()) -> SimpleNamespace:
         if len(self.browsers) >= self.maximum:
             raise BrowserError("full")
         id = f"b{len(self.log)}"
-        for_sites = f" for {', '.join(sites)}" if sites else ""
-        self.log.append(f"open {id}{' with logins' if logins else ''}{for_sites}")
+        text = f"open {id}{' with logins' if logins else ''}"
+        text += f" of {', '.join(login_sites)}" if login_sites else ""
+        text += f" for {', '.join(sites)}" if sites else ""
+        text += f" using {', '.join(use_sites)}" if use_sites else ""
+        self.log.append(text)
         return self._add(id)
 
     async def remove(self, id: str) -> None:
@@ -235,6 +269,14 @@ async def flow(sandbox, tmp_path, monkeypatch):
                     return
                 await asyncio.sleep(0.02)
             pytest.fail(f"never became {status}, but {self.session.status}")
+
+        async def until_asked(self, times: int):
+            """Until so many clicks or visits have been held back."""
+            for _ in range(400):
+                if len(self.events("hold")) >= times and self.session.pending:
+                    return
+                await asyncio.sleep(0.02)
+            pytest.fail(f"was not asked {times} times: {self.events()[-3:]}")
 
         def events(self, type: str | None = None):
             return [e for e in self.session.events if type in (None, e["type"])]

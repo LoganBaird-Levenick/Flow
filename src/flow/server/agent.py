@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
-from . import prompts
+from . import money, prompts
 from .fleet import Fleet
 from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
 from .models.base import without_native
@@ -190,6 +190,19 @@ class Agent:
             lines += (
                 f"You may open these sites only: {sites}. Everything else is blocked, for "
                 "Python as well. Do not try to get around it.\n"
+            )
+        if self.session.use_sites:
+            sites = ", ".join(self.session.use_sites)
+            lines += (
+                f"You may fill in and send something on these sites only: {sites}. All others you "
+                "can read, but forms and messages there are stopped. Do not try to get around it.\n"
+            )
+        if self.session.logins and self.session.login_sites:
+            sites = ", ".join(self.session.login_sites)
+            lines += f"The browser knows the user's logins for these sites only: {sites}.\n"
+        if limit := money.parse((self.session.lead or self.session).spend):
+            lines += (
+                f"This task may spend at most {limit} in total. The user confirms each payment.\n"
             )
         if logins := self.steps.usable_logins():
             names = sorted({entry.site for entry in logins})
@@ -439,7 +452,7 @@ class Agent:
             timeout = min(max(float(call.arguments.get("timeout") or 120), 1), 900)
         except (TypeError, ValueError):
             timeout = 120
-        result = await self._execute(code, timeout=timeout, guard=True)
+        result = await self._execute(code, timeout=timeout, guard="all")
         images = self.steps.show_result(call.id, result)
         state = f"<browser_state>\n{result.state}\n</browser_state>" if result.state else ""
         notes = await self.steps.settle_held(result)
@@ -508,7 +521,7 @@ class Agent:
         return self._result(call, text, is_error=not ok)
 
     async def _execute(
-        self, code: str, *, timeout: float = 120, observe: bool = True, guard: bool = False
+        self, code: str, *, timeout: float = 120, observe: bool = True, guard: str = ""
     ) -> CellResult:
         result = await self.steps.execute(code, timeout=timeout, observe=observe, guard=guard)
         if result.fresh and self.session.variables:

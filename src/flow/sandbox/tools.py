@@ -420,6 +420,11 @@ def build_namespace(
                         )
                         await asyncio.sleep(1.5)
                         return
+                    if "ERR_BLOCKED_BY_CLIENT" in message:
+                        raise ToolError(
+                            f"{url} was not opened: Flow has stopped this. End the cell here, "
+                            "and you are told why."
+                        ) from None
                     if "interrupted by another navigation" in message:
                         if not re.search(r'to "(chrome-error|about):', message):
                             break  # the site redirects by script

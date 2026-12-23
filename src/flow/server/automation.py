@@ -130,7 +130,7 @@ class Automation:
         if model not in {m.id for m in self.server.settings.models}:
             raise HTTPException(404, "There is no such model.")
         try:
-            self.server.checks.start(model, bool(body.get("quick", True)))
+            self.server.checks.start(model, str(body.get("which") or "quick"))
         except ValueError as error:
             raise HTTPException(409, str(error)) from None
         return JSONResponse(self.server.checks.state, 201)

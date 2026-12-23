@@ -1,4 +1,4 @@
-"""What is chosen for a task: how many browsers, whose logins, which sites, when to ask.
+"""What is chosen for a task: how many browsers, which logins, which sites, when to ask.
 
 A session has these as attributes. So does a routine, which hands them on to its runs, and a
 helper gets those of the task it works for.
@@ -12,6 +12,7 @@ from typing import Any
 
 from starlette.exceptions import HTTPException
 
+from . import money
 from .vault import host_of
 
 MAX_BROWSERS = 16
@@ -52,11 +53,26 @@ def clean_sites(value: Any) -> list[str]:
     return list(dict.fromkeys(sites))
 
 
+def clean_limit(value: Any) -> str:
+    """The most that a task may spend, as in "50 EUR". Empty: no limit, only questions."""
+    if value in (None, "", 0, False):
+        return ""
+    if isinstance(value, dict):
+        value = f"{value.get('amount')} {value.get('currency')}"
+    limit = money.parse(str(value))
+    if limit is None:
+        raise HTTPException(400, "Write the limit as an amount with its currency, as in 50 EUR.")
+    return limit.plain()
+
+
 CHOICES: dict[str, Callable[[Any], Any]] = {
     "approve": approval,
     "browsers": number_of_browsers,
     "logins": bool,
-    "sites": clean_sites,
+    "login_sites": clean_sites,  # the only ones it is signed in to. Empty: all
+    "sites": clean_sites,  # the only ones it may open. Empty: all
+    "use_sites": clean_sites,  # it may send something from these only, and read the rest
+    "spend": clean_limit,
     "model": lambda value: str(value or ""),
 }
 

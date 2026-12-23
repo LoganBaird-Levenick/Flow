@@ -49,7 +49,10 @@ services:
         target: /data/browsers
       - type: bind
         source: /DATA/AppData/$AppID/workspace
-        target: /workspace
+        target: /private/workspace
+      - type: bind
+        source: /DATA/AppData/$AppID/without-logins
+        target: /without-logins
     networks: [internet]
     read_only: true
     tmpfs:

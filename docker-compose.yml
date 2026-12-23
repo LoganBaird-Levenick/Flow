@@ -65,7 +65,8 @@ services:
       - control:/run/flow/control
       - profile:/data/profile
       - browsers:/data/browsers
-      - ${FLOW_WORKSPACE:-workspace}:/workspace
+      - ${FLOW_WORKSPACE:-workspace}:/private/workspace
+      - ${FLOW_WORKSPACE_WITHOUT_LOGINS:-without-logins}:/without-logins
     networks: [internet]
     read_only: true
     tmpfs:
@@ -109,4 +110,5 @@ volumes:
   profile: # the main browser's profile, with its logins
   browsers: # profiles of other browsers, while they are open, and what pip installed
   workspace: # files
+  without-logins: # files of tasks that have no logins
   ollama: # models

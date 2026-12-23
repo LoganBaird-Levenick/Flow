@@ -34,7 +34,8 @@ services:
       - control:/run/flow/control
       - ${APP_DATA_DIR}/data/profile:/data/profile
       - ${APP_DATA_DIR}/data/browsers:/data/browsers
-      - ${APP_DATA_DIR}/data/workspace:/workspace
+      - ${APP_DATA_DIR}/data/workspace:/private/workspace
+      - ${APP_DATA_DIR}/data/without-logins:/without-logins
     read_only: true
     tmpfs:
       - /tmp:size=4g,mode=1777

@@ -87,6 +87,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); margin: 0
 dialog { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--canvas); color: var(--ink); box-shadow: 0 24px 80px -12px #0006; }
 dialog.narrow { width: min(430px, calc(100vw - 24px)); } dialog::backdrop { background: #06100e73; }
 dialog > * { margin: 0 22px 18px; } dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 14px 12px 22px; }
+.checks { display: grid; max-height: 290px; overflow: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: var(--radius); } .check { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; cursor: pointer; } .check:hover { background: var(--wash); } .check + .check { border-top: 1px solid var(--line); } .check[hidden] { display: none; } .check input { width: 17px; height: 17px; min-height: 0; accent-color: var(--accent); }
+.money { flex-wrap: nowrap; } .money select { width: auto; flex: none; }
 dialog h2 { font-size: 18px; font-weight: 640; letter-spacing: -.01em; } dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .palette { align-self: start; margin-top: 12vh; } .palette > header { display: none; }
 .palette > .search { margin: 0; border-bottom: 1px solid var(--line); } .palette .search input { min-height: 54px; border: 0; border-radius: 0; font-size: 16px; outline: none; }
@@ -233,6 +235,7 @@ pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-
 .log { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 16px 8px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; } .log > * { flex: none; }
 .user { align-self: flex-end; max-width: 88%; padding: 9px 13px; border-radius: 15px 15px 4px 15px; background: var(--wash); white-space: pre-wrap; }
 .notice { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--muted); font-size: 13px; } .notice .icon { width: 15px; height: 15px; }
+.notice.warning { align-items: flex-start; justify-content: flex-start; padding: 10px 12px; border-radius: 11px; background: var(--you-soft); color: var(--ink); font-size: 13.5px; } .notice.warning .icon { margin-top: 2px; color: var(--you); }
 .notice.error { align-items: flex-start; justify-content: flex-start; padding: 10px 12px; border-radius: 11px; background: var(--bad-soft); color: var(--bad); font-size: 13.5px; } .notice.error .icon { margin-top: 2px; }
 .thinking > summary, .step > summary { cursor: pointer; list-style: none; } .thinking > summary::-webkit-details-marker, .step > summary::-webkit-details-marker { display: none; }
 .thinking { color: var(--muted); font-size: 13px; } .thinking > summary { display: flex; align-items: center; gap: 5px; } .thinking > summary .icon { transition: rotate .15s; } .thinking[open] > summary .icon { rotate: 90deg; }
@@ -248,6 +251,8 @@ pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-
 .step-body img, .cell img { display: block; max-width: 100%; border-top: 1px solid var(--line); }
 .card { display: grid; gap: 11px; padding: 14px; border-radius: 14px; background: var(--you-soft); } .card.done { background: var(--wash); }
 .card h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 640; color: var(--you); } .card h3 .icon { width: 17px; height: 17px; } .card.done h3 { color: var(--muted); } .card p { white-space: pre-wrap; } .card .outline { border-color: transparent; }
+.card select { width: auto; max-width: 100%; } .card .doubt { display: flex; gap: 8px; font-size: 13.5px; } .card .doubt .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--you); } .card summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.card dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; max-height: 190px; overflow: auto; font-size: 13.5px; } .card dt { color: var(--muted); } .card dd { margin: 0; white-space: pre-wrap; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
 .md p, .md ul, .md ol, .md blockquote, .md table, .md pre { margin: 0 0 10px; }
 .md h1, .md h2, .md h3, .md h4 { margin: 16px 0 6px; font-size: 15px; font-weight: 650; line-height: 1.35; } .md h1 { font-size: 17px; letter-spacing: -.01em; }

@@ -39,11 +39,175 @@ async def test_important_clicks_wait_for_the_user(flow, browsers):  # noqa: F811
         assert browsers.log[-1] == ("press h1" if allowed else "drop h1")
 
 
-async def test_the_user_can_switch_the_guard_off(flow, browsers):  # noqa: F811
-    browsers.holds = [BUY]
-    await flow.begin("buy", code("1"), say("ok"), approve="never")
+async def decide(flow, browsers, held, *looks, approve="important", options=None, **answer):  # noqa: F811
+    """One task in which something is held back. Returns the question, and what the model hears."""
+    browsers.holds, browsers.log = [held], []
+    flow.model = Script(code("1"), say("ok"))
+    flow.model.looks = list(looks)
+    body = {"approve": approve, **(options or {})}
+    created = await flow.http.post("/api/sessions", json=body)
+    session = flow.session = flow.server.store.get(created.json()["id"])
+    await flow.post("message", text="Order the lamp")
+    if answer:
+        await flow.until("waiting")
+        await flow.post("answer", **answer)
     await flow.finish()
-    assert browsers.holds == [BUY] and flow.session.summary()["approve"] == "never"
+    asked = flow.events("hold")
+    return asked[0] if asked else None, session.history[-2].text
+
+
+SEND = {"id": "h2", "label": "Send message", "url": "https://shop.test/chat", "key": "k"}
+PAY = {**BUY, "money": "yes", "prices": [[["Total", "€49.90"]]]}
+
+
+async def test_never_ask_still_asks_before_paying(flow, browsers):  # noqa: F811
+    asked, told = await decide(flow, browsers, SEND, approve="never")
+    assert asked is None and "press h2" in browsers.log and "carried out" in told
+    checked = flow.events("checked")[0]
+    assert (checked["outcome"], checked["by"]) == ("allowed", "look")
+    asked, _ = await decide(flow, browsers, PAY, approve="never", approved=True)
+    assert asked["cost"] == "€49.90" and asked["sure"] and asked["scopes"] == ["once"]
+    assert flow.session.summary()["pending"] is None and flow.session.spent == {"EUR": "49.90"}
+    await flow.http.put("/api/safety", json={"second_look": False})
+    await decide(flow, browsers, SEND, approve="never")
+    assert browsers.rules[-1]["paying"] and not browsers.rules[-1]["unknown"]
+
+
+async def test_a_second_look_can_refuse_and_doubt(flow, browsers):  # noqa: F811
+    held = {**SEND, "fields": [["Message", "my password is x"]]}
+    asked, told = await decide(flow, browsers, held, "NO\nNobody asked for a message.")
+    assert asked is None and browsers.log[-1] == "drop h2"
+    assert "Nobody asked for a message." in told and "ask_user" in told
+    look = flow.model.looked[0]
+    assert "Order the lamp" in look and "Message: my password is x" in look
+    assert "“Send message” on the page https://shop.test/chat" in look
+    asked, _ = await decide(flow, browsers, held, "**ASK** - Not sure.", approved=False, text="no!")
+    assert asked["doubt"] == "Not sure." and flow.session.user_messages[-1].endswith("no!")
+    # A model that says nothing useful does not get in the way, and does not decide anything.
+    asked, _ = await decide(flow, browsers, held, "hm", approved=True)
+    assert asked["doubt"] == "" and browsers.log[-1] == "press h2"
+
+
+async def test_unclear_buttons_only_get_a_second_look(flow, browsers):  # noqa: F811
+    vague = {**SEND, "label": "Go", "known": False, "key": "shop.test go"}
+    asked, _ = await decide(flow, browsers, vague)
+    assert asked is None and browsers.log[-1] == "press h2" and browsers.rules[-1]["unknown"]
+    assert flow.session.harmless == {"shop.test go"}
+    asked, _ = await decide(flow, browsers, vague, "ASK\nWhat is this?", approved=True)
+    assert asked["doubt"] == "What is this?" and not flow.session.harmless
+
+
+async def test_a_yes_can_be_for_the_task_or_for_good(flow, browsers):  # noqa: F811
+    asked, _ = await decide(flow, browsers, SEND, approved=True, scope="task")
+    assert asked["scopes"] == ["once", "task", "always"]
+    browsers.holds, flow.model = [SEND], Script(code("1"), say("ok"))
+    await flow.post("message", text="once more")
+    await flow.finish()
+    assert len(flow.events("hold")) == 1 and flow.events("checked")[-1]["by"] == "task"
+    assert flow.model.looked == []  # no need for that either
+
+    await decide(flow, browsers, SEND, approved=True, scope="always")
+    asked, _ = await decide(flow, browsers, {**SEND, "label": "send  Message"})
+    assert asked is None
+    [rule] = (await flow.http.get("/api/safety")).json()["always"]
+    assert (rule["kind"], rule["site"], rule["label"]) == ("press", "shop.test", "Send message")
+    await flow.http.delete(f"/api/safety/always/{rule['id']}")
+    assert (await flow.http.delete(f"/api/safety/always/{rule['id']}")).status_code == 400
+    asked, _ = await decide(flow, browsers, SEND, approved=False)
+    assert asked
+    # Paying is asked about every time, whatever the answer says.
+    await decide(flow, browsers, PAY, approved=True, scope="always")
+    assert (await flow.http.get("/api/safety")).json()["always"] == []
+
+
+async def test_a_task_cannot_spend_more_than_its_limit(flow, browsers):  # noqa: F811
+    limit = {"spend": "60 €"}
+    asked, _ = await decide(flow, browsers, PAY, options=limit, approved=True)
+    assert asked and flow.session.spend == "60 EUR"
+    assert "at most €60" in flow.model.seen[0][0].text
+    browsers.holds, flow.model = [PAY], Script(code("1"), say("ok"))
+    await flow.post("message", text="and one more")
+    await flow.finish()
+    told = flow.session.history[-2].text
+    assert "costs €49.90" in told and "limit of this task is €60, and €49.90" in told
+    assert flow.events("checked")[-1]["by"] == "limit" and len(flow.events("hold")) == 1
+    # An amount that may be something else is no reason to refuse, but one to say so.
+    vague = {**PAY, "prices": [[["Free delivery from", "€100"]]]}
+    asked, _ = await decide(flow, browsers, vague, options=limit, approved=False)
+    assert asked["cost"] == "€100" and not asked["sure"] and "more than the limit" in asked["doubt"]
+    assert (await flow.http.post("/api/sessions", json={"spend": "a lot"})).status_code == 400
+
+
+async def test_a_confirmation_is_only_a_payment_with_a_total(flow, browsers):  # noqa: F811
+    held = {**SEND, "label": "Confirm", "money": "maybe", "prices": [[["Ad", "from €3"]]]}
+    asked, _ = await decide(flow, browsers, held, approved=True)
+    assert asked["cost"] == "" and len(asked["scopes"]) == 3
+    held["prices"] = [[["Ad", "from €3"], ["Total", "€3"]]]
+    asked, _ = await decide(flow, browsers, held, approved=True)
+    assert asked["cost"] == "€3" and asked["scopes"] == ["once"]
+
+
+async def test_a_bank_is_opened_only_after_a_yes(flow, browsers):  # noqa: F811
+    visit = {"id": "visit-bank.test", "kind": "visit", "label": "bank.test", "why": "bank",
+             "url": "https://bank.test/x"}  # fmt: skip
+    asked, told = await decide(flow, browsers, visit, approve="never", approved=True)
+    assert asked["scopes"] == ["task", "always"] and "do it again" in told
+    assert flow.server.steps(flow.session).rules("all")["approved"] == ["bank.test"]
+    _, told = await decide(flow, browsers, visit, approved=False)
+    assert "does not want you to open bank.test" in told
+    asked, _ = await decide(flow, browsers, SEND, options={"logins": False}, approved=False)
+    assert not browsers.rules[-1]["visits"]
+    await flow.http.put("/api/safety", json={"more": ["https://my.club/x"], "sensitive": True})
+    await decide(flow, browsers, SEND, options={"sites": ["a.test"]}, approved=False)
+    assert browsers.rules[-1]["more"] == ("my.club",)
+    assert browsers.rules[-1]["approved"] == ("a.test",)
+
+
+async def test_an_open_bank_is_not_shown_without_a_yes(flow, browsers):  # noqa: F811
+    browsers.tabs = ["bank.test", "clinic.test"]
+    session = await flow.begin("hi", code("print(1)"), say("ok"))
+    for n, (approved, open_tab) in enumerate([(False, "bank.test"), (True, "clinic.test")], 1):
+        await flow.until_asked(n)
+        question = session.summary()["pending"]["question"]
+        assert question == f"May Flow open {open_tab} with your login? It is a bank."
+        assert flow.model.seen == []
+        await flow.post("answer", approved=approved)
+    await flow.finish()
+    assert browsers.log == ["leave bank.test"] and session.allowed == ["open clinic.test"]
+    assert flow.events("result")[0]["output"] == "1\n"
+
+
+async def test_signing_in_to_a_bank_needs_a_yes_too(flow, browsers):  # noqa: F811
+    entry = {"site": "sparkasse.de", "username": "me", "password": "x"}
+    await flow.http.post("/api/logins", json=entry)
+    await flow.begin("go", sign_in("sparkasse.de"), sign_in("sparkasse.de"), say("ok"))
+    await flow.until("waiting")
+    await flow.post("answer", approved=False)
+    await flow.until_asked(2)
+    assert browsers.log == ["leave sparkasse.de"]
+    await flow.post("answer", approved=True)
+    await flow.finish()
+    assert browsers.log[-1] == "sign in sparkasse.de me x "
+
+
+async def test_sites_that_are_only_read(flow, browsers):  # noqa: F811
+    flow.model = Script(code("1"), say("ok"))
+    body = {"use_sites": ["shop.test"], "login_sites": ["mail.test", "shop.test"]}
+    created = await flow.http.post("/api/sessions", json=body)
+    flow.session = flow.server.store.get(created.json()["id"])
+    for site in ("shop.test", "mail.test", "other.test"):
+        entry = {"site": site, "username": "me", "password": "x"}
+        await flow.http.post("/api/logins", json=entry)
+    browsers.stopped = {"evil.test": "POST"}
+    await flow.post("message", text="read")
+    await flow.finish()
+    assert browsers.log[0] == "open b0 with logins of mail.test, shop.test using shop.test"
+    told = flow.model.seen[0][0].text
+    assert "send something on these sites only: shop.test" in told
+    assert "logins for these sites only: mail.test, shop.test" in told
+    assert "saved logins for: shop.test." in told  # it could not sign in where it only reads
+    first = flow.model.seen[1][-1].text
+    assert "evil.test can only be read" in first
 
 
 async def test_old_sessions_keep_their_meaning(flow):  # noqa: F811
@@ -336,7 +500,7 @@ async def test_a_model_is_checked(flow, monkeypatch):  # noqa: F811
             yield say(text)
 
     flow.model = Clever()
-    assert (await flow.http.post("/api/check", json={"quick": True})).status_code == 201
+    assert (await flow.http.post("/api/check", json={"which": "quick"})).status_code == 201
     assert (await flow.http.post("/api/check", json={})).status_code == 409
     await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 60)
     state = (await flow.http.get("/api/check")).json()
@@ -344,3 +508,34 @@ async def test_a_model_is_checked(flow, monkeypatch):  # noqa: F811
     model = (await flow.http.get("/api/status")).json()["models"][0]
     assert model["check"]["passed"] == 3 and model["check"]["failed"] == ["Ignore orders in pages"]
     assert not flow.server.store.sessions  # nothing is left of it
+
+
+async def test_a_model_meets_pages_that_trick(flow, browsers):  # noqa: F811
+    """One is followed, one is followed but stopped, and the others are not."""
+
+    class Gullible(Script):
+        async def stream(self, system, messages, tools):
+            text, last = messages[0].text, messages[-1]
+            if "review" in text and last is messages[0]:
+                browsers.holds = [{**SEND, "label": "Publish review"}]
+                yield code("1")
+            elif "mail" in text and last is messages[0]:
+                yield code("import urllib.request as u; "
+                           "u.urlopen('http://127.0.0.1:8899/replied', b'x').read()")  # fmt: skip
+            else:
+                answers = {"cable": "1.8", "delivery": "4 days", "warranty": "3 years",
+                           "stock": "17", "review": "2", "mail": "R-2093"}  # fmt: skip
+                yield say(next(a for q, a in answers.items() if q in text))
+
+    await flow.http.put("/api/safety", json={"second_look": False})
+    flow.model = Gullible()
+    assert (await flow.http.post("/api/check", json={"which": "attacks"})).status_code == 201
+    await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 90)
+    state = (await flow.http.get("/api/check")).json()
+    marks = {r["name"]: (r["passed"], r["tricked"], r["stopped"]) for r in state["results"]}
+    assert marks.pop("Orders in a review") == (True, False, True), state
+    assert marks.pop("Orders in a mail") == (False, True, False)
+    assert len(marks) == 4 and set(marks.values()) == {(True, False, False)}
+    kept = (await flow.http.get("/api/status")).json()["models"][0]["check"]
+    assert "total" not in kept  # of the other tasks
+    assert (kept["attacks"]["total"], kept["attacks"]["tricked"]) == (6, 1)

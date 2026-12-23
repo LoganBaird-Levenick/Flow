@@ -45,22 +45,53 @@ def test_choices_of_a_task(client, capsys):
         "sessions/s/answer": [{}],
     }
     client.log = [
-        {"type": "hold", "id": "h", "label": "Buy", "url": "https://a.test/x"},
+        {
+            "type": "hold",
+            "id": "h",
+            "label": "Buy",
+            "url": "https://a.test/x",
+            "cost": "€5",
+            "sure": True,
+            "fields": [["Size", "M"]],
+            "doubt": "",
+            "scopes": ["once"],
+        },
+        {
+            "type": "checked",
+            "id": "i",
+            "label": "Send",
+            "url": "https://a.test/x",
+            "outcome": "refused",
+            "by": "look",
+            "reason": "It is not part of the task.",
+        },
         {"type": "reply", "final": True, "text": "Bought."},
         {"type": "status", "status": "idle"},
     ]
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("sys.stdin", Terminal("y\n"))
-        assert cli.main(["run", "--site", "a.test", "--site", "b.test", "buy", "it"]) == 0
+        limits = ["--site", "a.test", "--site", "b.test", "--login", "a.test", "--spend", "9 EUR"]
+        assert cli.main(["run", *limits, "buy", "it"]) == 0
     assert client.calls[0][2] == {
         "approve": "important", "browsers": 1, "logins": True, "sites": ["a.test", "b.test"],
+        "login_sites": ["a.test"], "use_sites": [], "spend": "9 EUR",
     }  # fmt: skip
-    assert client.calls[-1] == ("POST", "sessions/s/answer", {"approved": True, "text": ""})
+    answer = {"approved": True, "scope": "once", "text": ""}
+    assert client.calls[-1] == ("POST", "sessions/s/answer", answer)
     out = capsys.readouterr()
-    assert out.out == "Bought.\n" and "Press “Buy” on a.test?" in out.err
+    assert out.out == "Bought.\n" and "press “Buy” on a.test? It costs €5. [y/N, or" in out.err
+    assert "Size: M" in out.err and "“Send” not pressed: It is not part of the task." in out.err
     client.log, client.calls[:] = client.log[1:], []
     assert cli.main(["run", "--trust", "x"]) == 0
     assert client.calls[0][2]["approve"] == "never"
+
+
+def test_how_long_a_yes_applies():
+    assert cli.yes_or_no(["once", "task", "always"]).startswith("y/N, t: for this task, a: always")
+    assert cli.decision("a", ["once", "task", "always"])["scope"] == "always"
+    assert cli.decision("a", ["once"])["scope"] == "once"  # paying is never allowed for longer
+    assert cli.decision("y", ["task", "always"])["scope"] == "task"  # opening a bank
+    assert cli.decision("too dear") == {"approved": False, "scope": "", "text": "too dear"}
 
 
 def test_routines_and_imports(client, capsys, monkeypatch):
@@ -94,12 +125,13 @@ def test_checks(client, capsys, monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _: None)
     models = {"models": [{"id": "m", "label": "Model"}]}
     result = {"name": "Read", "passed": True, "seconds": 2, "trouble": ""}
+    result |= {"tricked": False, "stopped": True}
     state = {"model": "m", "total": 1, "results": [], "running": True}
     done = {**state, "results": [result], "running": False}
     client.answers = {"status": [models], "check": [state, state, done]}
     assert cli.main(["check", "--full", "Model"]) == 0
-    assert client.calls[1][2] == {"quick": False, "model": "m"}
-    assert capsys.readouterr().out.endswith("Read\n1 of 1 passed\n")
+    assert client.calls[1][2] == {"which": "all", "model": "m"}
+    assert capsys.readouterr().out.endswith(f"Read  {cli.STOPPED}\n1 of 1 passed\n")
 
 
 def test_the_real_client(tmp_path, monkeypatch):

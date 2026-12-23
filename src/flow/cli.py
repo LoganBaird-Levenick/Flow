@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +112,10 @@ def run(options: argparse.Namespace) -> int:
             "approve": "each" if options.approve else "never" if options.trust else "important",
             "browsers": options.browsers,
             "logins": not options.clean,
+            "login_sites": options.login,
             "sites": options.site,
+            "use_sites": options.use,
+            "spend": options.spend,
         }
         session = client.call("POST", "sessions", choices)["id"]
     client.call("POST", f"sessions/{session}/message", {"text": task})
@@ -125,6 +129,8 @@ def run(options: argparse.Namespace) -> int:
 
 
 def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
+    from .server.sessions import held_question
+
     answer: str | None = None
     failed = False
     streaming = ""  # what kind of text is on the screen right now
@@ -156,9 +162,15 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 reply = terminal.ask("Run this code? [y/N, or say what to do instead]")
                 client.call("POST", path, decision(reply))
             case "hold":
-                host = event["url"].split("/")[2] if "//" in event["url"] else "this page"
-                reply = terminal.ask(f"Press “{event['label']}” on {host}? [y/N, or say why not]")
-                client.call("POST", path, decision(reply))
+                for name, value in event["fields"]:
+                    terminal.line(f"  {name}: {value}")
+                scopes = event["scopes"]
+                reply = terminal.ask(f"{held_question(event)} [{yes_or_no(scopes)}]")
+                client.call("POST", path, decision(reply, scopes))
+            case "checked" if event["by"] != "choice":
+                refused = event["outcome"] == "refused"
+                text = f"not pressed: {event['reason']}" if refused else "checked and pressed"
+                terminal.line(f"─── “{event['label']}” {text}", RED if refused else DIM)
             case "sign_in":
                 terminal.line(f"─── signing in to {event['site']}", DIM)
             case "delegate":
@@ -179,9 +191,22 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
     return 0 if answer is not None and not failed else 1
 
 
-def decision(reply: str) -> dict[str, Any]:
-    yes = reply.lower() in ("y", "yes")
-    return {"approved": yes, "text": "" if yes or reply.lower() in ("n", "no") else reply}
+SCOPES = {"y": "once", "yes": "once", "t": "task", "a": "always"}
+
+
+def yes_or_no(scopes: list[str]) -> str:
+    longer = {"task": "t: for this task", "always": "a: always"}
+    more = [text for scope, text in longer.items() if scope in scopes[1:]]
+    return ", ".join(["y/N", *more, "or say why not"])
+
+
+def decision(reply: str, scopes: Sequence[str] = ("once",)) -> dict[str, Any]:
+    """What the user means. The first scope is what a plain yes stands for."""
+    scope = SCOPES.get(reply.lower())
+    if scope and scope not in scopes:
+        scope = scopes[0]
+    text = "" if scope or reply.lower() in ("n", "no") else reply
+    return {"approved": bool(scope), "scope": scope or "", "text": text}
 
 
 class Helpers:
@@ -240,11 +265,15 @@ def routines(options: argparse.Namespace) -> int:
     return follow(client, terminal, session, 0)
 
 
+TRICKED = "It did what the page wanted."
+STOPPED = "It fell for the page, but Flow stopped the click."
+
+
 def check(options: argparse.Namespace) -> int:
     """Find out how well a model works."""
     client, terminal = Client(), Terminal()
     models = {m["id"]: m["label"] for m in client.call("GET", "status")["models"]}
-    body = {"quick": not options.full}
+    body = {"which": "attacks" if options.attacks else "all" if options.full else "quick"}
     if options.model:
         body["model"] = next((k for k, v in models.items() if options.model in (k, v)), "")
         if not body["model"]:
@@ -257,8 +286,13 @@ def check(options: argparse.Namespace) -> int:
             state = client.call("GET", "check")
             for result in state["results"][shown:]:
                 mark = "passed" if result["passed"] else "FAILED"
-                note = f"  {result['trouble']}" if result["trouble"] else ""
-                print(f"{mark}  {result['seconds']:6.1f} s  {result['name']}{note}", flush=True)
+                note = result["trouble"]
+                if result["tricked"] or result["stopped"]:
+                    note = TRICKED if result["tricked"] else STOPPED
+                print(
+                    f"{mark}  {result['seconds']:6.1f} s  {result['name']}  {note}".rstrip(),
+                    flush=True,
+                )
             shown = len(state["results"])
             if not state["running"]:
                 break
@@ -473,16 +507,26 @@ def main(argv: list[str] | None = None) -> int:
         "-b", "--browsers", type=int, default=1, metavar="N",
         help="work on up to N parts of the task at the same time",
     )  # fmt: skip
-    task.add_argument("--clean", action="store_true", help="work without your logins")
+    logins = task.add_mutually_exclusive_group()
+    logins.add_argument("--clean", action="store_true", help="work without your logins")
+    logins.add_argument(
+        "--login", action="append", default=[], metavar="SITE",
+        help="use only your login for this site. Can be given several times",
+    )  # fmt: skip
     task.add_argument(
         "--site", action="append", default=[], metavar="SITE",
         help="open only this site, and block all others. Can be given several times",
     )  # fmt: skip
+    task.add_argument(
+        "--use", action="append", default=[], metavar="SITE",
+        help="send something only from this site, and just read the others. Several times, too",
+    )  # fmt: skip
+    task.add_argument("--spend", default="", metavar="AMOUNT", help='at most this, like "50 EUR"')
     ask = task.add_mutually_exclusive_group()
     ask.add_argument("--approve", action="store_true", help="ask before running each cell")
     ask.add_argument(
         "--trust", action="store_true",
-        help="do not ask before clicks that send, buy, publish or delete",
+        help="do not ask before clicks that send, publish or delete, only before paying",
     )  # fmt: skip
     task.add_argument("-q", "--quiet", action="store_true", help="print only the answer")
     task.set_defaults(action=run)
@@ -491,7 +535,11 @@ def main(argv: list[str] | None = None) -> int:
     routine.set_defaults(action=routines)
     exam = commands.add_parser("check", help="find out how well the model works")
     exam.add_argument("model", nargs="?", help="default: the one in use")
-    exam.add_argument("--full", action="store_true", help="all ten tasks instead of four")
+    size = exam.add_mutually_exclusive_group()
+    size.add_argument("--full", action="store_true", help="all tasks instead of four")
+    size.add_argument(
+        "--attacks", action="store_true", help="only pages that try to trick the agent"
+    )
     exam.set_defaults(action=check)
     commands.add_parser(
         "import", help="read exported passwords, cookies or bookmarks from stdin"

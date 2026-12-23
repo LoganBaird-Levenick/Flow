@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections.abc import Iterable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import available_timezones
@@ -94,12 +95,13 @@ def _is_address(url: str) -> bool:
 
 
 def policy(
-    config: DesktopConfig, settings: dict[str, Any], sites: Iterable[str] = ()
-) -> dict[str, Any]:
+    config: DesktopConfig, settings: dict[str, Any], sites: Iterable[str] = (),
+    downloads: Path | None = None,
+) -> dict[str, Any]:  # fmt: skip
     """Enterprise policy: enforced by the browser itself, whoever is driving it."""
     result: dict[str, Any] = {
         # Save downloads where both the human and the REPL can find them.
-        "DownloadDirectory": str(config.workspace / "downloads"),
+        "DownloadDirectory": str(downloads or config.workspace / "downloads"),
         "PromptForDownloadLocation": False,
         # Keep the browser quiet, both on screen and on the network.
         "AutofillAddressEnabled": False,

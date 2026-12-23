@@ -19,7 +19,7 @@ from .problems import Problem
 KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
-KEPT = ("active", "address", "alerts", "checks", "keep_days")
+KEPT = ("active", "address", "alerts", "checks", "keep_days", "safety")
 
 
 @dataclass
@@ -35,6 +35,7 @@ class Settings:
     alerts: dict[str, Any] = field(default_factory=dict)  # see alerts.py
     checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
     keep_days: int = 0  # finished tasks are deleted after this time. 0: never
+    safety: dict[str, Any] = field(default_factory=dict)  # see safety.py
     public_port: int = 7860  # where the user reaches it
 
     @property

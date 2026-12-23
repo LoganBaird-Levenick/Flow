@@ -9,7 +9,7 @@ import pytest
 from playwright.async_api import async_playwright
 
 from flow.sandbox.devtools import DevTools, devtools
-from flow.sandbox.guard import Guard
+from flow.sandbox.guard import Guard, Rules
 from flow.sandbox.settings import belongs, site_of
 from flow.sandbox.signin import Login, sign_in
 
@@ -122,7 +122,7 @@ def test_which_hosts_belong_to_a_site():
 @pytest.fixture
 async def guard(browser):
     held: list[dict] = []
-    guard = Guard(address(browser.chrome), held.append)
+    guard = Guard(address(browser.chrome), held.append, Rules(clicks=True))
     guard.log = held
     await guard.arm()
     yield guard

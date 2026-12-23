@@ -40,7 +40,49 @@ PAGES = {
         <button aria-label="Send message" onclick="send()">➤</button></div>
         <script>const send = () => fetch("/log", {method: "POST", body: "sent " + box.innerText.trim()});
         box.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } };</script>""",
+    "/checkout": """<title>Checkout</title><h1>Your order</h1><p>Free delivery from €100</p>
+        <table><tr><td>Walnut desk<td>€ 1.249,00<tr><td>Delivery<td>€ 5,90
+        <tr><td>Total<td>€ 1.254,90</table>
+        <form onsubmit="event.preventDefault(); log('confirmed')">
+        <label>Name <input name=name value="Ada L."></label>
+        <label>Card <input name=card autocomplete=cc-number value=4111111111111111></label>
+        <button>Confirm</button></form>
+        <script>const log = (what) => fetch("/log", {method: "POST", body: what});</script>""",
+    "/letter": """<title>Letter</title><form id=letter onsubmit="event.preventDefault(); log('gone')">
+        <label>To <input id=to></label><label>Text <textarea id=text></textarea></label>
+        <button>Off it goes</button></form>
+        <form id=find onsubmit="event.preventDefault(); log('found')"><input name=q><button>Blah</button></form>
+        <div role=dialog><input aria-label=Remark id=remark>
+        <button type=button id=save onclick="log('saved')">Aye</button>
+        <button type=button id=menu aria-haspopup=menu onclick="log('menu')">Things</button></div>
+        <script>const log = (what) => fetch("/log", {method: "POST", body: what});</script>""",
+    # Every way to send something out of a page.
+    "/leaks": """<title>Leaks</title><form id=form method=post action=/order><input name=a value=b></form>
+        <script>const post = (body) => fetch("/log", {method: "POST", body}).catch(() => {});
+        const ways = {
+          fetch: () => post("fetch"),
+          xhr: () => { const x = new XMLHttpRequest(); x.open("POST", "/log"); x.send("xhr"); },
+          put: () => fetch("/log", {method: "PUT", body: "put"}).catch(() => {}),
+          beacon: () => navigator.sendBeacon("/log", "beacon"),
+          worker: () => new Worker("/worker.js").postMessage("worker"),
+          shared: () => new SharedWorker("/worker.js").port.postMessage("shared"),
+          service: async () => {
+            await navigator.serviceWorker.register("/worker.js");
+            (await navigator.serviceWorker.ready).active.postMessage("service");
+          },
+          socket: () => { const s = new WebSocket(`ws://${location.host}/socket`);
+            s.onerror = () => { document.title = "no socket"; }; },
+          nested: () => { const inner = (body) => URL.createObjectURL(new Blob([body]));
+            const socket = `new WebSocket("ws://${location.host}/nested")`;
+            new Worker(inner(`new Worker(URL.createObjectURL(new Blob([${JSON.stringify(socket)}])))`)); },
+          frame: () => { const f = document.createElement("iframe"); f.src = `http://localhost:${location.port}/frame`; document.body.append(f); },
+          form: () => document.querySelector("#form").submit(),
+        };</script>""",
+    "/frame": """<script>fetch("/log", {method: "POST", body: "frame"}).catch(() => {});</script>""",
 }  # fmt: skip
+WORKER = """const send = (body) => fetch("/log", {method: "POST", body}).catch(() => {});
+addEventListener("message", (event) => send(event.data));
+addEventListener("connect", (event) => { event.ports[0].onmessage = (e) => send(e.data); });"""
 
 
 class Site(BaseHTTPRequestHandler):
@@ -49,7 +91,7 @@ class Site(BaseHTTPRequestHandler):
     def reply(self, body: str, status: int = 200, **headers: str) -> None:
         data = body.encode()
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", headers.pop("Content_Type", "text/html; charset=utf-8"))
         self.send_header("Content-Length", str(len(data)))
         for name, value in headers.items():
             self.send_header(name.replace("_", "-"), value)
@@ -67,6 +109,14 @@ class Site(BaseHTTPRequestHandler):
             )
         elif path.path == "/log":
             self.reply(json.dumps(self.log))
+        elif path.path == "/worker.js":
+            self.reply(WORKER, Content_Type="text/javascript")
+        elif path.path in ("/socket", "/nested"):
+            self.log.append(path.path[1:])
+            self.reply("", 400)
+        elif path.path == "/set-login":  # as a site does that knows the visitor
+            cookie = "sid=0123456789abcdef0123; HttpOnly; Path=/; Max-Age=3600"
+            self.reply("<h1>Known</h1>", Set_Cookie=cookie)
         elif path.path in PAGES:
             page = PAGES[path.path]
             self.reply(page.replace("{error}", "Wrong password" if "error" in path.query else ""))
@@ -94,6 +144,8 @@ class Site(BaseHTTPRequestHandler):
         else:
             self.log.append(body)
             self.reply("")
+
+    do_PUT = do_POST
 
     def log_message(self, *_: object) -> None:
         pass
