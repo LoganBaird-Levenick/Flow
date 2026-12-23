@@ -78,3 +78,31 @@ jobs:
               --tag "$REGISTRY/$name:latest" --tag "$REGISTRY/$name:$version" \
               "$REGISTRY/$name:build-amd64" "$REGISTRY/$name:build-arm64"
           done
+
+  install:
+    needs: publish
+    name: A new installation on ${{ matrix.architecture }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, system: ubuntu-latest }
+          - { architecture: arm64, system: ubuntu-24.04-arm }
+    env:
+      FLOW_REF: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: As somebody does it for the first time
+        run: bash install.sh
+      - run: uv run --locked --extra server pytest tests/test_docker.py
+        env:
+          FLOW_TEST_DOCKER: "1"
+      - name: And an update later on
+        run: ~/flow/flow update && ~/flow/flow status
+      - if: failure()
+        run: docker compose logs

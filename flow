@@ -64,7 +64,7 @@ command=${1:-help}
 shift || true
 case $command in
   up)
-    files=(-f docker-compose.yml) profile=() images=(--build)
+    files=(-f docker-compose.yml) profile=() images=(--build) pull="" old=""
     [[ -f docker-compose.override.yml ]] && files+=(-f docker-compose.override.yml)
     [[ -f docker/Dockerfile ]] || images=(--no-build)
     for option in "$@"; do
@@ -77,7 +77,7 @@ case $command in
           [[ $(uname) != Linux || -n ${FLOW_KVM:-} || -e /dev/kvm ]] || die "this computer has no /dev/kvm. A virtual machine needs a processor with
       virtualization that is switched on in the BIOS, and if this is a virtual machine itself, one that
       hands it on. Everything else works without --vm." ;;
-        --pull) images=(--no-build --pull always) ;;
+        --pull) images=(--no-build) pull=yes ;;
         *) die "unknown option: $option" ;;
       esac
     done
@@ -91,11 +91,16 @@ case $command in
       megabytes=$((megabytes < 4096 ? 4096 : megabytes > 12288 ? 12288 : megabytes))
       export FLOW_SANDBOX_MEMORY=${megabytes}m
     fi
+    # Not `up --pull always`: that goes on with old images and does not say so.
+    if [[ -n $pull ]]; then
+      compose "${files[@]}" ${profile[@]+"${profile[@]}"} pull || old=yes
+    fi
     compose "${files[@]}" ${profile[@]+"${profile[@]}"} up --detach --wait "${images[@]}" \
       || die "Flow did not start. See ./flow logs"
     address=$(in_server url)
     echo
     echo "Flow is ready: $address"
+    [[ -z $old ]] || echo "flow: the newest images could not be downloaded, see above. This is the version that was here already." >&2
     ;;
   update)
     # shellcheck disable=SC2207 # they are single words

@@ -25,6 +25,7 @@ case "$*" in
   *"flow backup"*) echo "the backup" ;;
   *"flow restore"*) cat ;;
   *"port server"*) echo "127.0.0.1:7861" ;;
+  *" pull") exit "${PULL_FAILS:-0}" ;;
 esac
 """
 TAILSCALE = r"""#!/usr/bin/env bash
@@ -90,9 +91,13 @@ def test_up_builds_or_fetches(script):
     assert "memory=9830m" in up
     script("up", source=False)
     assert "--build" not in script.calls[1] and "--no-build" in script.calls[1]
-    script("up", "--ollama", "--gpu", "--pull")
-    assert "-f docker-compose.gpu.yml --profile ollama up" in script.calls[1]
-    assert "--no-build --pull always" in script.calls[1] and "memory=6553m" in script.calls[1]
+    assert "newest images" not in script("up", "--ollama", "--gpu", "--pull")
+    pull, up = script.calls[1:3]
+    assert "-f docker-compose.gpu.yml --profile ollama pull |" in pull
+    assert "-f docker-compose.gpu.yml --profile ollama up" in up
+    assert "--no-build" in up and "memory=6553m" in up
+    said = script("up", "--pull", PULL_FAILS="1")
+    assert "Flow is ready" in said and "newest images could not be downloaded" in said
     assert "unknown option" in script("up", "--fast", ok=False)
 
 
@@ -174,7 +179,8 @@ def test_installing_and_updating_without_the_source(script, tmp_path):
     installed = home / "flow"
     # Git Bash writes C:\Users as /c/Users.
     assert "Flow is ready" in said and f"{home.parent.name}/home/flow" in said
-    assert "--profile ollama up --detach --wait --no-build --pull always" in script.calls[1]
+    assert "--profile ollama pull" in script.calls[1]
+    assert "--profile ollama up --detach --wait --no-build" in script.calls[2]
     assert (installed / "extension" / "manifest.json").exists()
     assert not (installed / "docker" / "Dockerfile").exists()
 
