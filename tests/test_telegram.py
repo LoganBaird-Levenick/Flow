@@ -8,6 +8,7 @@ import httpx2 as httpx
 import pytest
 
 from flow.server import telegram
+from flow.server import walls as walls_module
 from flow.server.chat_text import LONGEST, messages
 
 from .test_agent import Script, ask, browsers, code, flow, sandbox, say  # noqa: F401
@@ -219,6 +220,21 @@ async def test_a_question_is_answered_there(flow, service):  # noqa: F811
     service.write("Blue")  # it need not be a reply
     await service.says("Ordered in blue.")
     assert "Blue" in str(flow.model.seen[-1]) and len(flow.server.store.sessions) == 1
+
+
+async def test_a_captcha_comes_with_a_link(flow, service, browsers, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(walls_module, "LOOK_EVERY_S", 0.05)
+    flow.server.settings.address = "https://flow.home"
+    wall = {"kind": "captcha", "url": "https://strict.test/a", "by": "", "until": 0}
+    wall |= {"whole": True, "active": True}
+    put = f"open('walls.json', 'w').write({json.dumps([wall])!r})"
+    flow.model = Script(code(put), say("Here it is."))
+    browsers.walls = [[wall]] * 20
+    service.write("Get the price")
+    question = await service.says("strict.test wants to see that you are a person.")
+    [session] = flow.server.store.sessions.values()
+    assert f"https://flow.home/#/task/{session.id}" in service.sent[question]["text"]
+    await service.says("Here it is.")
 
 
 @pytest.mark.parametrize(("label", "done"), [

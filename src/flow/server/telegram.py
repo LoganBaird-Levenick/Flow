@@ -539,11 +539,15 @@ class Telegram:
         text.append(escape(question, quote=False))
         if pending["code"]:
             text.append(f"<pre>{escape(pending['code'][:2500], quote=False)}</pre>")
+        asked = next((e for e in reversed(session.events) if e.get("id") == waits.id), {})
+        if asked.get("person") and self.settings.address:  # can only be done in the browser
+            link = self.server.alerts.link(session)
+            text.append(f'<a href="{escape(link)}">{self.say("Open in Flow")}</a>')
         if pending["kind"] == "ask":
             answer = self.say("Your answer")
             markup: dict[str, Any] = {"force_reply": True, "input_field_placeholder": answer}
         else:
-            held = next((e for e in reversed(session.events) if e.get("id") == waits.id), {})
+            held = asked
             if held.get("kind") == "press" and held.get("fields"):
                 form = [f"{name}: {value}" for name, value in held["fields"][:12]]
                 text.append(escape("\n".join(form)[:1000], quote=False))
