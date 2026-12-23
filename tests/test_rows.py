@@ -44,6 +44,24 @@ def test_tables_are_read_with_the_names_of_their_columns():
     )  # fmt: skip
     assert read("a.txt", "Website\nacme.example\n") == (["Website"], [{"Website": "acme.example"}])
     assert read("a.csv", "\n") == ([], [])
+    # A single column has names that are known, in several languages.
+    for name in ("package", "Company name", "Name der Firma", "Mots", "Siti", "E-mail address"):
+        assert read("a.csv", f"{name}\nflask\nrich\n") == (
+            [name],
+            [{name: "flask"}, {name: "rich"}],
+        )
+    for first in ("httpx", "Apple Store", "Book a table"):
+        assert read("a.csv", f"{first}\nflask\n") == (
+            ["Item"],
+            [{"Item": first}, {"Item": "flask"}],
+        )
+    # And who knows better can say so.
+    for head, rows in (
+        ("yes", [{"httpx": "flask"}]),
+        ("no", [{"Item": "httpx"}, {"Item": "flask"}]),
+    ):
+        found = table("a.csv", io.BytesIO(b"httpx\nflask\n"), head)
+        assert (found["rows"], found["head"]) == (rows, head == "yes")
 
 
 def test_excel_files_are_read_too():
@@ -149,7 +167,9 @@ async def test_one_row_teaches_the_others(rows, workspace):
     assert table["script"] == DOUBLE
 
     clerk = rows.model.scripts[1]
-    assert "Double the number" in clerk.first and "save it with `save_script`" in clerk.first
+    assert (
+        "Double the number" in clerk.first and "save it with the tool `save_script`" in clerk.first
+    )
     tried = clerk.seen[-1][-1].text
     assert "works for this row" in tried and "Tried with row 2" in tried and '"Double": 4' in tried
     assert session.outcome == "done" and session.rows_done == 5

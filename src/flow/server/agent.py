@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import hashlib
 import json
@@ -17,7 +18,7 @@ from . import finish, money, plan, prompts
 from .costs import Costs
 from .fleet import Fleet
 from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
-from .models.base import without_native
+from .models.base import Tool, without_native
 from .models.text_tools import TextTools
 from .notes import SHOW, URL_LINE, Notes
 from .sandbox import CellResult, Sandbox, SandboxError
@@ -50,6 +51,10 @@ READS_HTML = re.compile(r"BeautifulSoup\(|html\.parser|\blxml\b")
 NOT_THE_BROWSER = (
     "(This page did not come from the browser. Whatever its scripts add is missing here, and you "
     "are not signed in. To see it as it is, use goto(url), then read() or the page state.)"
+)
+NOT_IN_PYTHON = (
+    "`{0}` is not a function in Python. It is a tool of its own, next to `python`. Call that tool, "
+    "with the values themselves instead of variables."
 )
 
 
@@ -574,6 +579,9 @@ class Agent:
                 code = call.arguments.get("code")
                 if not isinstance(code, str) or not code.strip():
                     return self._result(call, 'The argument "code" is missing.', is_error=True)
+                if meant := tool_in_python(code, self.tools):
+                    result = await self._run_tool(ToolCall(call.id, *meant))
+                    return replace(result, tool_name=call.name)
                 return await self._run_python(call, code)
             case "ask_user":
                 return await self._ask_user(call)
@@ -641,6 +649,9 @@ class Agent:
             state = await self._page_state()
 
         parts = [result.output.rstrip() or "(no output)"]
+        missing = re.search(r"NameError: name '(\w+)' is not defined", result.output)
+        if missing and missing[1] in {tool.name for tool in self.tools}:
+            parts.append(NOT_IN_PYTHON.format(missing[1]))
         if self.repl_lost:
             self.repl_lost = False
             parts.insert(0, "(The REPL was restarted since your last call; variables are gone.)")
@@ -718,6 +729,23 @@ class Agent:
             self.repl_lost = True
         self.session.variables = result.variables
         return result
+
+
+def tool_in_python(code: str, tools: Sequence[Tool]) -> tuple[str, dict[str, Any]] | None:
+    """The tool that is meant by code such as `save_row({"Price": 12})`, and its arguments.
+
+    Small models write that instead of using the tool. It is clear what they want if there is
+    nothing else in the code, and no variables.
+    """
+    names = {t.name: list(t.parameters.get("properties", {})) for t in tools if t.name != "python"}
+    try:
+        match ast.parse(code).body:
+            case [ast.Expr(ast.Call(ast.Name(name), args, keywords))] if name in names:
+                given = dict(zip(names[name], map(ast.literal_eval, args), strict=False))
+                return name, given | {str(k.arg): ast.literal_eval(k.value) for k in keywords}
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        pass
+    return None
 
 
 def _middle_cut(text: str, limit: int) -> str:

@@ -386,7 +386,7 @@ questions unless there is no other way."""
 
 REPAIR = """\
 The script that does this has failed. Most likely a page has changed. Find out why, do the task, \
-and save a corrected script with `save_script`.
+and save a corrected script with the tool `save_script`.
 
 The script:
 ```

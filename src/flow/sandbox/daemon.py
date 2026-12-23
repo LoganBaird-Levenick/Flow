@@ -455,7 +455,9 @@ class Api:
             data += chunk
             if len(data) > TABLE_SIZE:
                 raise HTTPException(413, "This file is too large for a table.")
-        return JSONResponse(await self.viewer.table(request.query_params.get("name", ""), data))
+        asked = request.query_params
+        table = await self.viewer.table(asked.get("name", ""), data, asked.get("head", ""))
+        return JSONResponse(table)
 
     async def pdf(self, request: Request) -> Response:
         self.viewer.sandboxed = bool(getattr(self.browsers, "sandboxed", False))

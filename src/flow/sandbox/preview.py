@@ -161,8 +161,12 @@ def _cell(value: Any) -> Any:
 # -- a table to work with ---------------------------------------------------------------------
 
 
-def table(name: str, file: BinaryIO) -> dict[str, Any]:
-    """Every row with the names of its columns: {"columns": […], "rows": [{…}], "cut": bool}."""
+def table(name: str, file: BinaryIO, head: str = "") -> dict[str, Any]:
+    """Every row with the names of its columns: {"columns": […], "rows": [{…}], "cut": bool}.
+
+    `head` says whether the first row has these names, "yes" or "no". Else it is a guess, and
+    "head" in the answer tells which.
+    """
     if kind_of(name) == "sheets":
         from openpyxl import load_workbook
 
@@ -188,10 +192,11 @@ def table(name: str, file: BinaryIO) -> dict[str, Any]:
     rows = [row for row in rows if any(cell != "" for cell in row)]
     if not rows:
         return {"columns": [], "rows": [], "cut": False}
-    head, body = (rows[0], rows[1:]) if _is_head(rows) else ([], rows)
+    has_names = len(rows) > 1 and (head == "yes" if head else _is_head(rows))
+    first, body = (rows[0], rows[1:]) if has_names else ([], rows)
     names: list[str] = []
     for place in range(max(len(row) for row in rows)):
-        given = " ".join(str(head[place]).split())[:80] if place < len(head) else ""
+        given = " ".join(str(first[place]).split())[:80] if place < len(first) else ""
         title, again = given or ("Item" if len(rows[0]) < 2 else f"Column {place + 1}"), 2
         while title in names:
             title, again = f"{given or 'Column'} {again}", again + 1
@@ -200,14 +205,37 @@ def table(name: str, file: BinaryIO) -> dict[str, Any]:
     found = [{names[n]: row[n] if n < len(row) else "" for n in filled} for row in body]
     return {
         "columns": [names[n] for n in filled], "rows": found[:WORK_ROWS],
-        "cut": len(found) > WORK_ROWS,
+        "cut": len(found) > WORK_ROWS, "head": has_names,
     }  # fmt: skip
 
 
+# What a list of one column is often called, in the languages of the interface
 HEADS = set(
-    "address city company companies country customer customers domain email firm id item items "
-    "keyword keywords link links name names number product products question questions shop sku "
-    "site sites title topic topics url urls webpage website websites word words".split()
+    """
+    of the a full and or der die das des de la le les du del della do da
+    address app article author book brand city client code company companies contact country
+    customer date domain e ean email event film firm flight game hotel id isbn item job keyword
+    link location mail model movie name number order organisation organization package page part
+    partner person phone place point product project question recipe reference repo repository
+    restaurant search shop site sku software song store street supplier symbol task term ticker
+    title tool topic url vendor webpage website word zip
+    adresse artikel autor begriff betreff buch datum firma frage gerät kontakt kunde land
+    lieferant marke nummer ort paket person produkt seite spiel stadt stichwort straße
+    suchbegriff telefon thema titel unternehmen webseite wort
+    bücher firmen fragen kunden länder namen nummern orte personen produkte städte
+    stichwörter suchbegriffe themen webseiten wörter
+    article auteur client entreprise fournisseur lien livre marque mot nom numéro page paquet
+    pays personne produit projet question référence rue site société sujet terme titre ville
+    artículo calle ciudad cliente correo dirección empresa enlace libro marca nombre número
+    página país palabra paquete persona pregunta producto proveedor proyecto referencia sitio
+    tema término título
+    articolo azienda cliente città domanda fornitore indirizzo libro nome numero pacchetto
+    pagina paese parola persona prodotto progetto riferimento sito società termine titolo via
+    articoli aziende clienti domande fornitori indirizzi libri nomi numeri pagine paesi parole
+    persone prodotti progetti siti termini titoli
+    artigo cidade cliente empresa endereço fornecedor ligação livro marca morada nome número
+    pacote página palavra país pergunta pessoa produto projeto referência rua site termo título
+    """.split()
 )
 
 
@@ -219,8 +247,9 @@ def _is_head(rows: list[list[Any]]) -> bool:
         return False
     if len(rows[0]) > 1:
         return True
-    words = set(re.findall(r"[a-z]+", str(first[0]).lower()))
-    return bool(words & HEADS) and len(words) < 4  # else it is the first thing in a list
+    # Else it is the first thing in a list, such as "Apple Store".
+    words = re.findall(r"[^\W\d_]+", first[0].lower())
+    return bool(words) and all(w in HEADS or w.removesuffix("s") in HEADS for w in words)
 
 
 def _value(cell: Any) -> Any:
@@ -273,12 +302,12 @@ def main() -> None:
     try:
         name, what = sys.argv[1:3]
         file = sys.stdin.buffer
-        answer = (
-            table(name, io.BytesIO(file.read())) if what == "rows" else look(name, file, int(what))
-        )
-    except (
-        Exception
-    ) as error:  # damaged, protected by a password, or something else than its name says
+        if what.startswith("rows:"):
+            answer = table(name, io.BytesIO(file.read()), what.removeprefix("rows:"))
+        else:
+            answer = look(name, file, int(what))
+    # Damaged, protected by a password, or something else than its name says
+    except Exception as error:
         answer = {"kind": "none", "trouble": f"{type(error).__name__}: {error}"[:300]}
     json.dump(answer, sys.stdout)
 

@@ -42,10 +42,11 @@ class Viewer:
         except ValueError:
             return {"kind": "none", "trouble": "The file is too large or damaged."}
 
-    async def table(self, name: str, data: bytes) -> dict[str, Any]:
+    async def table(self, name: str, data: bytes, head: str = "") -> dict[str, Any]:
         """The rows of a file, to do something for each. See preview.py."""
-        command = [sys.executable, "-P", "-m", "flow.sandbox.preview", Path(name).name, "rows"]
-        answer = await self._run(command, LOOK_S, data=data)
+        module = [sys.executable, "-P", "-m", "flow.sandbox.preview"]
+        what = f"rows:{head if head in ('yes', 'no') else ''}"
+        answer = await self._run([*module, Path(name).name, what], LOOK_S, data=data)
         try:
             return json.loads(answer)
         except ValueError:

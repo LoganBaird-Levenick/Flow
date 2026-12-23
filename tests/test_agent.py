@@ -372,6 +372,20 @@ async def test_errors_and_bad_calls_go_back_to_the_model(flow):
     assert "ZeroDivisionError" in results[2].text and "missing" in results[3].text
 
 
+async def test_tools_that_are_written_as_python(flow):
+    """Small models do that. What is clear is done, else they are told how it works."""
+    clear, not_clear = "# First\nask_user('Which size?')", "x = 'Which colour?'\nask_user(x)"
+    await flow.begin("buy it", code(clear), code(not_clear, "c2"), say("Bought M."))
+    await flow.until("waiting")
+    assert flow.events("ask")[0]["question"] == "Which size?"
+    await flow.post("message", text="M")
+    await flow.finish()
+    first, second = (m for m in flow.model.seen[-1] if m.role == "tool")
+    assert first.text.startswith("M\n") and first.tool_name == "python" and not first.is_error
+    assert "`ask_user` is not a function in Python" in second.text and second.is_error
+    assert len(flow.events("ask")) == 1
+
+
 async def test_a_cut_off_reply_runs_nothing(flow, workspace):
     cut = Reply(code("open('oops', 'w')").message, stop="length")
     await flow.begin("go", cut, say("ok"))

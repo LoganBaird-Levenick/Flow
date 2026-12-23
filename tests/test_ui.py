@@ -991,6 +991,11 @@ async def test_a_task_for_every_row(ui, tmp_path, monkeypatch):
     table.write_text("Company,Number\nAcme,1\nBolt,2\nCog,3\nDent,4\n")
     await ui.locator("#attach-input").set_input_files(table)
     await expect(ui.locator("#each")).to_contain_text("4 rows: Company, Number")
+    names = ui.get_by_role("switch", name="The first row has the names of the columns")
+    await names.click()
+    await expect(ui.locator("#each")).to_contain_text("5 rows: Column 1, Column 2")
+    await names.click()
+    await expect(ui.locator("#each")).to_contain_text("4 rows: Company, Number")
     await ui.get_by_label("Task", exact=True).fill("Double the number")
     await ui.get_by_role("button", name="Start 4 rows").click()
 

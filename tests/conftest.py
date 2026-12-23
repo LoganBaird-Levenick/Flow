@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import logging
 import os
 import re
 import shutil
@@ -13,6 +14,8 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+
+logging.getLogger("flow").setLevel(logging.INFO)  # for the reports about tests that fail
 
 # http.server asks for the name of the address it listens on. That can take half a minute on a Mac.
 socket.getfqdn = lambda name="": name or "localhost"

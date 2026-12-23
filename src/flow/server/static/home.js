@@ -113,15 +113,16 @@ function showAttached() {
   lookInside();
 }
 
-/** If one table is attached, offer to do the task for each of its rows. */
-const lookInside = attempt(async () => {
+/** If one table is attached, offer to do the task for each of its rows. `head` says whether its
+ *  first row has the names of the columns. Flow guesses that otherwise. */
+const lookInside = attempt(async (head = "") => {
   const only = files.length === 1 && isTable(files[0].name) ? files[0] : null;
-  if (only && only === table?.of) return;
-  table = null;
+  if (only && only === table?.of && !head) return;
+  if (!head) table = null;
   showEach();
   if (!only || only.size > 30 * 1024 * 1024) return;
-  const found = await api("POST", `rows/look?name=${encodeURIComponent(only.name)}`, only);
-  if (files[0] !== only || files.length !== 1 || found.count < 2) return;
+  const found = await api("POST", `rows/look?name=${encodeURIComponent(only.name)}&head=${head}`, only);
+  if (files[0] !== only || files.length !== 1 || (found.count < 2 && !head)) return;
   table = { ...found, of: only };
   each = true;
   setRepeat(null);
@@ -134,10 +135,11 @@ function showEach() {
     const columns = h("input", { value: wantedColumns, placeholder: t("Website, Phone"), oninput: () => { wantedColumns = columns.value; } });
     const more = field(t("Columns to fill in"), columns, t("Leave this empty and Flow chooses them."));
     const names = table.columns.slice(0, 6).join(", ") + (table.columns.length > 6 ? "…" : "");
-    const turn = toggle(t("Do this for each row"), each, (on) => { each = on; more.hidden = !on; settle(); },
+    const turn = toggle(t("Do this for each row"), each, (on) => { each = on; more.hidden = head.hidden = !on; settle(); },
       table.cut ? t`${table.count.toLocaleString(locale)} rows, the first of a longer table: ${names}` : plural(table.count, "1 row: {1}", "{0} rows: {1}", names));
-    more.hidden = !each;
-    $("each").replaceChildren(turn, more);
+    const head = toggle(t("The first row has the names of the columns"), table.head, (on) => lookInside(on ? "yes" : "no"));
+    more.hidden = head.hidden = !each;
+    $("each").replaceChildren(turn, head, more);
   }
   settle();
 }
@@ -189,7 +191,7 @@ const start = attempt(async () => {
     const choices = { browsers: Math.min(wanted, maximum), ...logins.choices, ...approve.choices, ...sites.choices, ...services.choices, model: model.value };
     let next;
     if (rows) {
-      const session = await api("POST", "rows", { ...choices, text, file: folder + names[0], columns: wantedColumns });
+      const session = await api("POST", "rows", { ...choices, text, file: folder + names[0], columns: wantedColumns, head: table.head ? "yes" : "no" });
       next = `#/task/${session.id}`;
     } else if (repeat) {
       const routine = await api("POST", "routines", { ...choices, model: "", task, schedule: repeat, zone: zone(), notify });

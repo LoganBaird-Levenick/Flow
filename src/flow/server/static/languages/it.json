@@ -1314,7 +1314,8 @@
   "On a device that is signed in, under {0}.": "Su un dispositivo con l’accesso fatto, sotto {0}.",
   "./flow phone": "./flow phone",
   "./flow url": "./flow url",
-  "On the computer that runs Flow, with {0}. There, {1} prints a link that signs you in as well.": "Sul computer dove gira Flow, con {0}. Lì {1} mostra anche un link che ti fa accedere."
+  "On the computer that runs Flow, with {0}. There, {1} prints a link that signs you in as well.": "Sul computer dove gira Flow, con {0}. Lì {1} mostra anche un link che ti fa accedere.",
+  "The first row has the names of the columns": "La prima riga contiene i nomi delle colonne"
  },
  "server": {
   "Agreed to the plan.": "Ha accettato il piano.",
