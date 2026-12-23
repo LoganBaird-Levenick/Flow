@@ -32,7 +32,7 @@ from .history import as_csv, as_xlsx
 from .personal import body_of
 from .problems import Problem
 from .sandbox import SandboxError
-from .scripts import MAX_ATTEMPTS, problem, trouble_in
+from .scripts import MAX_ATTEMPTS, looks_at_given, never_called, problem, trouble_in
 from .sessions import Session
 
 if TYPE_CHECKING:
@@ -577,6 +577,11 @@ class Rows:
         row = job.rows[session.row - 1]
         job.note(learnings=job.learnings + 1)
         trouble, cells, note = trouble_in(script, None), {}, ""
+        if not (trouble or looks_at_given(script) or never_called(script)):
+            trouble = (
+                "It never looks at `given`, so it would report the same for every row. Take what "
+                f"it needs from there, as in given[{json.dumps(next(iter(row.data), 'column'))}]."
+            )
         if not trouble:
             result = await scripts.try_out(session, script, row.data)
             trouble = trouble_in(script, result)

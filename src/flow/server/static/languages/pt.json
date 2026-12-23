@@ -1662,6 +1662,7 @@
   "It did not call report(value).": "Não chamou report(value).",
   "It found nothing, although there was something the last time.": "Não encontrou nada, embora da última vez houvesse algo.",
   "It ended with an error:\n{0}": "Terminou com um erro:\n{0}",
-  "It sets given itself, so it would do the same every time. Leave out that line.": "Define given por conta própria, e por isso faria sempre o mesmo. Tire essa linha."
+  "It sets given itself, so it would do the same every time. Leave out that line.": "Define given por conta própria, e por isso faria sempre o mesmo. Tire essa linha.",
+  "It never looks at `given`, so it would report the same for every row. Take what it needs from there, as in given[{0}].": "Nunca olha para `given`, e por isso daria o mesmo para cada linha. Tire de lá o que precisa, como em given[{0}]."
  }
 }

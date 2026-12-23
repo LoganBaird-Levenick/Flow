@@ -12,6 +12,7 @@ from flow.server import rows as rows_module
 from flow.server import scripts as scripts_module
 from flow.server.models import Message, Reply, ToolCall
 from flow.server.rows import Row, clean_names, values_of
+from flow.server.scripts import looks_at_given
 from flow.server.sessions import SessionStore
 
 from .test_agent import Script, browsers, code, flow, sandbox, say  # noqa: F401
@@ -178,6 +179,35 @@ async def test_one_row_teaches_the_others(rows, workspace):
     assert saved[:2] == ["Company,Number,Double", "Company 1,1,2"]
     sheet = await rows.http.get(f"/api/sessions/{session.id}/rows.xlsx")
     assert sheet.content[:2] == b"PK"
+
+
+async def test_a_script_for_one_row_only_is_not_kept(rows):
+    """It would write the result of the first row into all of them."""
+    fixed = "def double(n):\n    return n * 2\nreport({'Double': double(1)})"
+
+    def work(number, row):
+        assert number == 1
+        return [script(fixed, "s1"), script(DOUBLE, "s2"), say("Done.")]
+
+    await rows.rows(work, count=3)
+    await rows.finish()
+    told = [m.text for m in rows.model.scripts[1].seen[-1] if m.role == "tool"]
+    assert "never looks at `given`" in told[0] and 'given["Company"]' in told[0]
+    table = await rows.table()
+    assert [row["result"] for row in table["rows"]] == [{"Double": n * 2} for n in (1, 2, 3)]
+
+
+def test_where_a_script_gets_its_data_from():
+    for looks in (
+        "report(given['a'])", "def go():\n    return given['a']\nreport(go())",
+        "report([given[k] for k in 'ab'])", "for x in given.values(): report(x)", "await given",
+    ):  # fmt: skip
+        assert looks_at_given(looks), looks
+    for blind in (
+        "report(1)", "def go(given):\n    return given['a']\nreport(go({'a': 1}))",
+        "given = 1", "# given\nreport('given')",
+    ):  # fmt: skip
+        assert not looks_at_given(blind), blind
 
 
 async def test_without_a_script_every_row_gets_an_agent(rows):

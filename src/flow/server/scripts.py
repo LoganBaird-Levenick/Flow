@@ -10,6 +10,7 @@ import ast
 import contextlib
 import json
 import re
+import symtable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .sandbox import CellResult, SandboxError
@@ -141,6 +142,22 @@ def sets_given(script: str) -> bool:
                 ast.literal_eval(node.value)
                 return True
     return False
+
+
+def looks_at_given(script: str) -> bool:
+    """Whether it uses what Flow hands over. A parameter of the same name is something else."""
+
+    def seen(table: symtable.SymbolTable) -> bool:
+        if "given" in table.get_identifiers():
+            symbol = table.lookup("given")
+            if symbol.is_referenced() and (table.get_type() == "module" or symbol.is_global()):
+                return True
+        return any(seen(inner) for inner in table.get_children())
+
+    try:
+        return seen(symtable.symtable(script, "script", "exec"))
+    except (SyntaxError, ValueError, RecursionError):
+        return True  # such as `await` outside of a function, which Flow allows
 
 
 def never_called(script: str) -> str:
