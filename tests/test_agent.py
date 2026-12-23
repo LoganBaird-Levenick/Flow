@@ -61,6 +61,8 @@ class Script:
         self.looked: list[str] = []  # what it was shown
         self.checks: list[str] = []  # what a check of the answer finds. Otherwise no answer
         self.checked: list[str] = []  # what that was shown
+        self.notes: list[str] = []  # what it writes down about a site. Otherwise nothing
+        self.noted: list[str] = []  # what it was shown for that
         self.caps = Capabilities(context_window, vision, True)
         self.config = ModelConfig("x", "openai", "script")
 
@@ -82,6 +84,10 @@ class Script:
         if "tell the user how you will go about it" in system:
             self.planned.append(messages[0].text)
             yield say(self.plans.pop(0))
+            return
+        if system.startswith("You keep notes about websites"):
+            self.noted.append(messages[0].text)
+            yield say(self.notes.pop(0) if self.notes else "NOTHING")
             return
         self.seen.append(list(messages))
         reply = self.replies.pop(0)

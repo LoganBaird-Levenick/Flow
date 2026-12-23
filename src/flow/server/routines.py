@@ -490,6 +490,7 @@ class Routines:
                 how = "agent"
                 await self.server.agent(session).run(self._instructions(routine, trouble))
                 await self._drain(session)
+                self.server.site_notes.learn(session)
         finally:
             if session.outcome == "stopped":
                 self._record(routine, session, how, "Stopped", False)

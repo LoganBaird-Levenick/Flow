@@ -92,9 +92,12 @@ def shortened(asked: Sequence[str]) -> str:
 
 async def ask(
     connect: Callable[[], Awaitable[ChatModel]], system: str, question: str,
-    patience: float = PATIENCE_S,
+    patience: float = PATIENCE_S, plain: bool = True,
 ) -> tuple[str, Usage]:  # fmt: skip
-    """One question in a conversation of its own. Returns no text if there was no answer."""
+    """One question in a conversation of its own. Returns no text if there was no answer.
+
+    `plain`: without the marks of markdown, which some models put around single words.
+    """
     model = None
     try:
         async with asyncio.timeout(patience):
@@ -105,7 +108,7 @@ async def ask(
                 async for event in events:
                     if isinstance(event, Reply):
                         text = THINK.sub("", event.message.text).strip()
-                        return re.sub(r"[*_`#]", "", text), event.usage
+                        return re.sub(r"[*_`#]", "", text) if plain else text, event.usage
     except (ModelError, TimeoutError) as error:
         log.warning("no answer to a check: %s", error or "it took too long")
     finally:

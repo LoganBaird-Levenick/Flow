@@ -66,6 +66,7 @@ class Backup:
             "logins": (self._logins, self._restore_logins),
             "routines": (self._routines, self._restore_routines),
             "examples": (self._examples, self._restore_examples),
+            "notes": (self._notes, self._restore_notes),
             "browser": (self._browser, self._restore_browser),
         }
 
@@ -118,6 +119,15 @@ class Backup:
         for example in examples:
             self.server.examples.put(example, str(example.get("id") or ""))
         return {"examples": len(examples)}
+
+    async def _notes(self) -> list[dict[str, Any]]:
+        return self.server.site_notes.public()["notes"]
+
+    async def _restore_notes(self, notes: list[dict[str, Any]]) -> dict[str, int]:
+        for note in notes:
+            by = "flow" if note.get("by") == "flow" else "you"
+            self.server.site_notes.notes.put(str(note["site"]), str(note["text"]), by)
+        return {"notes": len(notes)}
 
     async def _browser(self) -> dict[str, Any]:
         return await self.server.sandbox.profile()

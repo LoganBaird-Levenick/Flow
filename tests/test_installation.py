@@ -34,14 +34,14 @@ def test_keys_are_encrypted_in_the_settings_file(tmp_path, monkeypatch):
     settings.put_model(
         {"provider": "openai", "model": "m", "base_url": "http://local/v1", "api_key": "sk-1"}
     )
-    settings.alerts = {"channels": [{"kind": "email", "password": "pw", "to": "me@a.test"}]}
+    settings.alerts = {"channels": [{"kind": "email", "password": "a pw", "to": "me@a.test"}]}
     settings.save()
     text = settings.file.read_text()
-    assert "sk-1" not in text and "pw" not in text and "me@a.test" in text
+    assert "sk-1" not in text and "a pw" not in text and "me@a.test" in text
     monkeypatch.setenv("FLOW_DATA_DIR", str(tmp_path))
     again = Settings.load()
     assert again.models[0].api_key == "sk-1"
-    assert again.alerts["channels"][0]["password"] == "pw"
+    assert again.alerts["channels"][0]["password"] == "a pw"
 
 
 def test_settings_of_older_versions_are_read_and_encrypted(tmp_path, monkeypatch):

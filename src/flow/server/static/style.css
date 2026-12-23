@@ -371,6 +371,9 @@ dialog.viewer { width: min(980px, calc(100vw - 24px)); } .viewed { min-height: 1
 .agree .steps { gap: 8px; } .agree .steps li { grid-template-columns: 22px minmax(0, 1fr); gap: 10px; } .agree .steps li::before { width: 21px; height: 21px; font-size: 12px; background: color-mix(in srgb, var(--you) 16%, transparent); color: var(--you); } .agree.done .steps li::before { background: var(--accent-soft); color: var(--accent); } .agree textarea { width: 100%; }
 @media (min-width: 901px) { .plan-first { position: absolute; right: 14px; bottom: 60px; } }
 
+/* Notes about sites */
+.note { border-bottom: 1px solid var(--line); } .note:last-child { border-bottom: 0; } .note summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 10px 11px 16px; cursor: pointer; list-style: none; } .note summary:hover { background: var(--wash); } .note small { display: block; color: var(--muted); font-size: 13px; } .note .md { padding: 2px 16px 14px; font-size: 14px; }
+
 /* Examples of one's own */
 .own { position: relative; display: flex; } .own > button:first-child { flex: 1; min-width: 0; padding-right: 40px; } .own span { min-width: 0; } .own small { overflow: hidden; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ideas .own > .bare { position: absolute; top: 8px; right: 4px; padding: 0; border-radius: 9px; justify-content: center; align-items: center; } .ideas .own > .bare .icon { margin: 0; color: var(--muted); }

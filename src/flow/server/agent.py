@@ -19,6 +19,7 @@ from .fleet import Fleet
 from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
 from .models.base import without_native
 from .models.text_tools import TextTools
+from .notes import SHOW, URL_LINE, Notes
 from .sandbox import CellResult, Sandbox, SandboxError
 from .sessions import Session
 from .steps import Steps
@@ -104,6 +105,7 @@ class Agent:
         final_check: bool = False,
         max_steps: int = 150,
         offer: bool = False,
+        notes: Notes | None = None,
     ) -> None:
         self.session = session
         self.sandbox = sandbox
@@ -123,6 +125,7 @@ class Agent:
         self.final_check = final_check and not session.lead  # the lead looks at reports itself
         self.max_steps = max_steps
         self.offer = offer  # to repeat a task that fits
+        self.site_notes = notes  # what is known about websites from earlier tasks
         self.model: ChatModel | None = None
         self.context_window = 0
         self.vision = False
@@ -262,7 +265,23 @@ class Agent:
         self.session.notes.clear()
         team = prompts.TEAM_NOTE.format(n=self.session.browsers) if self.leads else ""
         about = f"Today is {today}.\n{team}{self._limits()}{notes}"
-        return f"{text}\n\n<context>\n{about}{state}\n</context>"
+        known = self._what_is_known(state, text)
+        return f"{text}\n\n<context>\n{about}{state}{known}\n</context>"
+
+    def _what_is_known(self, state: str, text: str = "") -> str:
+        """The notes about the site of a page, or about those that a text names. Once each."""
+        if self.site_notes is None:
+            return ""
+        at = URL_LINE.search(state)
+        found = self.site_notes.about(at[1]) if at else []
+        found += self.site_notes.named_in(text) if text else []
+        shown = ""
+        for note in found:
+            if note.site not in self.session.told_about and len(shown) < self.limit // 2:
+                self.session.told_about.add(note.site)
+                cut = _middle_cut(note.text, self.limit // 2)
+                shown += "\n" + SHOW.format(site=note.site, text=cut)
+        return shown
 
     def _limits(self) -> str:
         """What this task may use."""
@@ -479,6 +498,8 @@ class Agent:
         requests = "\n\n".join(_middle_cut(m, 4_000) for m in session.user_messages[-10:])
         names = ", ".join(session.variables) or "none"
         state = await self._page_state()
+        session.told_about.clear()
+        state += self._what_is_known(state)
         session.history = [
             Message(
                 "user",
@@ -598,7 +619,7 @@ class Agent:
         self.recent = [*self.recent[-2:], (code, result.output)]
         if len(self.recent) == 3 and len(set(self.recent)) == 1:
             parts.append("You have run this same code three times now. Try something else.")
-        parts += [*notes, state] if state else notes
+        parts += [*notes, state + self._what_is_known(state)] if state else notes
         message = self._result(call, "\n\n".join(parts), is_error=result.status != "ok")
         return replace(message, images=tuple(i for i, _ in images)) if self.vision else message
 

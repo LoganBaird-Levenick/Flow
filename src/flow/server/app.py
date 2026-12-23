@@ -42,6 +42,7 @@ from .mailbox import Mailbox
 from .managers import Manager
 from .mcp import Mcp
 from .models import ChatModel, Message, ModelConfig, ModelError, for_short_answers
+from .notes import SiteNotes
 from .personal import Personal, body_of
 from .problems import Problem
 from .push import Push
@@ -91,6 +92,7 @@ class Server:
         self.automation = Automation(self)
         self.examples = Examples(settings.data_dir / "examples.json")
         self.everyday = Everyday(self)
+        self.site_notes = SiteNotes(self)
         self.installation = Installation(self)
 
     # -- running the agent ----------------------------------------------------------------
@@ -132,6 +134,7 @@ class Server:
             self.fleet, self.team, self.steps(session), self.routines, self.costs,
             self.second_model(session), checks, self.settings.max_steps,
             offer=self.settings.results.get("offers", True) and not session.origin,
+            notes=self.site_notes.for_task(session),
         )  # fmt: skip
 
     def start(self, session: Session, text: str) -> None:
@@ -142,6 +145,7 @@ class Server:
                 # Messages that arrived while the last answer was being written.
                 message = "\n\n".join(session.inbox)
                 session.inbox.clear()
+            self.site_notes.learn(session)
 
         session.set_status("running")  # already true for whoever asks before the task runs
         session.task = asyncio.create_task(work(), name=f"agent-{session.id}")
@@ -527,6 +531,7 @@ class Server:
                 clock.cancel()
             await self.checks.stop()
             await self.bench.stop()
+            await self.site_notes.stop()
             await self.installation.downloads.stop()
             for running in list(self.store.sessions.values()):
                 await self.stop_session(running)
@@ -575,6 +580,7 @@ class Server:
                 *self.personal.routes(),
                 *self.automation.routes(),
                 *self.everyday.routes(),
+                *self.site_notes.routes(),
                 *self.safety.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),

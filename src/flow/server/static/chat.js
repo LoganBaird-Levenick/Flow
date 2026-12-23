@@ -200,6 +200,10 @@ export class Conversation {
       good ? h("span", {}, "Compared with the task: nothing is missing.") : h("div", {}, "Compared with the task, this is missing, so the agent goes on:", markdown(missing))));
   }
 
+  on_noted({ site }) {
+    this.add(h("div", { className: "notice info" }, icon("notebook-pen"), h("span", {}, `Wrote down what works on ${site}. `, h("a", { href: "#/settings/sites" }, "Look at it"))));
+  }
+
   /** Doing this again and again might be useful. */
   on_offer({ every }) {
     this.steps.get("offer")?.node.remove();

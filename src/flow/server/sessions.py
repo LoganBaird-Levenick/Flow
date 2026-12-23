@@ -91,6 +91,7 @@ class Session:
     inbox: list[str] = field(default_factory=list)  # messages sent while the agent works
     harmless: set[str] = field(default_factory=set)  # buttons that a second look found nothing in
     looks: str = ""  # of its latest picture, to tell whether the next one shows anything new
+    told_about: set[str] = field(default_factory=set)  # sites whose notes the model has seen
     unpaused: asyncio.Event = field(default_factory=asyncio.Event)
     subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     listener: Callable[[Session], None] | None = None  # is told when the status changes
