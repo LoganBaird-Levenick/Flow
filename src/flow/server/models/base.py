@@ -7,9 +7,10 @@ format and back; adding a provider means writing one class with two methods.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -122,11 +123,15 @@ class ModelError(Exception):
         retryable: bool = False,
         context_overflow: bool = False,
         tools_unsupported: bool = False,
+        busy: bool = False,
+        after: float | None = None,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.context_overflow = context_overflow
         self.tools_unsupported = tools_unsupported
+        self.busy = busy or after is not None  # there were too many requests
+        self.after = after  # seconds until the next one is welcome, if the provider says so
 
 
 @dataclass(frozen=True)
@@ -181,7 +186,17 @@ NO_TOOLS = re.compile(
 )
 
 
-def http_error(status: int, detail: str, config: ModelConfig) -> ModelError:
+def pause_in(headers: Mapping[str, str]) -> float | None:
+    """How long a provider wants to be left alone."""
+    for name, unit in (("retry-after-ms", 1000), ("retry-after", 1)):
+        with contextlib.suppress(ValueError, KeyError):
+            return max(0.0, float(headers[name]) / unit)
+    return None
+
+
+def http_error(
+    status: int, detail: str, config: ModelConfig, headers: Mapping[str, str] | None = None
+) -> ModelError:
     detail = detail.strip()[:600] or "no details"
     if status in (401, 403):
         return ModelError(f"{config.label}: the API key was not accepted ({detail})")
@@ -197,7 +212,11 @@ def http_error(status: int, detail: str, config: ModelConfig) -> ModelError:
     ):
         return ModelError(f"{config.label}: {detail}", tools_unsupported=True)
     retryable = status in (408, 409, 425, 429) or status >= 500
-    return ModelError(f"{config.label}: HTTP {status}: {detail}", retryable=retryable)
+    busy = status in (429, 503, 529)
+    return ModelError(
+        f"{config.label}: HTTP {status}: {detail}", retryable=retryable, busy=status in (429, 529),
+        after=pause_in(headers) if busy and headers else None,
+    )  # fmt: skip
 
 
 def error_detail(body: bytes | str) -> str:

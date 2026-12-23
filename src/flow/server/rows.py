@@ -480,13 +480,16 @@ class Rows:
                     scripts = self.server.scripts
                     result = await scripts.run(worker, job.script, row.data, show=False)
                     trouble = problem(job.script, result, None)
-                    if trouble and job.sign_in and worker.logins:
+                    if trouble and job.sign_in and worker.logins and not result.blocked:
                         for site in job.sign_in:  # most likely it has been signed out
                             await self.server.steps(worker).sign_in(f"again_{site}", site, "")
                         result = await scripts.run(worker, job.script, row.data, show=False)
                         trouble = problem(job.script, result, None)
                     await scripts.close_tabs(worker)
-                if not trouble:
+                if trouble and result.blocked:  # an agent would knock at the same door again
+                    job.put(row, state="failed", how="script", note=result.blocked)
+                    trouble = ""
+                elif not trouble:
                     report = result.reports[-1]
                     job.put(
                         row, state="done", how="script", note=str(report["alert"] or "")[:300],

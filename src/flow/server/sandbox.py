@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx2 as httpx
+
+from ..sandbox.kernels import MAX_WAITING_S
 
 
 class SandboxError(Exception):
@@ -33,6 +36,12 @@ class CellResult:
     stopped: dict[str, str] = field(default_factory=dict)  # sites that may only be read
     reports: list[dict[str, Any]] = field(default_factory=list)  # what report() was called with
     sources: list[dict[str, Any]] = field(default_factory=list)  # what cite() was called with
+    walls: list[dict[str, Any]] = field(default_factory=list)  # what stands in the way in tabs
+    missed: list[dict[str, Any]] = field(default_factory=list)  # pages that were not given out
+    # What became of those two, see walls.py:
+    again: bool = False  # it is worth another try
+    blocked: str = ""  # why the result is not to be trusted
+    until: float = 0  # when a site can be asked again
 
 
 def _reason(response: httpx.Response) -> str:
@@ -63,6 +72,9 @@ class Sandbox:
             timeout=httpx.Timeout(30, connect=5),
         )
         self._settling: asyncio.Task[None] | None = None
+        # Sites that want to see a person: one task at a time asks the user, see walls.py.
+        self.doors: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.opened: dict[str, float] = {}  # host -> when that was done
 
     async def close(self) -> None:
         if self._settling:
@@ -173,6 +185,11 @@ class Sandbox:
     async def remove_browser(self, id: str) -> None:
         await self.request("DELETE", f"/browsers/{quote(id, safe='')}")
 
+    async def walls(self, id: str) -> list[dict[str, Any]]:
+        """What sites show instead of their pages, in the tabs of a browser."""
+        path = f"/browsers/{quote(id, safe='')}/walls"
+        return (await self.request("GET", path, timeout=15)).json()["walls"]
+
     async def screenshot(self, id: str) -> bytes:
         path = f"/browsers/{quote(id, safe='')}/screenshot"
         return (await self.request("GET", path, timeout=12)).content
@@ -196,6 +213,7 @@ class Sandbox:
         cited: int = 0,
         details: dict[str, Any] | None = None,
         on_output: Callable[[str], Awaitable[None]] | None = None,
+        on_wait: Callable[[dict[str, Any]], None] | None = None,
     ) -> CellResult:
         """Run a cell. Cancelling the call interrupts the cell.
 
@@ -211,8 +229,9 @@ class Sandbox:
         parts: list[str] = []
         try:
             async with self.http.stream(
-                "POST", f"/kernels/{kernel}/execute", json=body, timeout=httpx.Timeout(timeout + 60)
-            ) as response:
+                "POST", f"/kernels/{kernel}/execute", json=body,
+                timeout=httpx.Timeout(timeout + 60 + MAX_WAITING_S),
+            ) as response:  # fmt: skip
                 if response.status_code != 200:
                     await response.aread()
                     raise SandboxError(_reason(response))
@@ -231,6 +250,12 @@ class Sandbox:
                             result.images.append((event["mime"], event["data"]))
                         case "held":
                             result.held.append({k: v for k, v in event.items() if k != "type"})
+                        case "walls":
+                            result.walls = event["walls"]
+                        case "missed":
+                            result.missed = event["pages"]
+                        case "waiting" if on_wait:
+                            on_wait(event)
                         case "stopped":
                             result.stopped = event["sites"]
                         case "report":

@@ -30,6 +30,7 @@ NOT_SHOWN = {
     "cli.py", "server/mcp.py", "server/models/clicks.py", "server/bench.py", "server/web.py",
     "sandbox/tools.py", "sandbox/details.py", "sandbox/kernel.py", "sandbox/kernels.py",
     "sandbox/devtools.py", "sandbox/recorder.py", "sandbox/machine.py", "sandbox/site_check.py",
+    "sandbox/courtesy.py",
 }  # fmt: skip
 NOT_SAID = {"AssertionError", "SystemExit", "OSError", "TypeError", "KeyError", "Refused"}
 FOR_MODELS = (

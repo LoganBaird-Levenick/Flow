@@ -20,6 +20,7 @@ from .base import (
     Tool,
     ToolCall,
     Usage,
+    pause_in,
 )
 
 MAX_OUTPUT = 64_000
@@ -231,8 +232,10 @@ class Anthropic:
             # arrive with status 200 and are ours to retry.
             return ModelError(
                 f"{label}: {error.message}",
-                retryable=error.status_code == 200,
+                retryable=error.status_code in (200, 429, 529),
                 context_overflow=bool(overflow),
+                busy=error.status_code in (429, 529),
+                after=pause_in(error.response.headers) if error.status_code == 429 else None,
             )
         if isinstance(error, anthropic.APIConnectionError):
             return ModelError(f"Cannot reach the Anthropic API: {error}")

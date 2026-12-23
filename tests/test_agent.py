@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ import uvicorn
 from flow.sandbox.daemon import Api
 from flow.sandbox.desktop import BrowserError
 from flow.sandbox.kernels import KernelConfig, KernelPool
+from flow.sandbox.manners import Pace
 from flow.sandbox.settings import DEFAULTS, clean
 from flow.server.access import COOKIE
 from flow.server.app import Server
@@ -117,6 +119,7 @@ class FakeBrowsers:
         self.rules: list[dict] = []  # what the guard was told to hold back
         self.tabs: list[dict] = []  # sensitive pages that are open
         self.stopped: dict[str, str] = {}  # sites that wanted to send something
+        self.walls: list[list[dict]] = []  # what is in the way, each time that somebody looks
         self.new_passkeys: list[dict] = []  # that the user makes next
         self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
         self.settings = dict(DEFAULTS)
@@ -124,10 +127,21 @@ class FakeBrowsers:
         self.cookies: list[dict] = []
         self._add("main")
 
+    async def look(self, browser) -> list[dict]:
+        """A cell can put something in the way by writing it into a file."""
+        with contextlib.suppress(FileNotFoundError):
+            text = (self.workspace / "walls.json").read_text()
+            (self.workspace / "walls.json").unlink()
+            return json.loads(text)
+        return self.walls.pop(0) if self.walls else []
+
     def _add(self, id: str) -> SimpleNamespace:
         # Port 1: nobody answers there, so the page state is an error message.
         config = KernelConfig(self.workspace, cdp_url="http://127.0.0.1:1", env={"WHERE": id})
-        browser = self.browsers[id] = SimpleNamespace(id=id, kernel_config=config)
+        browser = self.browsers[id] = SimpleNamespace(
+            id=id, kernel_config=config, settings=self.settings, cells=0, manners=None,
+            pace=Pace(),
+        )  # fmt: skip
         browser.describe = lambda: {"id": id}
         browser.version = browser.screenshot = self._nothing
         browser.free = asyncio.Event()

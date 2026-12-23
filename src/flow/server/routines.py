@@ -14,8 +14,10 @@ import calendar
 import contextlib
 import json
 import logging
+import random
 import time
 import uuid
+import zlib
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
@@ -403,6 +405,14 @@ Last time, your answer was:
 If nothing the user would care about is different now, begin your answer with "No change."."""
 
 
+SPREAD_S = 180
+
+
+def spread(routine: Routine) -> int:
+    """Many start at nine sharp. So each has a moment of its own shortly after its time."""
+    return zlib.crc32(routine.id.encode()) % SPREAD_S if "time" in (routine.schedule or {}) else 0
+
+
 class Routines:
     """Starts routines when they are due, and deals with what they report."""
 
@@ -428,7 +438,9 @@ class Routines:
     def start_due(self, now: float) -> None:
         """Start what is due. A run that was missed while the computer slept happens once."""
         for routine in list(self.store.routines.values()):
-            if not (routine.enabled and routine.next_run and routine.next_run <= now):
+            if not (routine.enabled and routine.next_run):
+                continue
+            if routine.next_run + spread(routine) > now:
                 continue
             routine.next_run = next_time(routine.schedule, routine.zone, now)
             self.store.save(routine)
@@ -534,7 +546,7 @@ class Routines:
     async def _replay(self, routine: Routine, session: Session) -> str:
         """Run the script. Returns what went wrong, for the agent."""
         session.begin()
-        trouble = "It was stopped."
+        trouble, result = "It was stopped.", CellResult()
         try:
             async with self.server.fleet.use(session, photo=False):
                 run = partial(
@@ -542,7 +554,7 @@ class Routines:
                 )
                 result = await run()
                 trouble = problem(routine.script, result, routine.value)
-                if trouble and routine.sign_in and session.logins:
+                if trouble and routine.sign_in and session.logins and not result.blocked:
                     for site in routine.sign_in:  # most likely it has been signed out
                         await self.server.steps(session).sign_in(f"again_{site}", site, "")
                     result = await run()
@@ -560,6 +572,12 @@ class Routines:
         except Exception as error:
             log.exception("a routine failed")
             trouble = f"{type(error).__name__}: {error}"
+        if trouble and result.blocked:  # an agent would only knock at the same door again
+            session.emit("notice", level="error", text=result.blocked)
+            session.end("failed", result.blocked)
+            if routine.next_run and time.time() < result.until < routine.next_run:
+                routine.next_run = result.until + random.uniform(60, 600)  # noqa: S311
+            return ""
         if trouble:
             text = "The script did not work this time, so the agent takes over."
             session.emit("notice", level="info", text=text)

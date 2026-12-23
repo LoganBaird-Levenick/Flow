@@ -67,7 +67,9 @@ class OpenAICompatible:
         except httpx.HTTPError as error:
             raise self._unreachable(error) from None
         if response.status_code != 200:
-            raise http_error(response.status_code, error_detail(response.content), self.config)
+            raise http_error(
+                response.status_code, error_detail(response.content), self.config, response.headers
+            )
         entries = response.json().get("data") or []
         return sorted(str(entry["id"]).removeprefix("models/") for entry in entries)
 
@@ -312,7 +314,7 @@ class OpenAICompatible:
             ) as response:
                 if response.status_code != 200:
                     detail = error_detail(await response.aread())
-                    raise http_error(response.status_code, detail, self.config)
+                    raise http_error(response.status_code, detail, self.config, response.headers)
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue

@@ -38,6 +38,7 @@ from .desktop import (
 from .devtools import FAILURES
 from .guard import Rules
 from .kernels import KernelConfig, KernelPool
+from .pages import host_of
 from .parts import Picker
 from .recorder import Recorder
 from .settings import SEARCH_ENGINES, SettingsError, site_of
@@ -401,7 +402,13 @@ class Api:
                             queue.put_nowait({"type": "walls", "walls": walls})
                         if browser and browser.manners:
                             if missed := browser.manners.take_missed():
-                                queue.put_nowait({"type": "missed", "pages": missed})
+                                pauses = browser.pace.pauses()
+                                pages = [
+                                    {"url": url, "kind": kind,
+                                     "until": pauses.get(site_of(host_of(url)), 0)}
+                                    for url, kind in list(missed.items())[:50]
+                                ]  # fmt: skip
+                                queue.put_nowait({"type": "missed", "pages": pages})
                     queue.put_nowait(event)
             except Exception as error:
                 log.exception("cell failed")

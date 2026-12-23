@@ -60,11 +60,16 @@ class Scripts:
             if show:
                 steps.show_result(id, result)
             await steps.settle_held(result, look=False)
+            await steps.walls.face(result)
+            if result.again and not result.blocked:
+                continue  # from the start, as nothing that it has found so far can be trusted
             # If it was not allowed to open a page, it has stopped there. Now it may be.
             visits = [item["url"] for item in result.held if item["kind"] == "visit"]
             open_now = any(map(steps.may_open, visits))
             if result.status == "ok" or not (open_now or steps.may_fill(result.held)):
                 break
+        if result.again and not result.blocked:
+            result.blocked = "A site wants fewer visits than this script makes."
         return result
 
     async def close_tabs(self, session: Session) -> None:
@@ -81,10 +86,14 @@ class Scripts:
         try:
             await sandbox.execute(name, prepare(given, last), **where)
             steps = self.server.steps(session)
-            result = await sandbox.execute(
-                name, script, timeout=timeout, guard=steps.rules("words"),
-                details=steps.details.for_cell(session, steps.safety, script), **where,
-            )  # fmt: skip
+            for _ in range(2):
+                result = await sandbox.execute(
+                    name, script, timeout=timeout, guard=steps.rules("words"),
+                    details=steps.details.for_cell(session, steps.safety, script), **where,
+                )  # fmt: skip
+                await steps.walls.face(result)
+                if not result.again or result.blocked:
+                    break
             for item in result.held:
                 if item["id"] and item["kind"] != "details":
                     await sandbox.decide(session.browser, item["id"], False)
@@ -172,6 +181,8 @@ def never_called(script: str) -> str:
 
 def problem(script: str, result: CellResult, before: Any) -> str:
     """Why the result of a script cannot be trusted, or nothing."""
+    if result.blocked:
+        return f"{result.blocked} That is not the fault of the script."
     if result.status != "ok":
         return f"It ended with an error:\n{result.output[-3000:].strip() or result.status}"
     if not result.reports:

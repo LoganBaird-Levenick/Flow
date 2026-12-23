@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 import uuid
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("flow.agent")
 
 RETRY_DELAYS = (2, 6, 15)
+BUSY_DELAYS = (5, 15, 30, 60, 60, 60)  # after "too many requests", unless it says how long
+LONGEST_PAUSE_S = 600  # that a model may want before another one takes over, or the task ends
+QUIET: dict[str, float] = {}  # models that want a pause -> until when. For all tasks and helpers.
 MAX_NUDGES = 2
 MAX_PARTS = 40
 COMPACT_AT = 0.75  # of the context window
@@ -454,6 +458,7 @@ class Agent:
         compacted = False
         attempt = 0
         while True:
+            await self._until_welcome()
             try:
                 return await self._stream(session.history)
             except ModelError as error:
@@ -464,16 +469,30 @@ class Agent:
                 if error.tools_unsupported and not isinstance(self.model, TextTools):
                     self.model = TextTools(self.model)
                     continue
-                if not error.retryable or attempt >= len(RETRY_DELAYS):
+                delays = BUSY_DELAYS if error.busy else RETRY_DELAYS
+                too_long = (error.after or 0) > LONGEST_PAUSE_S
+                if not error.retryable or attempt >= len(delays) or too_long:
                     if error.context_overflow or not await self._switch(error):
                         raise
                     attempt = 0
                     continue
-                delay = RETRY_DELAYS[attempt]
+                delay = delays[attempt] if error.after is None else error.after
                 attempt += 1
                 session.stream("reset", "")
-                session.emit("notice", level="info", text=f"{error}. Trying again in {delay} s.")
-                await asyncio.sleep(delay)
+                text = f"{error}. Trying again in {max(1, round(delay))} s."
+                session.emit("notice", level="info", text=text)
+                if error.busy and self.model:
+                    name = self.model.config.label
+                    QUIET[name] = max(QUIET.get(name, 0), time.monotonic() + delay)
+                else:
+                    await asyncio.sleep(delay)
+
+    async def _until_welcome(self) -> None:
+        """One of many tasks was told to wait. That goes for all that use the same model."""
+        name = self.model.config.label if self.model else ""
+        while (wait := QUIET.get(name, 0) - time.monotonic()) > 0:  # noqa: ASYNC110
+            # Not all at the same moment, or the first thing they hear is the same again.
+            await asyncio.sleep(wait + random.uniform(0, min(wait, 3)))  # noqa: S311
 
     async def _stream(self, history: Sequence[Message], show: bool = True) -> Reply:
         assert self.model is not None
@@ -652,6 +671,7 @@ class Agent:
         images = self.steps.show_result(call.id, result)
         state = f"<browser_state>\n{result.state}\n</browser_state>" if result.state else ""
         notes = await self.steps.settle_held(result)
+        notes += await self.steps.walls.face(result)
         if notes:
             state = await self._page_state()
 

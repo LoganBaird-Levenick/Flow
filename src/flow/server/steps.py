@@ -14,6 +14,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ..sandbox.sensitive import kind_of
@@ -28,6 +29,7 @@ from .sandbox import CellResult, Sandbox
 from .services import Answer, OtherTool, Services
 from .sessions import Session
 from .vault import Entry, Vault, VaultError, host_of, under
+from .walls import Walls
 
 if TYPE_CHECKING:
     from .scripts import Learner
@@ -92,6 +94,7 @@ class Steps:
         self.connect = connect  # to the model that takes the second look
         self.limit = limit
         self.stopped: set[str] = set()  # sites that may only be read, and wanted to send
+        self.walls = Walls(session, sandbox, partial(self.execute, observe=False))
 
     # -- code -----------------------------------------------------------------------------
 
@@ -118,6 +121,7 @@ class Steps:
                 limit=self.limit, observe=observe, on_output=on_output or self.show_output,
                 guard=self.rules(guard), cited=len(self.session.sources),
                 details=self.details.for_cell(self.session, self.safety, code),
+                on_wait=self.show_wait,
             )  # fmt: skip
             self._keep_sources(result)
             self.stopped |= result.stopped.keys()
@@ -150,6 +154,14 @@ class Steps:
 
     async def show_output(self, text: str) -> None:
         self.session.stream("output", text)
+
+    def show_wait(self, event: dict[str, Any]) -> None:
+        """Code waits for a site, which can look as if nothing happened."""
+        if event["seconds"] >= 5:
+            until = time.time() + event["seconds"]
+            self.session.emit(
+                "wait", host=event["host"], seconds=event["seconds"], until=until, why=event["why"]
+            )
 
     def show_result(self, id: str, result: CellResult) -> list[tuple[object, str]]:
         """Record what a cell did. Returns its images, for the history."""

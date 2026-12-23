@@ -79,7 +79,9 @@ class Ollama:
         except httpx.HTTPError as error:
             raise self._unreachable(error) from None
         if response.status_code != 200:
-            raise http_error(response.status_code, error_detail(response.content), self.config)
+            raise http_error(
+                response.status_code, error_detail(response.content), self.config, response.headers
+            )
         return response.json().get("models") or []
 
     async def capabilities(self) -> Capabilities:
@@ -91,7 +93,12 @@ class Ollama:
             except httpx.HTTPError as error:
                 raise self._unreachable(error) from None
             if response.status_code != 200:
-                raise http_error(response.status_code, error_detail(response.content), self.config)
+                raise http_error(
+                    response.status_code,
+                    error_detail(response.content),
+                    self.config,
+                    response.headers,
+                )
             data = response.json()
             features = data.get("capabilities") or []
             self._thinks = "thinking" in features
@@ -235,7 +242,7 @@ class Ollama:
             async with self.http.stream("POST", f"{self.base_url}{path}", json=body) as response:
                 if response.status_code != 200:
                     detail = error_detail(await response.aread())
-                    raise http_error(response.status_code, detail, self.config)
+                    raise http_error(response.status_code, detail, self.config, response.headers)
                 async for line in response.aiter_lines():
                     if line.strip():
                         yield json.loads(line)
