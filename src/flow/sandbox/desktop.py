@@ -115,9 +115,15 @@ class DesktopConfig:
     lan: bool = False
 
 
+# An extension without code: a list of the largest networks for ads, for Chrome itself to go by.
+# Less for the model to read, and fewer places for somebody to hide instructions in.
+LIGHTER = Path(__file__).with_name("lighter")
+
+
 def chrome_command(
-    config: DesktopConfig, sandboxed: bool, profile: Path, port: int = CDP_PORT, theme: str = ""
-) -> list[str]:
+    config: DesktopConfig, sandboxed: bool, profile: Path, port: int = CDP_PORT,
+    theme: str = "", lighter: Path | None = None,
+) -> list[str]:  # fmt: skip
     width, height = config.screen.split("x")
     command = [
         config.chrome,
@@ -131,6 +137,7 @@ def chrome_command(
         "--password-store=basic",
         "--hide-crash-restore-bubble",
         "--disable-session-crashed-bubble",
+        "--noerrdialogs",  # nobody may be there to close them, and Chrome would wait
         "--disable-backgrounding-occluded-windows",
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
@@ -143,6 +150,8 @@ def chrome_command(
     ]
     if config.proxy:
         command.append(f"--proxy-server={config.proxy}")
+    if lighter:
+        command.append(f"--load-extension={lighter}")
     if theme == "dark":
         command.append("--force-dark-mode")  # for Chrome itself. Pages follow the policy.
     if not sandboxed:
@@ -447,8 +456,10 @@ class Browser:
         partial.replace(self.policy / "flow.json")
 
     def _chrome_command(self) -> list[str]:
-        theme = self.settings["theme"]
-        command = chrome_command(self.config, self.sandboxed, self.profile, self.port, theme)
+        command = chrome_command(
+            self.config, self.sandboxed, self.profile, self.port,
+            self.settings["theme"], self._lighter if self.settings["block_ads"] else None,
+        )  # fmt: skip
         if not self.main:
             command.insert(-1, "--disk-cache-size=60000000")
         return command
@@ -475,12 +486,18 @@ class Browser:
             path.unlink(missing_ok=True)
         self.vnc_socket.unlink(missing_ok=True)
 
+    @property
+    def _lighter(self) -> Path:
+        return self.profile / "Lighter pages"
+
     def _prepare_profile(self) -> None:
         # Left behind when a container is killed; they name a host that no longer exists.
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
             (self.profile / name).unlink(missing_ok=True)
         change = browser_settings.preferences
         self._change("Preferences", lambda current: change(current, self.settings))
+        # Chrome writes an index next to the list, so each browser has a copy. Always a fresh one.
+        self._as_user('rm -rf -- "$2" && cp -R -- "$1" "$2"', str(LIGHTER), str(self._lighter))
         if self.new_bookmarks:
             new, self.new_bookmarks = self.new_bookmarks, {}
 
@@ -495,8 +512,11 @@ class Browser:
 
         That user could put a link in its place. Root must not follow it.
         """
+        return self._as_user(script, str(self.profile / "Default" / name), text=text)
+
+    def _as_user(self, script: str, *arguments: str, text: str | None = None) -> str:
         return subprocess.run(
-            ["sh", "-c", script, "sh", str(self.profile / "Default" / name)],
+            ["sh", "-c", script, "sh", *arguments],
             input=text, capture_output=True, text=True, timeout=10,
             **self.identity.popen_args(),
         ).stdout  # fmt: skip

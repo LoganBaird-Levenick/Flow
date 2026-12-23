@@ -2,8 +2,10 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
+from playwright.async_api import async_playwright
 
 from flow.sandbox import desktop, memory, settings
 from flow.sandbox.desktop import (
@@ -22,6 +24,8 @@ from flow.sandbox.settings import (
     clean,
     export_bookmarks,
 )
+
+from .conftest import find_chrome
 
 
 @pytest.fixture(autouse=True)
@@ -125,11 +129,11 @@ def test_the_age_of_the_browser(tmp_path, monkeypatch):
 def test_settings_are_checked():
     good = {
         "languages": ["pt-BR", "de", "de"], "timezone": "Europe/Berlin", "start_page": "a.test",
-        "zoom": "110", "unknown": 1, "bookmark_bar": 1,
+        "zoom": "110", "unknown": 1, "bookmark_bar": 1, "block_ads": 0,
     }  # fmt: skip
     assert settings.clean(good) == {
         "languages": ["pt-BR", "de"], "timezone": "Europe/Berlin", "zoom": 110,
-        "start_page": "https://a.test", "bookmark_bar": True,
+        "start_page": "https://a.test", "bookmark_bar": True, "block_ads": False,
     }  # fmt: skip
     for bad in (
         {"languages": ["x; rm"]}, {"timezone": "Mars/Base"}, {"theme": "pink"}, {"zoom": 9},
@@ -199,6 +203,44 @@ def test_chrome_keeps_its_sandbox_unless_told_otherwise(tmp_path):
     command = chrome_command(config(tmp_path), True, tmp_path)
     assert "--no-sandbox" not in command and "--remote-debugging-address=127.0.0.1" in command
     assert "--no-sandbox" in chrome_command(config(tmp_path), False, tmp_path)
+
+
+async def test_ads_are_left_out(tmp_path):
+    """The browser itself does it, by the list in the folder `lighter`."""
+    if (chrome := find_chrome()) is None:
+        pytest.skip("Chrome is not installed")
+    browser = Browser(config(tmp_path), 0, False)
+    browser.profile.mkdir(parents=True, exist_ok=True)
+    browser._prepare_profile()
+    command = browser._chrome_command()
+    [extension] = [part for part in command if part.startswith("--load-extension=")]
+    assert Path(extension.partition("=")[2]).parent == browser.profile  # where Chrome may write
+    browser.settings["block_ads"] = False
+    assert not any("extension" in part for part in browser._chrome_command())
+    page_with_ads = (
+        "<img src='https://ad.doubleclick.net/a.png'><img src='https://pictures.test/b.png'>"
+        "<iframe src='https://www.taboola.com/'></iframe>"
+    )
+    left_out = []
+
+    async def answer(route):
+        body = page_with_ads if "//news.test" in route.request.url else "Buy this"
+        await route.fulfill(body=body, content_type="text/html")
+
+    async with async_playwright() as playwright:
+        context = await playwright.chromium.launch_persistent_context(
+            tmp_path / "profile", executable_path=chrome, args=["--no-sandbox", extension],
+            ignore_default_args=["--disable-extensions"],
+        )  # fmt: skip
+        page = await context.new_page()
+        page.on("requestfailed", lambda request: left_out.append(request.url))
+        await page.route("**/*", answer)
+        await page.goto("https://news.test/")
+        assert set(left_out) == {"https://ad.doubleclick.net/a.png", "https://www.taboola.com/"}
+        assert await page.evaluate("document.querySelector('iframe').offsetWidth") == 0
+        await page.goto("https://www.taboola.com/")  # who wants to go there may
+        assert await page.inner_text("body") == "Buy this"
+        await context.close()
 
 
 async def test_browsers_get_numbers_and_give_them_back(tmp_path, monkeypatch):

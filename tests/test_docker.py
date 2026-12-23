@@ -365,6 +365,20 @@ def test_the_internet_is_reachable(repl):
     assert repl(f"print({get})") == 200
 
 
+def test_ads_are_left_out(repl):
+    answer = "body='x', content_type='text/html', headers={'access-control-allow-origin': '*'}"
+    repl(f"page.route('**/*', lambda route: route.fulfill({answer}))\ngoto('https://news.test/')")
+    try:
+        for address, expected in (
+            ("https://www.google-analytics.com/analytics.js", False),
+            ("https://pictures.test/", True),
+        ):
+            script = f"fetch('{address}').then(() => true, () => false)"
+            assert repl(f"print(json.dumps(page.evaluate({script!r})))") is expected, address
+    finally:
+        repl("page.unroute('**/*')")
+
+
 def test_chrome_uses_its_own_sandbox(api, repl):
     if not api.get("status").json()["sandbox"]["chrome_sandbox"]:
         pytest.skip("this host does not allow user namespaces")

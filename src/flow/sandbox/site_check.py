@@ -127,6 +127,11 @@ async def _look_at(page: Any, url: str, start: str) -> Page:
     add = lambda weight, kind, text: seen.problems.append((weight, kind, text))  # noqa: E731
     errors: list[str] = []
     failed: list[str] = []
+    left_out: set[str] = set()  # by Flow's own browser, so that is no fault of the site
+
+    def on_failure(request: Any) -> None:
+        if "BLOCKED_BY_CLIENT" in (request.failure or ""):
+            left_out.add(request.url)
 
     def on_error(error: Any) -> None:
         errors.append(str(error).splitlines()[0][:200])
@@ -137,6 +142,7 @@ async def _look_at(page: Any, url: str, start: str) -> Page:
 
     page.on("pageerror", on_error)
     page.on("response", on_response)
+    page.on("requestfailed", on_failure)
     began = time.monotonic()
     try:
         answer = await page.goto(url, wait_until="load", timeout=30_000)
@@ -159,12 +165,13 @@ async def _look_at(page: Any, url: str, start: str) -> Page:
     finally:
         page.remove_listener("pageerror", on_error)
         page.remove_listener("response", on_response)
+        page.remove_listener("requestfailed", on_failure)
 
     for text in dict.fromkeys(errors):
         add("serious", "Error in a script", text)
     for text in list(dict.fromkeys(failed))[:10]:
         add("serious", "Missing file", f"Something that this page needs did not come: {text}")
-    for address in facts["broken"][:10]:
+    for address in [url for url in facts["broken"] if url not in left_out][:10]:
         add("serious", "Broken picture", f"A picture does not show: {_short(address, start)}")
     if phone.get("wide"):
         cause = f", because of {phone['cause']}" if phone["cause"] else ""

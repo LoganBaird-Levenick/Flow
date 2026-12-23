@@ -1,0 +1,45 @@
+[
+ {"id": 1, "action": {"type": "block"}, "condition": {
+  "domainType": "thirdParty",
+  "resourceTypes": [
+    "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest",
+    "ping", "csp_report", "media", "websocket", "other"
+  ],
+  "requestDomains": [
+    "360yield.com", "3lift.com", "adblade.com", "adcolony.com", "adform.net", "adition.com",
+    "adnxs-simple.com", "adnxs.com", "adroll.com", "adsafeprotected.com",
+    "adservice.google.com", "adsrvr.org", "adsterra.com", "adup-tech.com",
+    "amazon-adsystem.com", "applovin.com", "bidswitch.net", "buysellads.com", "carbonads.com",
+    "carbonads.net", "casalemedia.com", "connatix.com", "contextweb.com", "criteo.com",
+    "criteo.net", "districtm.io", "doubleclick.net", "doubleverify.com", "emxdgt.com",
+    "exoclick.com", "flashtalking.com", "googleadservices.com", "googlesyndication.com",
+    "gumgum.com", "improvedigital.com", "indexww.com", "inmobi.com", "innovid.com",
+    "juicyads.com", "kargo.com", "ligatus.com", "lijit.com", "media.net", "mgid.com",
+    "moatads.com", "ntv.io", "openx.net", "outbrain.com", "outbrainimg.com", "plista.com",
+    "popads.net", "popcash.net", "primis.tech", "propellerads.com", "pubmatic.com",
+    "revcontent.com", "rubiconproject.com", "serving-sys.com", "sharethrough.com", "smaato.net",
+    "smartadserver.com", "sovrn.com", "spotxchange.com", "springserve.com",
+    "stroeerdigitalgroup.de", "taboola.com", "teads.tv", "trafficjunky.net", "tribalfusion.com",
+    "triplelift.com", "undertone.com", "vidazoo.com", "yieldlab.net", "yieldmo.com", "zedo.com"
+  ]
+ }},
+ {"id": 2, "action": {"type": "block"}, "condition": {
+  "domainType": "thirdParty",
+  "resourceTypes": [
+    "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest",
+    "ping", "csp_report", "media", "websocket", "other"
+  ],
+  "requestDomains": [
+    "ads-twitter.com", "ads.linkedin.com", "agkn.com", "an.yandex.ru", "analytics.tiktok.com",
+    "analytics.twitter.com", "bat.bing.com", "bluekai.com", "chartbeat.com", "chartbeat.net",
+    "clarity.ms", "crazyegg.com", "crwdcntrl.net", "ct.pinterest.com", "demdex.net",
+    "effectivemeasure.net", "etracker.com", "everesttech.net", "exelator.com", "eyeota.net",
+    "fullstory.com", "gemius.pl", "google-analytics.com", "hotjar.com", "hotjar.io",
+    "id5-sync.com", "imrworldwide.com", "inspectlet.com", "ioam.de", "iocnt.net", "krxd.net",
+    "liadm.com", "luckyorange.com", "mathtag.com", "mc.yandex.ru", "mookie1.com",
+    "mouseflow.com", "omtrdc.net", "parsely.com", "quantcount.com", "quantserve.com",
+    "rlcdn.com", "scorecardresearch.com", "semasio.net", "snap.licdn.com", "tapad.com",
+    "tr.snapchat.com", "turn.com", "weborama.fr", "zemanta.com"
+  ]
+ }}
+]

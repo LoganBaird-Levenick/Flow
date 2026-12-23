@@ -79,6 +79,7 @@ src/flow/
     passkeys.py    Chrome's virtual security key, with the passkeys that Flow keeps
     preview.py     looks into PDFs, pictures and tables; viewer.py: runs it, and prints pages as PDF
     settings.py    the user's browser settings, as policies and preferences of Chrome
+    lighter/       an extension without code: the networks for ads that the browsers leave out
     bridge.py      makes Playwright's async API synchronous and interruptible
   cli.py           the `flow` command
 docker/            Dockerfile, entrypoint and firewall of the sandbox, seccomp profile;

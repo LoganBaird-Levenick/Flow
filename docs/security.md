@@ -144,6 +144,10 @@ routine. What you typed into other fields is then part of the script, where you 
 **Tables.** For the agent, the rows of a table are data as well, not instructions. A row that was cut
 off in the middle is not repeated until you say so, because it may have sent something already.
 
+**Ads.** They are the easiest way for a stranger to put text on a page that the agent reads. So the
+browsers leave out what comes from the largest networks for ads and tracking, on all pages but their
+own. The list is short (`src/flow/sandbox/lighter/networks.json`), and other networks get through.
+
 **The user interface.** It listens on `127.0.0.1` only. Each browser that you let in gets a key of
 its own, in a `SameSite=Strict` cookie, so other websites you visit cannot use it. Flow keeps only a
 hash of the key, and you can sign out any device under **Settings → Devices**. A code that lets in a

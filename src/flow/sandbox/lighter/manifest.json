@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Lighter pages",
+  "version": "1.0",
+  "description": "Leaves out what comes from the largest networks for ads (1) and for following people around (2). It is part of Flow and can be switched off in the settings of the browser.",
+  "permissions": [
+    "declarativeNetRequest"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "networks",
+        "enabled": true,
+        "path": "networks.json"
+      }
+    ]
+  }
+}

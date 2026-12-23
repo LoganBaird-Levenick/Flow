@@ -140,9 +140,10 @@ const showSettings = attempt(async () => {
   const start = h("input", { value: now.start_page, placeholder: t("An empty page"), spellcheck: false });
   const bar = toggle(t("Show the bookmarks bar"), now.bookmark_bar);
   const third = toggle(t("Block third-party cookies"), now.block_third_party_cookies, null, t("Fewer sites can follow you. Some sign-ins with another account stop working."));
+  const ads = toggle(t("Leave out ads and trackers"), now.block_ads, null, t("Of the largest networks. Pages are lighter, and less in them could mislead the agent."));
   const collect = () => ({
     languages: languages.value.split(/[\s,;]+/).filter(Boolean), timezone: timezone.value.trim(), theme: theme.value, zoom: Number(zoom.value),
-    search: search.value, start_page: start.value.trim(), bookmark_bar: bar.input.checked, block_third_party_cookies: third.input.checked,
+    search: search.value, start_page: start.value.trim(), bookmark_bar: bar.input.checked, block_third_party_cookies: third.input.checked, block_ads: ads.input.checked,
   });
   const save = attempt(async (values) => {
     await api("PUT", "browser/settings", values);
@@ -159,6 +160,6 @@ const showSettings = attempt(async () => {
         field(t("Time zone"), timezone), h("datalist", { id: "zones" }, zones.map((value) => h("option", { value }))),
         h("div", { className: "field wide" }, h("span", { className: "label" }, t("Theme of sites")), h("div", {}, theme)))),
     h("section", { className: "block" }, h("h2", {}, t("How it works for you")),
-      h("div", { className: "panel pad fields" }, field(t("Search engine"), search), field(t("Zoom"), zoom), field(t("Start page"), start, null, "wide"), h("div", { className: "wide" }, bar), h("div", { className: "wide" }, third))),
+      h("div", { className: "panel pad fields" }, field(t("Search engine"), search), field(t("Zoom"), zoom), field(t("Start page"), start, null, "wide"), h("div", { className: "wide" }, bar), h("div", { className: "wide" }, third), h("div", { className: "wide" }, ads))),
     h("div", { className: "row end" }, h("span", { className: "hint" }, t("Time zone, zoom and theme restart your browser. Its tabs stay.")), h("button", { className: "primary" }, t("Save")))));
 });

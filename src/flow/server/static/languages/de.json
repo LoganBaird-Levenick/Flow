@@ -1316,7 +1316,9 @@
   "./flow url": "./flow url",
   "On the computer that runs Flow, with {0}. There, {1} prints a link that signs you in as well.": "Auf dem Computer, auf dem Flow läuft, mit {0}. Dort zeigt {1} auch einen Link, der dich anmeldet.",
   "The first row has the names of the columns": "Die erste Zeile enthält die Namen der Spalten",
-  "Clicks “{0}”": "Klickt auf „{0}“"
+  "Clicks “{0}”": "Klickt auf „{0}“",
+  "Leave out ads and trackers": "Werbung und Tracker weglassen",
+  "Of the largest networks. Pages are lighter, and less in them could mislead the agent.": "Die der größten Netzwerke. Seiten sind leichter, und weniger darin kann den Agenten in die Irre führen."
  },
  "server": {
   "Agreed to the plan.": "Dem Plan zugestimmt.",

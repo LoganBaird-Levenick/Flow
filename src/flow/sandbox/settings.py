@@ -33,9 +33,10 @@ DEFAULTS: dict[str, Any] = {
     "zoom": 100,
     "bookmark_bar": False,
     "block_third_party_cookies": False,
+    "block_ads": True,
 }
 # These are read when Chrome starts. The others are policy, which it picks up while it runs.
-NEED_RESTART = ("timezone", "zoom", "theme")
+NEED_RESTART = ("timezone", "zoom", "theme", "block_ads")
 
 
 class SettingsError(ValueError):
@@ -81,7 +82,7 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
                 if not 50 <= percent <= 300:
                     raise SettingsError("The zoom is between 50 and 300 %.")
                 result[name] = round(percent)
-            case "bookmark_bar" | "block_third_party_cookies":
+            case "bookmark_bar" | "block_third_party_cookies" | "block_ads":
                 result[name] = bool(value)
     return result
 

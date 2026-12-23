@@ -26,6 +26,7 @@ jobs:
     runs-on: ${{ matrix.system }}
     timeout-minutes: 40
     strategy:
+      fail-fast: false # so that only one has to be done again
       matrix:
         include:
           - { architecture: amd64, system: ubuntu-latest }
@@ -49,9 +50,17 @@ jobs:
       - name: Hand them out under a name of their own
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          push() { # GitHub turns some uploads away for no lasting reason
+            for pause in 15 45 90; do
+              docker push "$1" && return
+              echo "Not taken. Again in $pause s."
+              sleep "$pause"
+            done
+            docker push "$1"
+          }
           for name in flow-server flow-sandbox flow-sandbox-vm; do
             docker tag "$REGISTRY/$name:latest" "$REGISTRY/$name:build-${{ matrix.architecture }}"
-            docker push "$REGISTRY/$name:build-${{ matrix.architecture }}"
+            push "$REGISTRY/$name:build-${{ matrix.architecture }}"
           done
 
   publish:

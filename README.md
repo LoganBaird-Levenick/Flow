@@ -138,7 +138,8 @@ Some sites tie a login to one device, or ask for a new one when the address chan
 yourself. Flow does not solve CAPTCHAs; it stops and asks you.
 
 **Browser → Settings** holds languages, time zone, zoom, theme, search engine and more. They apply to
-every browser that Flow opens.
+every browser that Flow opens. Ads and trackers of the largest networks are left out, so there is
+less for the model to read. That is a short list, not a complete ad blocker, and you can switch it off.
 
 ## Your calendar and other services
 
