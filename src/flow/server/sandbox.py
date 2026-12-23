@@ -162,17 +162,18 @@ class Sandbox:
         observe: bool = True,
         guard: dict[str, Any] | None = None,
         cited: int = 0,
+        details: dict[str, Any] | None = None,
         on_output: Callable[[str], Awaitable[None]] | None = None,
     ) -> CellResult:
         """Run a cell. Cancelling the call interrupts the cell.
 
         `cited` is how many sources the task has already, so that cite() can go on counting.
         `guard` are the rules for what is held back, see flow.sandbox.guard. Without them
-        nothing is.
+        nothing is. `details` are what fill_details() may use, see flow.sandbox.details.
         """
         body = {
             "code": code, "browser": browser, "timeout": timeout, "limit": limit,
-            "observe": observe, "guard": guard, "cited": cited,
+            "observe": observe, "guard": guard, "cited": cited, "details": details,
         }  # fmt: skip
         result = CellResult()
         parts: list[str] = []

@@ -26,6 +26,14 @@ only for which sites there is a login. When it asks to sign in, the sandbox firs
 agent in that browser, opens the login page in a new tab, and types the password only if the address
 belongs to the site the login was saved for. A local test site aside, that has to be over `https`.
 
+**Your details for forms.** Name, address and the like are encrypted like passwords. A model only
+learns which ones there are. Before a site gets one, you are asked, with the site and the values in
+front of you, and your yes is good for that site and these details only. The sandbox then types them
+in, and what the model reads of the page has "the user's street" where the street is. It is weaker
+than for passwords all the same: once a detail is in a page, the agent's code could read it there, a
+site may repeat it on its next page, and a model that is sent pictures sees it in them. The details
+are not written into the record of the task. Flow does not accept card numbers.
+
 **Your passkeys.** Chrome gets a virtual security key for as long as it is needed: in the tab where
 Flow signs in, or in your own window while **Passkeys** is switched on there. All code of the agent is
 ended before, and the key is taken out before any runs again. The secret part is encrypted like a

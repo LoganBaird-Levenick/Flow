@@ -306,6 +306,21 @@ async def test_steps_become_a_routine(flow, shown):  # noqa: F811
     assert again.status_code == 400 and "show it again" in again.text
 
 
+async def test_what_is_typed_about_oneself_is_not_in_the_script(flow, shown):  # noqa: F811
+    details = {"name": "Me", "values": {"street": "Lange Gasse 12", "city": "Basel"}}
+    await flow.http.post("/api/details", json=details)
+    path = "/api/browsers/main/record"
+    await flow.http.post(path)
+    shown["steps"] = [*STEPS[:1], step(2, "fill", "Street", value="Lange Gasse 12"),
+                      step(3, "fill", "Note", value="Ring twice")]  # fmt: skip
+    made = await flow.http.post(f"{path}/routine", json={"title": "Order", "run": False})
+    routine = flow.server.routines.store.routines[made.json()["id"]]
+    assert "fill_details('Me', street=page.get_by_role(" in routine.script
+    assert "Lange" not in routine.script + routine.task and "Ring twice" in routine.script
+    assert "2. Fill in your street" in routine.task
+    assert routine.allowed == ["fill\npower.test\nMe\nstreet"]
+
+
 async def test_tasks_take_another_browser_meanwhile(flow, shown, monkeypatch):  # noqa: F811
     path = "/api/browsers/main/record"
     await flow.http.post(path)

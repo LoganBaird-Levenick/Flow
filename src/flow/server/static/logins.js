@@ -1,12 +1,13 @@
 // Saved logins, and the sites where the user's browser is signed in.
 import { importFile } from "./bring.js";
 import { actions, blank, dialog, field, segments, select, sure } from "./controls.js";
+import { detailsBlock } from "./details.js";
 import { $, api, attempt, button, h, icon, remember, toast } from "./dom.js";
 
 const FIRST = 12; // how many are shown before "Show all"
 
 export const showLogins = attempt(async () => {
-  const [saved, mailbox, manager] = await Promise.all([api("GET", "logins"), api("GET", "mailbox"), api("GET", "manager")]);
+  const [saved, mailbox, manager, details] = await Promise.all(["logins", "mailbox", "manager", "details"].map((path) => api("GET", path)));
   let sites = [], trouble = "";
   try { sites = await api("GET", "browser/sites"); } catch (error) { trouble = error.message; }
   const known = new Set(saved.map((login) => login.site));
@@ -19,6 +20,7 @@ export const showLogins = attempt(async () => {
       saved.length ? list(saved, savedItem, (login) => `${login.site} ${login.username}`)
         : h("div", { className: "panel" }, blank("key-round", "No saved logins", "Save one, and Flow signs in by itself when a task needs it. Your passwords are typed in by the sandbox: the model never sees them.")),
       h("div", { className: "callout plain" }, icon("shield-check"), h("p", {}, "Passwords and passkeys are encrypted on this computer, and only used on the site they belong to. No model gets to see them, and none of the agent's code runs while Flow signs in."))),
+    detailsBlock(details, showLogins),
     h("section", { className: "block" }, h("h2", {}, "Help with signing in"), h("div", { className: "panel" }, passkeyItem(), mailboxItem(mailbox), managerItem(manager))),
     h("section", { className: "block" }, h("div", { className: "block-head" }, h("h2", {}, "Signed in"), h("a", { className: "button outline", href: "#/browser/bring" }, icon("puzzle"), "Bring over from my browser")),
       h("p", {}, "Sites that your browser in Flow has a session for. Sign in to more in ", h("a", { href: "#/browser" }, "your browser"), "."),

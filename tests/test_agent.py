@@ -278,9 +278,11 @@ async def flow(sandbox, tmp_path, monkeypatch):
         async def connect(self, _):
             return self.model
 
-        async def begin(self, text: str, *replies, approve: bool = False, **options):
+        async def begin(self, text: str, *replies, approve: bool = False, choices=None, **options):
             self.model = Script(*replies, **options)
-            created = await self.http.post("/api/sessions", json={"approve": approve})
+            created = await self.http.post(
+                "/api/sessions", json={"approve": approve, **(choices or {})}
+            )
             self.session = self.server.store.get(created.json()["id"])
             await self.post("message", text=text)
             return self.session

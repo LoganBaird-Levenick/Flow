@@ -146,8 +146,9 @@ class Kernel:
             raise KernelDied(f"The Python REPL did not start. {detail}")
 
     async def execute(
-        self, code: str, *, timeout: float, limit: int, observe: bool, cited: int = 0
-    ) -> AsyncIterator[dict[str, Any]]:
+        self, code: str, *, timeout: float, limit: int, observe: bool, cited: int = 0,
+        details: dict[str, Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         """Run a cell. Yields `output` and `image` events, then exactly one `done`."""
         assert self.process is not None and self.process.stdout is not None
         assert self._events is not None
@@ -158,6 +159,7 @@ class Kernel:
         limiter = OutputLimiter(limit)
         request = {
             "code": code, "marker": marker, "limit": limit, "observe": observe, "cited": cited,
+            "details": details,
         }  # fmt: skip
         readers = [
             asyncio.create_task(self._read_output(marker, queue)),
@@ -319,6 +321,7 @@ class KernelPool:
     async def execute(
         self, name: str, code: str, *, timeout: float = 120, limit: int = 12_000,
         observe: bool = True, config: KernelConfig | None = None, cited: int = 0,
+        details: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         try:
             kernel, fresh = await self._get(name, config or self.config)
@@ -329,7 +332,7 @@ class KernelPool:
         async with kernel.lock:
             yield {"type": "start", "fresh": fresh}
             async for event in kernel.execute(
-                code, timeout=timeout, limit=limit, observe=observe, cited=cited
+                code, timeout=timeout, limit=limit, observe=observe, cited=cited, details=details
             ):
                 yield event
 

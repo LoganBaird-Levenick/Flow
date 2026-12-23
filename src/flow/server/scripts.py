@@ -60,7 +60,8 @@ class Scripts:
             await steps.settle_held(result, look=False)
             # If it was not allowed to open a page, it has stopped there. Now it may be.
             visits = [item["url"] for item in result.held if item["kind"] == "visit"]
-            if result.status == "ok" or not any(map(steps.may_open, visits)):
+            open_now = any(map(steps.may_open, visits))
+            if result.status == "ok" or not (open_now or steps.may_fill(result.held)):
                 break
         return result
 
@@ -77,10 +78,13 @@ class Scripts:
         where = {"browser": session.browser, "observe": False}
         try:
             await sandbox.execute(name, prepare(given, last), **where)
-            rules = self.server.steps(session).rules("words")
-            result = await sandbox.execute(name, script, timeout=timeout, guard=rules, **where)
+            steps = self.server.steps(session)
+            result = await sandbox.execute(
+                name, script, timeout=timeout, guard=steps.rules("words"),
+                details=steps.details.for_cell(session, steps.safety, script), **where,
+            )  # fmt: skip
             for item in result.held:
-                if item["id"]:
+                if item["id"] and item["kind"] != "details":
                     await sandbox.decide(session.browser, item["id"], False)
             await sandbox.execute(name, CLOSE_TABS, **where)
             return result
@@ -97,7 +101,8 @@ def prepare(given: Any, last: Any) -> str:
 
 def uses_ids(script: str) -> bool:
     pattern = r"(?<![\w.])(click|fill|select|hover|upload|el)\(\s*\[?\d+"
-    return re.search(pattern, script) is not None
+    details = r"fill_details\([^()]*=\s*\[?\d+"
+    return re.search(pattern, script) is not None or re.search(details, script) is not None
 
 
 def trouble_in(script: str, result: CellResult | None, before: Any = None) -> str:

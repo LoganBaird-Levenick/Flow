@@ -129,13 +129,14 @@
     if (name) parts.push(quote(clip(name, 120)));
     if (kind.startsWith("textbox") || kind === "combobox" || kind === "searchbox") {
       const value = "value" in el ? el.value : el.isContentEditable ? squash(el.innerText) : "";
-      const secret = el.type === "password";
-      if (value) parts.push(`value=${secret ? '"•••"' : quote(clip(squash(value), 120))}`);
+      const secret = el.type === "password", own = registry.filled?.get(el);
+      if (value) parts.push(own ? `value=(the user's ${own})` : `value=${secret ? '"•••"' : quote(clip(squash(value), 120))}`);
       else if (el.placeholder && el.placeholder !== name) parts.push(`placeholder=${quote(clip(el.placeholder, 80))}`);
     } else if (el.tagName === "SELECT") {
       const options = [...el.options].map((o) => squash(o.label || o.text));
       const chosen = [...el.selectedOptions].map((o) => squash(o.label || o.text));
-      parts.push(`value=${quote(chosen.join(", "))}`);
+      const own = registry.filled?.get(el);
+      parts.push(own ? `value=(the user's ${own})` : `value=${quote(chosen.join(", "))}`);
       parts.push(`options=[${options.slice(0, 12).map((o) => quote(clip(o, 40))).join(", ")}${options.length > 12 ? `, +${options.length - 12} more` : ""}]`);
     } else if (el.type === "range") {
       parts.push(`value=${quote(el.value)}`);

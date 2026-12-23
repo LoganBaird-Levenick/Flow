@@ -27,8 +27,8 @@ export const showSafety = attempt(async (render) => {
         }) }, field("Ask about these sites too", more, "One per line."), h("footer", {}, h("button", { className: "outline" }, "Save"))))),
     h("section", { className: "block" }, h("h2", {}, "Always allowed"),
       h("p", {}, "What you have allowed for good when Flow asked. It applies to every task."),
-      h("div", { className: "panel" }, now.always.length ? now.always.map((rule) => h("div", { className: "item" }, icon(rule.kind === "visit" ? "landmark" : "shield-check"),
-        h("span", {}, h("strong", {}, rule.kind === "visit" ? "Open with my login" : `Press “${rule.label}”`), h("small", {}, `${rule.site}, since ${new Date(rule.added * 1000).toLocaleDateString()}`)),
+      h("div", { className: "panel" }, now.always.length ? now.always.map((rule) => h("div", { className: "item" }, icon({ visit: "landmark", details: "id-card" }[rule.kind] || "shield-check"),
+        h("span", {}, h("strong", {}, rule.kind === "visit" ? "Open with my login" : rule.kind === "details" ? `Fill in my ${rule.label.replaceAll("_", " ")}` : `Press “${rule.label}”`), h("small", {}, `${rule.site}, since ${new Date(rule.added * 1000).toLocaleDateString()}`)),
         h("button", { type: "button", className: "quiet", onclick: forget(rule) }, "Ask again")))
         : blank("shield-check", "Nothing yet", "When Flow asks about a click, you can choose to always allow it on that site."))));
 });

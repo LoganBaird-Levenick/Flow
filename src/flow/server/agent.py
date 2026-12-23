@@ -311,6 +311,8 @@ class Agent:
             names = sorted({entry.site for entry in logins})
             more = f" and {len(names) - 60} more" if len(names) > 60 else ""
             lines += f"There are saved logins for: {', '.join(names[:60])}{more}.\n"
+        if self.session.logins:
+            lines += self.steps.details.prompt()
         if self.session.logins and self.steps.manager.on:
             lines += (
                 "sign_in also asks the user's password manager, so try it on other sites, too.\n"

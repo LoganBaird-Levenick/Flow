@@ -64,6 +64,7 @@ class Backup:
         self.parts: dict[str, tuple[Save, Load]] = {
             "settings": (self._settings, self._restore_settings),
             "logins": (self._logins, self._restore_logins),
+            "details": (self._details, self._restore_details),
             "routines": (self._routines, self._restore_routines),
             "examples": (self._examples, self._restore_examples),
             "notes": (self._notes, self._restore_notes),
@@ -105,6 +106,16 @@ class Backup:
     async def _restore_logins(self, rows: list[dict[str, Any]]) -> dict[str, int]:
         count = self.server.vault.add_many(rows)
         return {"logins": count["added"] + count["updated"]}
+
+    async def _details(self) -> list[dict[str, Any]]:
+        return self.server.details.sets
+
+    async def _restore_details(self, sets: list[dict[str, Any]]) -> dict[str, int]:
+        details = self.server.details
+        same = {one["name"]: one["id"] for one in details.sets}
+        for one in sets:
+            details.put({**one, "id": same.get(one["name"], "")})
+        return {"details": len(sets)}
 
     async def _routines(self) -> list[dict[str, Any]]:
         return self.server.routines.store.export()

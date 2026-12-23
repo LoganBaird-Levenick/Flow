@@ -115,6 +115,9 @@ More that helps, all optional:
 - **Passkeys.** Switch on **Passkeys** in your browser in Flow and add one in the settings of your
   account on a site. Flow keeps it, encrypted, and signs in with it. The passkeys on your phone and
   in your other browsers stay as they are.
+- **Your details for forms.** Save your name, address and the like under **Logins**, and Flow puts them
+  into forms. It asks you before a site gets them. The model is only told which details there are. You
+  can keep several sets, such as one for work.
 - **Codes from your mail.** When a site mails a code to confirm a sign-in, Flow takes it from the
   mailbox you connect under **Logins** (IMAP; Gmail and others want an app password for this).
 - **Bitwarden.** Flow asks for the one login that a task needs. With Bitwarden's Agent Access, an

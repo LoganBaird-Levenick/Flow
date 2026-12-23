@@ -346,6 +346,10 @@ def held_question(event: dict[str, Any]) -> str:
     if event.get("kind") == "visit":
         what = SENSITIVE.get(event.get("why", ""), "a sensitive site")
         return f"May Flow open {host} with your login? It is {what}."
+    if event.get("kind") == "details":
+        names = [name.replace("_", " ") for _, name in event["fields"]]
+        listed = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+        return f"May Flow fill in your {listed} on {host}?"
     button = f"“{event['label']}”" if event["label"] else "a button without words"
     question = f"May Flow press {button} on {host}?"
     if event.get("cost"):

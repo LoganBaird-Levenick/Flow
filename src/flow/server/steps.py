@@ -17,11 +17,12 @@ from typing import TYPE_CHECKING, Any
 
 from ..sandbox.sensitive import kind_of
 from . import money, review
+from .details import Details, permissions
 from .film import filming
 from .mailbox import Mailbox
 from .managers import Manager, ManagerError
 from .models import ChatModel
-from .safety import Safety
+from .safety import Safety, wanted
 from .sandbox import CellResult, Sandbox
 from .sessions import Session
 from .vault import Entry, Vault, VaultError, host_of, under
@@ -68,7 +69,7 @@ def _failed(reason: str) -> dict[str, Any]:
 class Steps:
     def __init__(
         self, session: Session, sandbox: Sandbox, vault: Vault, learner: Learner,
-        safety: Safety, mailbox: Mailbox, manager: Manager,
+        safety: Safety, mailbox: Mailbox, manager: Manager, details: Details,
         connect: Callable[[], Awaitable[ChatModel]], limit: int, pictures: bool = False,
     ) -> None:  # fmt: skip
         self.pictures = pictures  # whether a film is made of what happens
@@ -79,6 +80,7 @@ class Steps:
         self.safety = safety
         self.mailbox = mailbox
         self.manager = manager
+        self.details = details
         self.connect = connect  # to the model that takes the second look
         self.limit = limit
         self.stopped: set[str] = set()  # sites that may only be read, and wanted to send
@@ -107,6 +109,7 @@ class Steps:
                 self.session.id, code, browser=self.session.browser, timeout=timeout,
                 limit=self.limit, observe=observe, on_output=on_output or self.show_output,
                 guard=self.rules(guard), cited=len(self.session.sources),
+                details=self.details.for_cell(self.session, self.safety, code),
             )  # fmt: skip
             self._keep_sources(result)
             self.stopped |= result.stopped.keys()
@@ -175,6 +178,9 @@ class Steps:
         """One of them. Returns what the model is told."""
         if item["kind"] == "visit":
             return await self._settle_visit(item)
+        if item["kind"] == "details":
+            return await self._settle_details(item)
+        item = {**item, "fields": self.details.hidden(item.get("fields") or [])}
         session, label = self.session, item["label"] or "a button without words"
         cost, sure = None, False
         if item.get("money"):
@@ -253,6 +259,44 @@ class Steps:
         return f"The user does not want you to open {host} with their login." + (
             f" They said: {said}" if said else " Go on without it, or say what is missing."
         )
+
+    async def _settle_details(self, item: dict[str, Any]) -> str:
+        """A site wants to have some details about the user. The values are not written down."""
+        session, id, host = self.session, item["id"], item["label"]
+        session.emit(
+            "hold", id=id, kind="details", label=host, url=item["url"], profile=item["profile"],
+            fields=item["fields"], cost="", sure=False, doubt="", scopes=["task", "always"],
+            repeats=session.origin == "routine",
+        )  # fmt: skip
+        decision = await session.wait_for_user("hold", id)
+        allowed, said = bool(decision.get("approved")), str(decision.get("text") or "").strip()
+        done, trouble = False, ""
+        if allowed:
+            scope = "always" if decision.get("scope") == "always" else "task"
+            what = self.safety.allow_details(session, item, scope)
+            if scope == "task":
+                for one in what:
+                    self.learner.note_allowed(session, one)
+            result = await self.sandbox.execute(
+                session.id, "fill_details()", browser=session.browser, observe=False, limit=1000,
+                details=self.details.once(item),
+            )  # fmt: skip
+            done, trouble = result.status == "ok", result.output.strip()
+        session.emit("decision", id=id, approved=allowed, text=said, done=done)
+        names = ", ".join(name for _, name in item["fields"])
+        if not allowed:
+            return f"The user does not want {host} to get their {names}." + (
+                f" They said: {said}" if said else " Go on without it, or say what is missing."
+            )
+        if not done:
+            return f"The user agreed that {host} gets their {names}, but it did not work. {trouble}"
+        return f"The user agreed, and their {names} are filled in now."
+
+    def may_fill(self, held: list[dict[str, Any]]) -> bool:
+        """Whether the user has agreed to all details that some code has waited for."""
+        needed = {one for item in held if item["kind"] == "details" for one in wanted(item)}
+        given = {"\n".join(("fill", *one)) for one in permissions(self.session, self.safety)}
+        return bool(needed) and needed <= given
 
     def may_open(self, url: str) -> bool:
         """Whether the user has agreed to a sensitive site."""

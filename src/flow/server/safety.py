@@ -33,6 +33,11 @@ def permission(item: dict[str, Any]) -> str:
     return f"press {host} {words}"
 
 
+def wanted(item: dict[str, Any]) -> list[str]:
+    """What a yes is for if a site is to get details of the user: one for each of them."""
+    return [f"fill\n{item['label']}\n{item['profile']}\n{name}" for _, name in item["fields"]]
+
+
 class Safety:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -65,6 +70,23 @@ class Safety:
                 task.allowed.append(wanted)
                 task.save()
         return wanted
+
+    def allow_details(self, session: Session, item: dict[str, Any], scope: str) -> list[str]:
+        """The same for details that a site may get. See details.py."""
+        what = wanted(item)
+        if scope == "always":
+            known = {rule["what"] for rule in self["always"]}
+            rules = [
+                {"id": uuid.uuid4().hex[:12], "what": one, "added": time.time(), "kind": "details",
+                 "site": item["label"], "label": one.split("\n")[-1]}
+                for one in what if one not in known
+            ]  # fmt: skip
+            self._save(always=[*self["always"], *rules][-MAX_ALWAYS:])
+        elif scope == "task":
+            task = session.lead or session
+            task.allowed += [one for one in what if one not in task.allowed]
+            task.save()
+        return what
 
     def visits_allowed(self, session: Session) -> list[str]:
         """Sensitive sites that a task may open."""

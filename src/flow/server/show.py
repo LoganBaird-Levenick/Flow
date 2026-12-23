@@ -20,6 +20,7 @@ from starlette.routing import Route
 
 from .personal import body_of
 from .problems import Problem
+from .safety import wanted
 from .sandbox import SandboxError
 from .watch import KINDS, logins_of, read_part
 
@@ -134,6 +135,9 @@ def code_of(step: dict[str, Any], known: set[int]) -> list[str]:
     if step["kind"] == "secret":
         what = "a card number" if step.get("card") else "a password or a code"
         return [f"raise ValueError({f'Here {what} is needed, which Flow has not kept.'!r})"]
+    if own := step.get("detail"):
+        profile, detail = own
+        return [f"fill_details({profile!r}, {detail}={place(step)}.{finder(step['locator'])})"]
     lines = [f"{place(step)}.{finder(step['locator'])}.{action(step)}"]
     if step.get("download"):
         lines.append("files.append({'file': downloaded()})")
@@ -179,6 +183,8 @@ def words(step: dict[str, Any]) -> str:
             return f"Open {step['url']}"
         case "back":
             return "Go back"
+        case "fill" if step.get("detail"):
+            return f"Fill in your {step['detail'][1].replace('_', ' ')}"
         case "fill":
             value = " ".join(step["value"].split())
             shown = value if len(value) < 120 else value[:119] + "…"
@@ -351,6 +357,14 @@ class Show:
             last += f", near “{near[0][:80]}”." if near else "."
             if sample := " ".join(str(clues.get("sample") or "").split())[:80]:
                 last += f" That day it said: “{sample}”."
+        # What the user has typed about themselves comes from their details, not from the script.
+        allowed = []
+        for step in kept:
+            if step["kind"] == "fill" and (own := self.server.details.recognize(step["value"])):
+                step["detail"] = own
+                url = (step.get("frame") or {}).get("url") or step["url"]
+                host = (urlsplit(url).hostname or "").removeprefix("www.")
+                allowed += wanted({"label": host, "profile": own[0], "fields": [["", own[1]]]})
         script = script_of(kept, end)
         told = "\n".join(f"{n}. {words(step)}" for n, step in enumerate(kept, 1))
         routines = self.server.routines
@@ -361,6 +375,7 @@ class Show:
         })  # fmt: skip
         routines.store.edit({"script": script}, routine.id)
         routine.sign_in = [site for site in sites if self.server.vault.find(site)]
+        routine.allowed = list(dict.fromkeys([*routine.allowed, *allowed]))
         routines.store.save(routine)
         with contextlib.suppress(SandboxError):
             await self._ask("DELETE", browser)

@@ -16,6 +16,7 @@ src/flow/
     show.py        makes a routine from what the user has done once in the live window
     alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
     vault.py       saved passwords and passkeys
+    details.py     name, address and the like, for forms
     mailbox.py     one-time codes from the user's mail; managers.py: logins from Bitwarden
     cipher.py      encrypts passwords and keys before they are written to the disk
     choices.py     what can be chosen for a task, and how each choice is checked
@@ -60,6 +61,7 @@ src/flow/
     quotes.py, quote.js    cite(): finds words on a page and takes a picture; traffic.py: data()
     guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
     fence.py       sites that a task may only read; pages.py: what both build on
+    details.py     fills in forms with what the user has saved about themselves
     parts.py, part.js      finds a part of a page again, by clues from when it was clicked
     recorder.py, recorder.js   writes down what the user does, as locators that find the same again
     site_check.py, site.js   goes through a website and writes a report about its faults

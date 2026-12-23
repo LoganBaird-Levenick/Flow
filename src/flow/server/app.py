@@ -33,6 +33,7 @@ from .choices import approval, chosen, clean_budget
 from .config import Settings
 from .costs import Costs, Metered
 from .daily import Daily
+from .details import Details
 from .devices import Devices
 from .everyday import Everyday
 from .examples import Examples
@@ -77,6 +78,7 @@ class Server:
         self.fleet = Fleet(sandbox)
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
+        self.details = Details(settings.data_dir)
         self.costs = Costs(settings)
         self.safety = Safety(settings)
         self.mailbox = Mailbox(settings)
@@ -132,7 +134,7 @@ class Server:
     def steps(self, session: Session) -> Steps:
         return Steps(
             session, self.sandbox, self.vault, self.learner(session), self.safety, self.mailbox,
-            self.manager,
+            self.manager, self.details,
             self.connection(session, "checks"), limit=20_000,
             pictures=self.settings.results.get("film", True) and session.origin != "check",
         )  # fmt: skip
@@ -596,6 +598,7 @@ class Server:
                 *self.everyday.routes(),
                 *self.site_notes.routes(),
                 *self.safety.routes(),
+                *self.details.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],

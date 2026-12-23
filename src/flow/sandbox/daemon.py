@@ -359,6 +359,7 @@ class Api:
                     observe=bool(body.get("observe", True)),
                     config=browser.kernel_config if browser else None,
                     cited=int(body.get("cited", 0)),
+                    details=body.get("details"),
                 ):
                     if event["type"] == "done":
                         if guard:

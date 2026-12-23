@@ -704,6 +704,43 @@ async def test_watching_a_part_of_a_page(ui, picks):  # noqa: F811
     assert "now < 400.0" in routine.script and routine.schedule == {"every": 60}
 
 
+async def test_details_for_forms(ui, browsers):  # noqa: F811
+    await ui.get_by_role("link", name="Logins", exact=True).click()
+    await ui.get_by_role("button", name="Add your details").click()
+    form = ui.get_by_role("dialog", name="Add your details")
+    await form.get_by_label("First name").fill("Ada")
+    await form.get_by_label("Street and number").fill("Lange Gasse 12")
+    await form.get_by_label("Country").select_option("DE")
+    await form.get_by_role("button", name="Something of your own").click()
+    await form.get_by_label("What it is").fill("Customer number")
+    await form.get_by_label("Its value").fill("K-2207")
+    await form.get_by_role("button", name="Save").click()
+    block = ui.locator(".block", has_text="Your details for forms")
+    await expect(block.locator(".item")).to_contain_text("Street and number")
+    [one] = ui.flow.server.details.sets
+    assert one["values"]["country"] == "Germany" and "Deutschland" in one["country_names"]
+
+    # The question shows what would be filled in, and the record of the task does not have it.
+    await block.get_by_role("button", name="More about Me").click()
+    await ui.get_by_role("menuitem", name="Edit").click()
+    form = ui.get_by_role("dialog", name="Your details")
+    await expect(form.get_by_label("Country")).to_have_value("DE")
+    await form.get_by_role("button", name="Cancel").click()
+    held = {"kind": "details", "id": "details-1", "label": "shop.test", "profile": "Me",
+            "url": "https://shop.test/", "fields": [["Your street", "street"]]}  # fmt: skip
+    browsers.holds = [held]
+    ui.flow.model = Script(code("1"), say("Done."))
+    await ui.get_by_role("link", name="New task").click()
+    await ui.get_by_label("Task", exact=True).fill("Order it")
+    await ui.get_by_role("button", name="Start").click()
+    card = ui.locator(".card", has_text="Fill in your details on shop.test?")
+    await expect(card.locator("dd")).to_have_text("Lange Gasse 12")
+    await card.get_by_role("button", name="Allow").click()
+    await expect(card).to_contain_text("You allowed it")
+    session = max(ui.flow.server.store.sessions.values(), key=lambda one: one.created)
+    assert "Lange" not in str([e for e in session.events if e["type"] == "hold"])
+
+
 async def test_showing_a_task_once(ui, shown):  # noqa: F811
     await ui.get_by_role("link", name="Routines", exact=True).click()
     await ui.get_by_role("link", name="Show it once").click()

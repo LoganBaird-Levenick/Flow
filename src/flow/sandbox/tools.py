@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from ..server.money import number
-from . import parts, quotes, site_check, traffic
-from .bridge import Bridge, LazyProxy, Proxy
+from . import details, parts, quotes, site_check, traffic
+from .bridge import Bridge, LazyProxy, Proxy, unwrap
 
 SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
 ACTION_TIMEOUT_MS = 6_000
@@ -75,6 +75,9 @@ class BrowserSession:
         self._connecting = asyncio.Lock()
         self.traffic = traffic.Traffic()
         self.cited = 0  # how many sources the task has so far
+        self.details: dict[str, Any] = {}  # what the user has saved about themselves
+        self.details_wanted: tuple[str, dict[str, Any]] = ("", {})  # while they are asked
+        self.asked_details = 0
         self.site_check: site_check.Check | None = None  # the latest one
         self.marks: dict[tuple[str, str], int] = {}  # (address, words) -> number
 
@@ -489,6 +492,18 @@ def build_namespace(
 
         act("fill", run, element_id, settle=submit)
 
+    def fill_details(profile: str = "", **fields: Any) -> str:
+        """Fill in what the user has saved about themselves, as in first_name=12, city=15.
+
+        A field is an element id or a locator. Without any, those that the user was asked about.
+        """
+        if not fields:
+            (profile, fields), session.details_wanted = session.details_wanted, ("", {})
+        try:
+            return Text(call(details.fill, session, emit, profile, unwrap(bridge, fields)))
+        except details.NotFilled as error:
+            raise ToolError(str(error)) from None
+
     def select(element_id: int, option: str | list[str]) -> None:
         """Choose option(s) of a select by visible label or by value."""
 
@@ -772,9 +787,9 @@ def build_namespace(
         return session._browser
 
     helpers = [
-        goto, click, fill, select, hover, upload, press, type_text, click_at, scroll, back, observe,
-        read, cite, data, links, screenshot, downloaded, display, report, read_part, check_site,
-        amount, el, tabs, switch_tab, close_tab,
+        goto, click, fill, fill_details, select, hover, upload, press, type_text, click_at,
+        scroll, back, observe, read, cite, data, links, screenshot, downloaded, display, report,
+        read_part, check_site, amount, el, tabs, switch_tab, close_tab,
         accept_dialogs, wait,
     ]  # fmt: skip
     return {

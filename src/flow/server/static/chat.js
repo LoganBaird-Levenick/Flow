@@ -1,6 +1,7 @@
 // Renders a session's event stream: as a conversation, and as a notebook of what ran.
 import { answerTools } from "./answer.js";
 import { select } from "./controls.js";
+import { askedDetails } from "./details.js";
 import { api, attempt, dollars, h, icon, seconds, toast } from "./dom.js";
 import { citing } from "./sources.js";
 import { markdown } from "./markdown.js";
@@ -347,8 +348,8 @@ export class Conversation {
   }
 
   /** A click that would send, buy, publish or delete something, or a visit to a bank. It waits for the user. */
-  on_hold({ id, kind, label, url, cost, sure, fields = [], doubt, why, repeats, scopes = ["once"] }) {
-    const host = hostOf(url), visit = kind === "visit", name = label ? `“${label}”` : "a button without words";
+  on_hold({ id, kind, label, url, cost, sure, fields = [], doubt, why, repeats, profile, scopes = ["once"] }) {
+    const host = hostOf(url), visit = kind === "visit", details = kind === "details", name = label ? `“${label}”` : "a button without words";
     const input = h("input", { placeholder: "Or say what to do" });
     const scope = select(scopes.map((one) => [one, { once: "Just this once", task: repeats ? "In every run of this routine" : "For this whole task", always: `Always on ${host}` }[one]]), scopes[0]);
     scope.setAttribute("aria-label", "How long this applies");
@@ -357,12 +358,12 @@ export class Conversation {
       h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Allow"), scopes.length > 1 ? scope : null),
       h("div", { className: "row" }, input, h("button", { className: "outline", onclick: decide(false) }, "Don't")));
     const node = h("div", { className: "card" },
-      visit ? heading("landmark", `Open ${host}?`) : heading(cost ? "wallet" : "hand", cost && sure ? `Press ${name} for ${cost}?` : `Press ${name}?`),
-      h("p", {}, visit ? `This is ${SENSITIVE[why] || "a sensitive site"}, and you are signed in there. If you allow it, the agent sees your data and can act for you.`
+      visit ? heading("landmark", `Open ${host}?`) : details ? heading("id-card", `Fill in your details on ${host}?`) : heading(cost ? "wallet" : "hand", cost && sure ? `Press ${name} for ${cost}?` : `Press ${name}?`),
+      h("p", {}, details ? "The agent needs these for a form. It does not get to see them here. They are only typed in, and not sent yet." : visit ? `This is ${SENSITIVE[why] || "a sensitive site"}, and you are signed in there. If you allow it, the agent sees your data and can act for you.`
         : `The agent wants to press this on ${host}. Nothing has been sent yet: look at the page before you decide.`),
       cost && !sure ? h("p", {}, `The page does not say plainly what it costs. The highest amount near the button is ${cost}.`) : null,
       doubt ? h("p", { className: "doubt" }, icon("scan-search"), h("span", {}, doubt)) : null,
-      fields.length ? h("details", { open: fields.length < 4 }, h("summary", {}, "What goes with it"), h("dl", {}, fields.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]))) : null,
+      details ? askedDetails(fields, profile) : fields.length ? h("details", { open: fields.length < 4 }, h("summary", {}, "What goes with it"), h("dl", {}, fields.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]))) : null,
       row);
     this.steps.set(`hold-${id}`, { node, row });
     this.add(node);
