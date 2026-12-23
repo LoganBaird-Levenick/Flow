@@ -139,6 +139,8 @@ def test_logins_are_copied_only_if_the_task_may_have_them(api, repl, other):
     assert repl(read) == ["me"] and other(read) == []
     busy = threading.Thread(target=repl, args=("import time; time.sleep(6)",))
     busy.start()
+    while not api.get("status").json()["main_browser"]["session"]:  # until it has the browser
+        time.sleep(0.1)
     try:
         for run in in_a_session(api, logins=True):
             assert run(read) == ["me"]
