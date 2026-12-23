@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -51,6 +52,27 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             report.sections.append(("Chrome's processes", processes()))
     return report
+
+
+HUNG: list[str] = []
+
+
+class TabsThatHang(logging.Handler):
+    """On GitHub's Macs, a tab hangs now and then. Flow goes on with another one and the test
+    passes, so look at once what the processes are doing, and tell it at the end."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if "does not answer" in record.msg and len(HUNG) < 3:
+            threading.Thread(target=lambda: HUNG.append(processes())).start()
+
+
+logging.getLogger("flow.signin").addHandler(TabsThatHang())
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    for text in HUNG:
+        terminalreporter.section("Chrome's processes when a tab did not answer")
+        terminalreporter.write_line(text)
 
 
 def processes() -> str:
