@@ -127,6 +127,25 @@ def test_what_chrome_shows_of_it():
         assert len(texts["description"]["message"]) <= 132
 
 
+async def test_connecting_before_the_page_knows_whether_it_is_connected(page):
+    """On a slow computer, Chrome takes a while to say what the extension has stored."""
+    await page.add_init_script("""
+        const get = chrome.storage.local.get.bind(chrome.storage.local);
+        let first = true;
+        chrome.storage.local.get = async (...what) => {
+            const found = await get(...what);
+            if (first) { first = false; await new Promise((done) => setTimeout(done, 1500)); }
+            return found;
+        };
+    """)
+    await page.reload()
+    await page.get_by_label("Connection code").fill(page.code)
+    await page.get_by_role("button", name="Connect", exact=True).click()
+    await expect(page.locator("#connected")).to_contain_text("127.0.0.1")
+    await page.wait_for_timeout(1600)
+    await expect(page.locator("#connected")).to_be_visible()
+
+
 async def test_logins_stay_fresh(page, flow, browsers):  # noqa: F811
     """A picked site is sent again after the user has signed in there anew."""
     context = page.context

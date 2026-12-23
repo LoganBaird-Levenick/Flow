@@ -50,7 +50,6 @@ $("connect").addEventListener("submit", async (event) => {
   } finally { $("connect-button").disabled = false; }
 });
 
-$("connect-button").disabled = false; // before, the browser itself would send the form nowhere
 
 $("disconnect").addEventListener("click", async () => {
   for (const site of Object.keys((await recall()).kept)) await stop(site);
@@ -178,6 +177,7 @@ $("choose").addEventListener("submit", async (event) => {
 });
 
 flow = (await chrome.storage.local.get("flow")).flow || null;
+$("connect-button").disabled = false; // not before: what comes late from there would undo a connection
 show();
 showKept();
 await look();
