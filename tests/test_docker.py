@@ -13,6 +13,7 @@ import os
 import socket
 import subprocess
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -679,3 +680,28 @@ def test_what_the_user_clicks_is_understood(api):
         api.delete("browsers/main/record")
         user.stdin.close()
         user.wait(20)
+
+
+def test_the_browser_is_regular_chrome(api):
+    """It comes from Google at the first start, and there is one for each kind of processor."""
+    for _ in range(100):  # it may still be on its way
+        sandbox = api.get("status").json()["sandbox"]
+        if sandbox["regular"]["done"] is None:
+            break
+        time.sleep(1)
+    assert sandbox["regular"]["trouble"] == "" and sandbox["regular"]["in_use"], sandbox["regular"]
+
+
+def test_language_and_time_zone_reach_the_pages(api, repl):
+    before = api.get("browser/settings").json()
+    chosen = {"languages": ["de-DE", "en"], "timezone": "Europe/Berlin"}
+    try:
+        assert api.put("browser/settings", json=chosen).status_code == 200
+        for run in in_a_session(api, logins=False):
+            seen = run(
+                "goto('about:blank'); print(json.dumps(page.evaluate('[[...navigator.languages], "
+                "Intl.DateTimeFormat().resolvedOptions().timeZone]')))"
+            )
+            assert (seen[0][:2], seen[1]) == (["de-DE", "en"], "Europe/Berlin")
+    finally:
+        api.put("browser/settings", json={name: before[name] for name in chosen})
