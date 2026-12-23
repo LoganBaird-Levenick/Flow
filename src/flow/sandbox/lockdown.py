@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import resource
+import sys
 
 NAMESPACE_FLAGS = (
     0x00000080,  # CLONE_NEWTIME
@@ -45,6 +46,8 @@ def limit_resources() -> None:
 
 
 def filter_syscalls() -> None:
+    if sys.platform != "linux":
+        return  # somebody works on Flow on a Mac. The sandbox itself always runs on Linux.
     import pyseccomp as seccomp
 
     # Loading the filter also sets no_new_privs, so setuid binaries stop working.

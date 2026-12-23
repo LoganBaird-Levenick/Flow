@@ -34,4 +34,10 @@ async def test_a_site_with_faults(pool, site, workspace):  # noqa: F811
     done = await run(pool, "check_site(notes='- <b>Welcome</b> is spelled right')['pages']")
     assert done["output"].endswith("4\n")
     assert "&lt;b&gt;Welcome&lt;/b&gt; is spelled right" in file.read_text()
+    steps = "goto('{0}/shop/plain.html')\ncheck_site(step='Opening it')\n"
+    steps += "found = check_site(step='Sending', problem='No button')\nreport(found['problems'])"
+    done = await run(pool, steps.format(site))
+    assert done["reports"][0]["value"][0]["title"] != "" and "It works." in file.read_text()
+    assert "Sending: No button" in [row["title"] for row in done["reports"][0]["value"]]
+    assert file.read_text().count("data:image/jpeg;base64,") == 8
     assert len((await run(pool, "len(context.pages)"))["output"]) == 2  # no tab is left over

@@ -870,14 +870,15 @@ class Browsers:
         if self.config.chrome_sandbox == "off":
             log.warning("Chrome's sandbox is switched off by configuration")
             return False
-        probe = await asyncio.create_subprocess_exec(
-            "unshare", "--user", "--pid", "--net", "--fork", "true",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-            **identity_of("browser").popen_args(),
-        )  # fmt: skip
-        if await probe.wait() == 0:
-            return True
+        with contextlib.suppress(FileNotFoundError):
+            probe = await asyncio.create_subprocess_exec(
+                "unshare", "--user", "--pid", "--net", "--fork", "true",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                **identity_of("browser").popen_args(),
+            )  # fmt: skip
+            if await probe.wait() == 0:
+                return True
         if self.config.chrome_sandbox == "require":
             raise SystemExit(
                 "Chrome's sandbox needs unprivileged user namespaces, which this host does not "

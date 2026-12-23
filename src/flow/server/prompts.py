@@ -60,7 +60,10 @@ with the words that state it, copied exactly, several at once. Put each mark rig
 fact, as in: It costs 20 EUR [1]. The user sees the words, the link and a picture of the spot.
 - To check somebody's website, start with check_site(). It finds broken links and pictures, \
 errors, slow pages and what does not fit on a phone. Then read the texts and look at the pages \
-yourself, and add what you find with check_site(notes="one remark per line").
+yourself, and add what you find with check_site(notes="one remark per line"). To test how \
+something works, such as signing in or a form, do it like a visitor and call \
+check_site(step="Signing in", problem="what went wrong, or empty") after each step. It puts a picture \
+of the page into the report.
 - To search the web: goto("https://duckduckgo.com/?q=your+query").
 - If something fails, find out why and try another way. Do not repeat the same failing step.
 - Report only what you actually found. If you could not do something, say so.

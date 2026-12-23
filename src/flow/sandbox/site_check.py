@@ -51,8 +51,18 @@ class Page:
 
 
 @dataclass
+class Step:
+    """Something that a visitor does, such as signing in, and how it went."""
+
+    name: str
+    problem: str
+    picture: bytes
+
+
+@dataclass
 class Check:
     start: str
+    steps: list[Step] = field(default_factory=list)
     pages: list[Page] = field(default_factory=list)
     links: dict[str, str] = field(default_factory=dict)  # address -> what is wrong with it
     unknown: int = 0  # links that did not let themselves be checked
@@ -69,6 +79,11 @@ def _short(url: str, start: str) -> str:
     parts = urlsplit(url)
     text = (parts.path or "/") if _same_site(url, start) else url
     return text if len(text) <= 90 else text[:89] + "…"
+
+
+async def picture_of(session: BrowserSession) -> bytes:
+    page = await session.page()
+    return await page.screenshot(type="jpeg", quality=60, scale="css")
 
 
 async def check(session: BrowserSession, url: str, most: int) -> Check:
@@ -268,6 +283,11 @@ def rows(result: Check) -> list[dict[str, str]]:
         for page in result.pages for weight, kind, text in page.problems
         if kind != "Slow"  # how slow it is differs each time
     ]  # fmt: skip
+    found += [
+        {"title": f"{step.name}: {step.problem}", "kind": "Step", "weight": "serious", "page": ""}
+        for step in result.steps
+        if step.problem
+    ]
     slow = [p for p in result.pages if any(kind == "Slow" for _, kind, _ in p.problems)]
     found += [
         {"title": f"Slow: {p.path}", "kind": "Slow", "weight": "serious", "page": p.url}
@@ -294,11 +314,16 @@ padding:4px 18px;margin:20px 0}@media print{section{break-inside:avoid}}
 
 def as_html(result: Check) -> str:
     counts = {w: sum(p[0] == w for page in result.pages for p in page.problems) for w in WEIGHTS}
+    counts["serious"] += sum(bool(step.problem) for step in result.steps)
     host = urlsplit(result.start).netloc
     parts = [
         f"<h1>Website check of {escape(host)}</h1>",
-        f"<p class=muted>{time.strftime('%d %B %Y, %H:%M')}. {len(result.pages)} pages in a real "
-        "browser, on a large screen and on a phone."
+        f"<p class=muted>{time.strftime('%d %B %Y, %H:%M')}. "
+        + (
+            f"{len(result.pages)} pages in a real browser, on a large screen and on a phone."
+            if result.pages
+            else "In a real browser."
+        )
         + (f" {result.left_out} more pages were found and not opened." if result.left_out else "")
         + (f" {result.unknown} links could not be checked." if result.unknown else "")
         + "</p>",
@@ -308,6 +333,12 @@ def as_html(result: Check) -> str:
     if result.notes:
         lines = [escape(line.lstrip("-* ")) for line in result.notes.splitlines() if line.strip()]
         parts.append(f"<div class=notes>{''.join(f'<p>{line}</p>' for line in lines)}</div>")
+    for step in result.steps:
+        kind, text = ("serious", step.problem) if step.problem else ("", "It works.")
+        parts.append(
+            f"<section><h2>{escape(step.name)}</h2><ul><li class='{kind}'>{escape(text)}</li></ul>"
+            f"<div class=pictures>{_figure(step.name, '', step.picture)}</div></section>"
+        )
     for page in result.pages:
         parts.append(
             f"<section><h2>{escape(page.title or page.path)}</h2>"
@@ -322,18 +353,20 @@ def as_html(result: Check) -> str:
                 for weight, kind, text in problems
             ) + "</ul>" if problems else "<p class=muted>Nothing found.</p>"
         )  # fmt: skip
-        figures = "".join(
-            f"<figure><img alt='{escape(page.path, True)}, {name.lower()}' "
-            f"src='data:image/jpeg;base64,{base64.b64encode(data).decode()}'>"
-            f"<figcaption>{name}</figcaption></figure>"
-            for name, data in page.pictures
-        )
+        figures = "".join(_figure(page.path, name, data) for name, data in page.pictures)
         parts.append(f"<div class=pictures>{figures}</div></section>")
     return (
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport "
         f"content='width=device-width'><title>Website check of {escape(host)}</title>"
         f"<style>{CSS}</style>{''.join(parts)}</html>"
     )
+
+
+def _figure(what: str, name: str, data: bytes) -> str:
+    alt = escape(f"{what}, {name.lower()}" if name else what, True)
+    caption = f"<figcaption>{name}</figcaption>" if name else ""
+    source = f"data:image/jpeg;base64,{base64.b64encode(data).decode()}"
+    return f"<figure><img alt='{alt}' src='{source}'>{caption}</figure>"
 
 
 def write(result: Check) -> str:

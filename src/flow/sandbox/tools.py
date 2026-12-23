@@ -669,18 +669,27 @@ def build_namespace(
         """The part of a page that the user has clicked, for a routine that watches it."""
         return call(parts.read, session, clues, last)
 
-    def check_site(url: str = "", pages: int = 12, notes: str = "") -> dict[str, Any]:
+    def check_site(
+        url: str = "", pages: int = 12, notes: str = "", step: str = "", problem: str = ""
+    ) -> dict[str, Any]:
         """Go through a website, and write a report with pictures about what is wrong.
 
-        Call it again with only `notes` to add what you have seen yourself to the report.
+        Call it again with only `notes` to add what you have seen yourself to the report, or with a
+        `step` such as "Signing in" to add a picture of the open page, and the `problem` with it.
         """
-        if url:
+        if step and not url:
+            found = session.site_check = session.site_check or site_check.Check(
+                call(session.page).url
+            )
+            picture = call(site_check.picture_of, session)
+            found.steps.append(site_check.Step(step, problem, picture))
+        elif url:
             session.site_check = call(
                 site_check.check, session, url if "://" in url else f"https://{url}", pages
             )
         found = session.site_check
         if found is None:
-            raise ToolError("Give the address of the website first.")
+            raise ToolError("Give the address of the website, or the name of a step.")
         found.notes = notes or found.notes
         file = site_check.write(found)
         print(f"The report is in the file “{file}”.")

@@ -273,7 +273,8 @@ class Kernel:
 
     def _kill(self) -> None:
         if self.process is not None:
-            with contextlib.suppress(ProcessLookupError):
+            # A Mac refuses for a process that has ended but has not been waited for.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.process.pid, signal.SIGKILL)
 
     async def close(self) -> None:

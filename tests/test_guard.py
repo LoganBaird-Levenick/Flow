@@ -127,7 +127,7 @@ def test_which_sites_are_sensitive():
         assert kind_of(host, ["example.com"]) == kind, host
 
 
-async def leaks(page, site, base: str) -> list[str]:  # noqa: F811
+async def leaks(page, site, base: str, expected: int = 0) -> list[str]:  # noqa: F811
     """Everything that gets out of a page that tries all it can."""
     site.log.clear()
     await page.goto(f"{base}/leaks")
@@ -137,6 +137,10 @@ async def leaks(page, site, base: str) -> list[str]:  # noqa: F811
             await page.evaluate("(way) => { ways[way](); }", way)
         await page.wait_for_timeout(150)
     await page.wait_for_timeout(700)
+    for _ in range(50):  # a Mac takes longer to find localhost
+        if len(site.log) >= expected:
+            break
+        await page.wait_for_timeout(100)
     return sorted(site.log)
 
 
@@ -146,7 +150,8 @@ async def test_a_page_that_is_only_read_sends_nothing(browser, site):  # noqa: F
         "fetch", "xhr", "put", "beacon", "worker", "shared", "service", "socket", "nested", "frame",
         "order",
     ])  # fmt: skip
-    assert await leaks(browser, site, f"http://127.0.0.1:{port}") == everything
+    count = len(everything)
+    assert await leaks(browser, site, f"http://127.0.0.1:{port}", count) == everything
     await browser.evaluate(
         "navigator.serviceWorker.getRegistrations().then((all) => all.map((r) => r.unregister()))"
     )
@@ -159,7 +164,7 @@ async def test_a_page_that_is_only_read_sends_nothing(browser, site):  # noqa: F
         assert await leaks(popup, site, f"http://127.0.0.1:{port}") == []
         await popup.goto(f"http://127.0.0.1:{port}/shop")  # reading works
         assert await popup.inner_text("#buy") == "Buy now"
-        assert await leaks(popup, site, f"http://localhost:{port}") == everything
+        assert await leaks(popup, site, f"http://localhost:{port}", count) == everything
     finally:
         await fence.close()
     hung_up = asyncio.create_task(fence.closed())
