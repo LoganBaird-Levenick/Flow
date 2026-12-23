@@ -355,7 +355,8 @@ LEARN = """\
 The user wants this to happen again and again, as a routine. Write a Python script that does the \
 whole task by itself, from start to end, and save it with the tool `save_script`.
 
-The script starts in an empty browser tab, in a new REPL without your variables. It must:
+The script starts in an empty tab of the browser that is open, so it does not start one, and in a \
+new REPL without your variables. It must:
 - open every page itself with goto(url), and find things with Playwright locators, links() or \
 read(). Do not use click(id), fill(id) or other functions with ids: ids differ every time.
 - end with report(value), where value is what the user wants to know: a list of dicts with the \

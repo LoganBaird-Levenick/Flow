@@ -101,6 +101,15 @@ async def routines(flow, monkeypatch):  # noqa: F811
     return flow
 
 
+async def test_a_script_uses_the_browser_that_is_open(routines):
+    own = "def sync_playwright(): raise OSError('no such file')\nsync_playwright()\nreport(1)"
+    routines.model = Script(script(own), script("report(1)", "s2"), say("Done."))
+    routine = await routines.finished((await routines.create())["id"])
+    first, second = (m.text for m in routines.model.seen[-1] if m.role == "tool")
+    assert "was not saved" in first and "Do not start a browser" in first
+    assert "Do not start a browser" not in second and routine["script"] == "report(1)"
+
+
 async def test_a_routine_learns_once_and_then_works_without_a_model(routines, workspace):
     (workspace / "price.json").write_text("[10]")
     read = "import json\nreport([{'title': 'Desk', 'price': json.load(open('price.json'))[0]}])"

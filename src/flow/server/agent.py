@@ -52,6 +52,13 @@ NOT_THE_BROWSER = (
     "(This page did not come from the browser. Whatever its scripts add is missing here, and you "
     "are not signed in. To see it as it is, use goto(url), then read() or the page state.)"
 )
+STARTS_BROWSER = re.compile(
+    r"\bsync_playwright\(|\bwebdriver\.\w+\(|\b(chromium|firefox)\.launch\("
+)
+YOUR_BROWSER = (
+    "(Do not start a browser: you have one, and it is open. Use goto(url), read() and the other "
+    "functions you have, or `page`, which is Playwright's page of the tab that you are in.)"
+)
 NOT_IN_PYTHON = (
     "`{0}` is not a function in Python. It is a tool of its own, next to `python`. Call that tool, "
     "with the values themselves instead of variables."
@@ -663,6 +670,8 @@ class Agent:
         if scrapes and not self.hinted:
             self.hinted = True
             parts.append(NOT_THE_BROWSER)
+        if result.status == "error" and STARTS_BROWSER.search(code):
+            parts.append(YOUR_BROWSER)
         self.recent = [*self.recent[-2:], (code, result.output)]
         if len(self.recent) == 3 and len(set(self.recent)) == 1:
             parts.append("You have run this same code three times now. Try something else.")
@@ -712,6 +721,8 @@ class Agent:
                 return decision
         started = time.monotonic()
         ok, text = await self.learner.save_script(self.session, code)
+        if not ok and STARTS_BROWSER.search(code):
+            text = f"{text}\n\n{YOUR_BROWSER}"
         self.session.emit(
             "result", id=call.id, status="ok" if ok else "error", output=text, state=None,
             images=[], duration=time.monotonic() - started,

@@ -386,6 +386,14 @@ async def test_tools_that_are_written_as_python(flow):
     assert len(flow.events("ask")) == 1
 
 
+async def test_a_browser_of_its_own_is_not_what_the_agent_needs(flow):
+    launch = "def sync_playwright(): raise OSError('no such file')\nsync_playwright()"
+    await flow.begin("go", code(launch), code("print(2)", "c2"), say("ok"))
+    await flow.finish()
+    first, second = (m.text for m in flow.model.seen[-1] if m.role == "tool")
+    assert "you have one, and it is open" in first and "you have one" not in second
+
+
 async def test_a_cut_off_reply_runs_nothing(flow, workspace):
     cut = Reply(code("open('oops', 'w')").message, stop="length")
     await flow.begin("go", cut, say("ok"))
