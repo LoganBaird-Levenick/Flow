@@ -161,7 +161,8 @@ def test_installing_and_updating_without_the_source(script, tmp_path):
     where = {"HOME": str(home), "FLOW_SOURCE": archive.as_uri()}
     said = script("--ollama", command="install.sh", **where)
     installed = home / "flow"
-    assert "Flow is ready" in said and str(installed) in said
+    # Git Bash writes C:\Users as /c/Users.
+    assert "Flow is ready" in said and f"{home.parent.name}/home/flow" in said
     assert "--profile ollama up --detach --wait --no-build --pull always" in script.calls[1]
     assert (installed / "extension" / "manifest.json").exists()
     assert not (installed / "docker" / "Dockerfile").exists()

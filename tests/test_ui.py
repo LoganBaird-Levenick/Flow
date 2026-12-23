@@ -15,6 +15,9 @@ from .test_routines import script as save
 from .test_team import WHERE, Crew, delegate
 
 
+expect.set_options(timeout=20_000)  # GitHub's machines are slow, and do several of these at once
+
+
 @contextlib.asynccontextmanager
 async def serve(app):
     """Run a server for real. Returns its address."""
