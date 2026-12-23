@@ -229,6 +229,11 @@ class Kernel:
         elif mine:
             print(f"Line {mine[-1].lineno}: {(mine[-1].line or '').strip()}")
         print(f"{kind}: {text}" if text else kind)
+        if isinstance(error, ImportError) and mine:
+            # Models write `from playwright.sync_api import goto`, again and again.
+            wanted = re.findall(r"\w+", (mine[-1].line or "").partition("import ")[2])
+            if ready := [name for name in wanted if name in self.initial]:
+                print(f"({', '.join(ready)}: there already. Leave out the import.)")
 
     def describe_browser(self) -> str | None:
         """What the page looks like after the cell, if the cell used the browser."""

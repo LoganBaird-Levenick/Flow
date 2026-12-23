@@ -53,6 +53,13 @@ async def test_errors_show_only_the_users_code(pool):
     assert (await run(pool, "'still alive'"))["output"] == "'still alive'\n"
 
 
+async def test_what_is_there_already_needs_no_import(pool):
+    for package in ("playwright.sync_api", "browser"):
+        told = (await run(pool, f"from {package} import Page, goto, read"))["output"]
+        assert "Error: " in told and "(goto, read: there already. Leave out the import.)" in told
+    assert "already" not in (await run(pool, "from json import goat"))["output"]
+
+
 async def test_await_is_optional_everywhere(pool):
     code = """
 import asyncio
