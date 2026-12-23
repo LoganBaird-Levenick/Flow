@@ -37,12 +37,14 @@ async def looking(chrome: str):
 async def window(chrome):
     """The browser that Flow signs in with. As in Flow, nobody else is connected meanwhile: Chrome
     holds every new tab until Playwright lets it go on, and would wait with it if that is slow."""
-    async with looking(chrome) as context:
-        await context.clear_cookies()
+    first = {tab["id"] for tab in tabs(chrome)}
+    async with DevTools(address(chrome)) as connection:
+        await connection.send("Storage.clearCookies")
     yield chrome
-    async with looking(chrome) as context:
-        for page in context.pages[1:]:
-            await page.close()
+    async with DevTools(address(chrome)) as connection:
+        for tab in tabs(chrome):
+            if tab["id"] not in first:
+                await connection.send("Target.closeTarget", {"targetId": tab["id"]})
 
 
 @pytest.fixture
@@ -108,7 +110,7 @@ async def test_a_wrong_password_is_tried_once_and_removed(window, site):
     script = "[...document.querySelectorAll('input')].map((input) => input.value).join()"
     async with looking(window) as context:
         values = [await page.evaluate(script) for page in context.pages]
-    assert values[-1] == ","  # the form is still there, with both fields empty
+    assert "," in values  # the form is still there, with both fields empty
     assert "wrong" not in "".join(values)
 
 

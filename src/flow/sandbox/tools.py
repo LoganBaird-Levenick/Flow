@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import re
@@ -20,6 +21,8 @@ from typing import Any
 from ..server.money import number
 from . import details, parts, quotes, site_check, traffic
 from .bridge import Bridge, LazyProxy, Proxy, unwrap
+from .devtools import FAILURES
+from .frozen import close_frozen
 
 SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
 ACTION_TIMEOUT_MS = 6_000
@@ -95,21 +98,25 @@ class BrowserSession:
 
         if self._playwright is None:
             self._playwright = await async_playwright().start()
-        for attempt in (
-            1,
-            2,
-        ):  # it may take long on a slow computer. If Chrome is gone, it does not.
+        for patience in (10, 50):  # seconds. If Chrome is gone, this shows at once.
             try:
                 self._browser = await self._playwright.chromium.connect_over_cdp(
-                    self.cdp_url, is_local=True, no_defaults=True, timeout=20_000 * attempt
+                    self.cdp_url, is_local=True, no_defaults=True, timeout=patience * 1000
                 )
                 break
             except Exception as error:
                 first = str(error).splitlines()[0]
-                if attempt == 2 or "Timeout" not in first:
+                if patience == 50 or "Timeout" not in first:
                     raise ToolError(
                         f"Chrome is not reachable (it may be restarting): {first}"
                     ) from None
+            # Either the computer is slow, or a page stands in the way.
+            with contextlib.suppress(*FAILURES):
+                for address in await close_frozen(self.cdp_url):
+                    self.notes.append(
+                        f"The page {address} did not respond any more, so its tab was closed. "
+                        "Open it again if you need it."
+                    )
         self._context = self._browser.contexts[0]
         self._context.set_default_timeout(ACTION_TIMEOUT_MS)
         self._context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)

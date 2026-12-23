@@ -76,6 +76,7 @@ src/flow/
     recorder.py, recorder.js   writes down what the user does, as locators that find the same again
     site_check.py, site.js   goes through a website and writes a report about its faults
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
+    frozen.py              closes tabs that no longer respond, as they would keep the agent out
     passkeys.py    Chrome's virtual security key, with the passkeys that Flow keeps
     preview.py     looks into PDFs, pictures and tables; viewer.py: runs it, and prints pages as PDF
     settings.py    the user's browser settings, as policies and preferences of Chrome
