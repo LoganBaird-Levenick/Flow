@@ -195,7 +195,7 @@ If the answer to a normal task looks like one that changes, Flow offers once to 
 that off under **Settings → Models**.
 
 Messages reach you as notifications on every device you use Flow on, through
-[ntfy](https://ntfy.sh), by email or at a webhook. Set that up under **Settings → Alerts**. Routines
+[ntfy](https://ntfy.sh), by email, in Telegram or at a webhook. Set that up under **Settings → Alerts**. Routines
 run while Flow runs. One that was missed because the computer was off runs once afterwards.
 
 ## On your phone
@@ -212,6 +212,17 @@ Scan the code that it shows. **Settings → Devices** on the phone then puts Flo
 and switches on alerts, which arrive even when Flow is not open. A click that waits for you can be
 allowed or refused in the alert itself. Every device has a key of its own; sign it out there if you
 lose it.
+
+### Tasks by Telegram
+
+Without any of that, you can write to Flow from Telegram. Under **Settings → Alerts → Telegram** it shows
+how to make a bot of your own, which takes a minute, and how to connect it to your account. Then what
+you write to the bot is a task, with photos and files if you like. Flow shows there what it is doing,
+asks what it has to ask, with buttons to allow or refuse, and sends the answer and the files it made.
+Reply to a message to go on with its task.
+
+The bot fetches your messages itself, so nothing has to reach your computer, and it listens to you
+only. What is written there passes through Telegram's servers and is not end-to-end encrypted.
 
 ## Models
 

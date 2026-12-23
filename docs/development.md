@@ -15,6 +15,7 @@ src/flow/
     watch.py       makes a routine from a part of a page that the user has clicked
     show.py        makes a routine from what the user has done once in the live window
     alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
+    telegram.py    tasks and answers by a bot in Telegram; chat_text.py: Markdown for it
     vault.py       saved passwords and passkeys
     handed.py      the page that the extension hands over
     details.py     name, address and the like, for forms

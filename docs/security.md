@@ -143,6 +143,13 @@ through ntfy, email and webhooks can be read by whoever runs these. The buttons 
 carry a code that answers this one question. Whoever can read the topic can press them too, so Flow
 makes up a topic that nobody can guess, and refuses buttons for one that is easy to guess.
 
+**Your bot in Telegram.** It takes tasks and answers from one account: the one that opened the link
+Flow showed, which is good once and for ten minutes. Whoever has that account, or a phone on which it
+is open, can give Flow tasks, with your logins unless you switch that off in its options, and can
+allow what it asks, payments too. Messages to bots are not end-to-end encrypted, so Telegram can read
+them. The bot's token is kept encrypted. Somebody who has it can read what you write to the bot, but
+cannot write in your name.
+
 **Chrome.** It uses its own sandbox when the host allows user namespaces. `./flow status` tells you.
 If it does not, a renderer exploit still ends up in the container, as an unprivileged user.
 Its remote debugging port is reachable only from inside the sandbox, by its own REPL.

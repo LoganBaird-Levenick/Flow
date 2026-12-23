@@ -439,6 +439,32 @@ async def test_alerts_and_connections(ui):
     assert not ui.flow.server.alerts.wanted("finished")
 
 
+async def test_a_bot_in_telegram(ui):
+    import httpx2 as httpx
+
+    from .test_telegram import TOKEN, Service
+
+    service, bot = Service(), ui.flow.server.telegram
+    bot.transport = httpx.MockTransport(service)
+    await ui.goto(ui.url.split("#")[0] + "#/settings/alerts")
+    row = ui.locator(".item", has_text="Telegram")
+    await row.get_by_role("button", name="Set up").click()
+    await ui.get_by_label("Token").fill(TOKEN)
+    await ui.get_by_role("button", name="Next").click()
+    await expect(ui.get_by_role("img", name="A code with the address https://t.me")).to_be_visible()
+    service.write(f"/start {bot.pairing.code}")
+    await expect(row).to_contain_text("Anna and @my_flow_bot")
+    await ui.get_by_role("button", name="More about Telegram").click()
+    await ui.get_by_role("menuitem", name="Options").click()
+    await ui.get_by_role("switch", name="Use my logins for tasks from there").uncheck()
+    await ui.get_by_role("button", name="Done").click()
+    assert ui.flow.server.settings.telegram["logins"] is False
+    ui.flow.model = Script(say("**42**"))
+    service.write("What is it?")
+    await service.says("<b>42</b>")
+    await bot.close()
+
+
 async def test_a_task_that_uses_a_calendar(ui):
     from .test_services import BACK, Calendar, Door, use
 

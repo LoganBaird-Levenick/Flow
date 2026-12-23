@@ -57,6 +57,7 @@ from .sessions import Session, SessionStore
 from .show import Show
 from .steps import Steps
 from .team import Team
+from .telegram import Telegram
 from .vault import Vault
 from .watch import Watch
 
@@ -88,6 +89,7 @@ class Server:
         self.devices = Devices(settings)
         self.push = Push(settings, self.devices)
         self.alerts = Alerts(settings, self.push)
+        self.telegram = self.alerts.telegram = Telegram(self)
         self.store.listener = self.alerts.watch
         self.scripts = Scripts(self)
         self.routines = Routines(self, self.alerts)
@@ -184,6 +186,13 @@ class Server:
         else:
             self.start(session, text)
         session.save()
+
+    def hear(self, session: Session, text: str) -> None:
+        """What the user writes about a task: an answer, a correction, or what to do next."""
+        if session.pending and session.pending.kind == "ask":
+            session.answer({"text": text})
+        else:
+            self.say(session, text)
 
     def _session(self, request: Request) -> Session:
         session = self.store.get(request.path_params["id"])
@@ -347,12 +356,9 @@ class Server:
         text = str(body.get("text") or "").strip()
         if not text:
             raise HTTPException(400, "The message is empty.")
-        if session.pending and session.pending.kind == "ask":
-            session.answer({"text": text})
-            return JSONResponse(session.summary())
         if session.lead and not session.busy:
             raise HTTPException(409, "This part is finished. Continue in the task itself.")
-        self.say(session, text)
+        self.hear(session, text)
         return JSONResponse(session.summary())
 
     async def answer(self, request: Request) -> JSONResponse:
@@ -541,9 +547,11 @@ class Server:
                 asyncio.create_task(self.rows.resume()),
                 asyncio.create_task(self.installation.tidy_forever()),
             ]
+            self.telegram.start()
             yield
             for clock in clocks:
                 clock.cancel()
+            await self.telegram.close()
             self.rows.closing = True
             await self.checks.stop()
             await self.bench.stop()
@@ -603,6 +611,7 @@ class Server:
                 *self.safety.routes(),
                 *self.details.routes(),
                 *self.services.routes(),
+                *self.telegram.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],

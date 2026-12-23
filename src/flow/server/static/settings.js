@@ -7,6 +7,7 @@ import { showModels } from "./models.js";
 import { showNotes } from "./notes.js";
 import { showSafety } from "./safety.js";
 import { showServices } from "./services.js";
+import { telegramItem } from "./telegram.js";
 
 const TABS = [["models", "Models", "cpu"], ["safety", "Safety", "shield"], ["sites", "Notes on sites", "notebook-pen"], ["alerts", "Alerts", "bell"], ["devices", "Devices", "smartphone"], ["services", "Services", "plug"], ["programs", "Other agents", "terminal"], ["system", "System", "server"]];
 
@@ -35,6 +36,7 @@ const showAlerts = attempt(async () => {
       now.failure ? h("div", { className: "callout" }, icon("circle-exclamation-point"), h("p", {}, `The last message did not get through. ${now.failure}`)) : null,
       h("div", { className: "panel" },
         alertItem(),
+        await telegramItem(showAlerts),
         Object.entries(CHANNELS).map(([kind, channel]) => channelItem(kind, channel, known[kind])))),
     h("section", { className: "block" }, h("h2", {}, "When"),
       h("div", { className: "panel pad" },

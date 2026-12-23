@@ -99,6 +99,7 @@ class Backup:
         kept = [m for m in settings.export()["models"] if m["id"] not in {s["id"] for s in saved}]
         settings.take({**data, "models": kept + saved})
         settings.save()
+        self.server.telegram.start()
         return {"models": len(saved)}
 
     async def _logins(self) -> list[dict[str, Any]]:

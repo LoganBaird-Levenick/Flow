@@ -30,7 +30,9 @@ PUBLIC = (
     "parent",
     "outcome", "started", "finished", "plan", "rows", "rows_done", "row",
 )  # fmt: skip
-SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed", "sources")
+SAVED = (
+    "title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed", "sources", "chat",
+)  # fmt: skip
 
 
 @dataclass
@@ -72,6 +74,7 @@ class Session:
     rows: int = 0  # how many a table has, if the task is done for each of them. See rows.py
     rows_done: int = 0
     row: int = 0  # for a helper: the row that it does
+    chat: int = 0  # the message in Telegram that it was started with
     outcome: str = ""  # of the last run: done | failed | stopped
     started: float = 0  # the last run
     finished: float = 0

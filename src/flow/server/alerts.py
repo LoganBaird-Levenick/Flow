@@ -11,7 +11,7 @@ import ssl
 import time
 from dataclasses import dataclass
 from email.message import EmailMessage
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx2 as httpx
@@ -20,6 +20,9 @@ from .config import Settings
 from .problems import Problem
 from .push import Push
 from .sessions import Session
+
+if TYPE_CHECKING:
+    from .telegram import Telegram
 
 log = logging.getLogger("flow.alerts")
 
@@ -98,6 +101,7 @@ class Alerts:
         self.settings = settings
         self.push = push
         self.transport = transport
+        self.telegram: Telegram | None = None
         self.failure = ""  # of the last attempt, for the UI
         self.questions: dict[str, Question] = {}  # by code
         self._waiting: dict[str, asyncio.Task[None]] = {}
@@ -152,7 +156,7 @@ class Alerts:
         if not self.questions and self._listening:
             self._listening.cancel()
             self._listening = None
-        if session.origin == "check":
+        if session.origin == "check" or (self.telegram and self.telegram.looks_after(session)):
             return
         if session.status == "waiting" and session.pending and self.wanted("question"):
             self._waiting[session.id] = asyncio.create_task(self._ask(session))
@@ -232,6 +236,8 @@ class Alerts:
             answer = {"session": question.session.id, "id": question.id} if question else None
             where = path or self.path(session)
             failures.append(await self.push.send(title, text, where, urgent, answer))
+        if self.telegram:
+            failures.append(await self.telegram.alert(title, text, link, session))
         self.failure = " ".join(filter(None, failures))
 
     async def test(self, kind: str) -> None:
