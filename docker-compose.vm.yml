@@ -19,6 +19,7 @@ services:
       - ${FLOW_WORKSPACE:-workspace}:/before/workspace:ro
       - ${FLOW_WORKSPACE_WITHOUT_LOGINS:-without-logins}:/before/without-logins:ro
       - people:/before/people:ro
+      - chrome:/before/chrome:ro
     tmpfs: !override [/tmp]
     pids_limit: 256
     cap_add: !override
