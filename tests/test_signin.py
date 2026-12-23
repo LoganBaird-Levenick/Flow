@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 import urllib.request
@@ -23,6 +24,25 @@ def site():
     server = serve()
     yield server
     server.shutdown()
+
+
+@contextlib.asynccontextmanager
+async def looking(chrome: str):
+    """Playwright's view of the browser, for as long as it is needed."""
+    async with async_playwright() as playwright:
+        yield (await playwright.chromium.connect_over_cdp(chrome)).contexts[0]
+
+
+@pytest.fixture
+async def window(chrome):
+    """The browser that Flow signs in with. As in Flow, nobody else is connected meanwhile: Chrome
+    holds every new tab until Playwright lets it go on, and would wait with it if that is slow."""
+    async with looking(chrome) as context:
+        await context.clear_cookies()
+    yield chrome
+    async with looking(chrome) as context:
+        for page in context.pages[1:]:
+            await page.close()
 
 
 @pytest.fixture
@@ -58,48 +78,50 @@ async def login(chrome: str, path: str, password: str = PASSWORD, code: str = ""
     return result
 
 
-async def test_sign_in(browser, site):
+async def test_sign_in(window, site):
     base = f"http://127.0.0.1:{site.server_port}"
     # From the start page, where the form is behind a link
-    result = await login(browser.chrome, f"{base}/home")
+    result = await login(window, f"{base}/home")
     assert result["status"] == "signed_in", result
     assert site.log == ["login right"]
-    await browser.goto(f"{base}/home")
-    assert await browser.inner_text("h1") == "Welcome Ada"
+    async with looking(window) as context:
+        page = await context.new_page()
+        await page.goto(f"{base}/home")
+        assert await page.inner_text("h1") == "Welcome Ada"
 
 
-async def test_sign_in_from_another_page_and_when_it_is_not_needed(browser, site):
+async def test_sign_in_from_another_page_and_when_it_is_not_needed(window, site):
     base = f"http://127.0.0.1:{site.server_port}"
     saved = Login("127.0.0.1", USER, PASSWORD, f"{base}/login")
     # The agent is on a page of the site that has no form
-    result = await sign_in(address(browser.chrome), [{"id": "x", "url": f"{base}/shop"}], saved)
+    result = await sign_in(address(window), [{"id": "x", "url": f"{base}/shop"}], saved)
     assert result["status"] == "signed_in", result
-    result = await sign_in(address(browser.chrome), [{"id": "x", "url": f"{base}/home"}], saved)
+    result = await sign_in(address(window), [{"id": "x", "url": f"{base}/home"}], saved)
     assert result["status"] == "already", result
     assert site.log == ["login right"]
 
 
-async def test_a_wrong_password_is_tried_once_and_removed(browser, site):
-    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/login", "wrong")
+async def test_a_wrong_password_is_tried_once_and_removed(window, site):
+    result = await login(window, f"http://127.0.0.1:{site.server_port}/login", "wrong")
     assert (result["status"], result["detail"]) == ("rejected", "Wrong password")
     assert site.log == ["login wrong"]
-    values = [
-        await page.evaluate("[...document.querySelectorAll('input')].map((i) => i.value).join()")
-        for page in browser.context.pages
-    ]
-    assert not any("wrong" in value for value in values)
+    script = "[...document.querySelectorAll('input')].map((input) => input.value).join()"
+    async with looking(window) as context:
+        values = [await page.evaluate(script) for page in context.pages]
+    assert values[-1] == ","  # the form is still there, with both fields empty
+    assert "wrong" not in "".join(values)
 
 
-async def test_sign_in_with_several_steps(browser, site):
+async def test_sign_in_with_several_steps(window, site):
     url = f"http://127.0.0.1:{site.server_port}/steps"
-    result = await login(browser.chrome, url)
+    result = await login(window, url)
     assert result["status"] == "needs_code", result
-    result = await login(browser.chrome, url, code=CODE)
+    result = await login(window, url, code=CODE)
     assert result["status"] == "signed_in", result
     assert site.log == ["steps right"]
 
 
-async def test_a_connection_that_breaks_and_a_page_that_moves_on(browser, site, monkeypatch):
+async def test_a_connection_that_breaks_and_a_page_that_moves_on(window, site, monkeypatch):
     """This happens now and then on a slow line or computer. Once is no reason to give up."""
     site.drop = 1
     call, lost = DevTools.call, []
@@ -111,28 +133,28 @@ async def test_a_connection_that_breaks_and_a_page_that_moves_on(browser, site, 
         return await call(self, function, action, *arguments, **options)
 
     monkeypatch.setattr(DevTools, "call", sometimes)
-    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/steps", code=CODE)
+    result = await login(window, f"http://127.0.0.1:{site.server_port}/steps", code=CODE)
     assert result["status"] == "signed_in", result
     assert site.log == ["steps right"] and lost == ["user", "password"] and site.drop == 0
     site.drop = 9
-    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/steps")
+    result = await login(window, f"http://127.0.0.1:{site.server_port}/steps")
     assert result["status"] == "failed" and "did not open" in result["detail"], result
 
 
-async def test_the_password_stays_away_from_other_sites(browser, site):
+async def test_the_password_stays_away_from_other_sites(window, site):
     url = f"http://127.0.0.1:{site.server_port}/login"
     for name in ("example.com", "0.0.1"):
-        result = await sign_in(address(browser.chrome), [], Login(name, USER, PASSWORD, url))
+        result = await sign_in(address(window), [], Login(name, USER, PASSWORD, url))
         if name == "example.com":
             assert result["status"] == "elsewhere", result
     # A form elsewhere, reached through a redirect from the right site
     other = Login("localhost", USER, PASSWORD, url.replace("127.0.0.1", "localhost"))
-    result = await sign_in(address(browser.chrome), [], other)
+    result = await sign_in(address(window), [], other)
     assert result["status"] in ("failed", "signed_in", "rejected")
     assert all(entry == "login right" for entry in site.log)
 
 
-async def test_a_tab_that_does_not_answer_is_replaced(browser, site, monkeypatch):
+async def test_a_tab_that_does_not_answer_is_replaced(window, site, monkeypatch):
     send, sessions, slow = DevTools.send, [], []
 
     async def stuck(self, method, params=None, *, session="", timeout=10):
@@ -148,10 +170,10 @@ async def test_a_tab_that_does_not_answer_is_replaced(browser, site, monkeypatch
                 slow.append((method, session and sessions.index(session), round(took, 1)))
 
     monkeypatch.setattr(DevTools, "send", stuck)
-    before = len(tabs(browser.chrome))
-    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/login")
+    before = len(tabs(window))
+    result = await login(window, f"http://127.0.0.1:{site.server_port}/login")
     assert result["status"] == "signed_in", (result, slow)
-    assert len(sessions) >= 2 and len(tabs(browser.chrome)) == before + 1
+    assert len(sessions) >= 2 and len(tabs(window)) == before + 1
     assert site.log == ["login right"]
 
 
@@ -230,47 +252,52 @@ async def test_a_lost_connection_is_an_error(chrome):
         await devtools(address(chrome), "No.such")
 
 
-async def test_a_passkey_is_made_and_used(browser, site):
+async def test_a_passkey_is_made_and_used(window, site):
     """The user makes one in the window, and Flow signs in with it later."""
     base = f"http://localhost:{site.server_port}"
-    ring = Keyring(address(browser.chrome), [])
+    ring = Keyring(address(window), [])
     await ring.open()
-    await browser.goto(f"{base}/security")
-    await browser.get_by_text("Create a passkey").click()
-    await browser.get_by_text("Your passkey is ready").wait_for()
-    [passkey] = ring.take_changed()
-    assert (passkey["rpId"], passkey["userName"]) == ("localhost", "ada@example.com")
-    assert passkey["privateKey"] and ring.take_changed() == []
-    other = await browser.context.new_page()  # the user signs in with it in another tab
-    await other.goto(f"{base}/passkey-login")
-    await other.get_by_text("Sign in with a passkey").click()
-    await other.get_by_text("Welcome Ada").wait_for()
-    [used] = ring.take_changed()
-    assert used["signCount"] == passkey.get("signCount", 0) + 1
-    await ring.close()
+    async with looking(window) as context:
+        page = await context.new_page()
+        await page.goto(f"{base}/security")
+        await page.get_by_text("Create a passkey").click()
+        await page.get_by_text("Your passkey is ready").wait_for()
+        [passkey] = ring.take_changed()
+        assert (passkey["rpId"], passkey["userName"]) == ("localhost", "ada@example.com")
+        assert passkey["privateKey"] and ring.take_changed() == []
+        other = await context.new_page()  # the user signs in with it in another tab
+        await other.goto(f"{base}/passkey-login")
+        await other.get_by_text("Sign in with a passkey").click()
+        await other.get_by_text("Welcome Ada").wait_for()
+        [used] = ring.take_changed()
+        assert used["signCount"] == passkey.get("signCount", 0) + 1
+        await ring.close()
 
     for path in ("/passkey-login", "/passkey-login?auto"):
-        await browser.context.clear_cookies()
+        async with looking(window) as context:
+            await context.clear_cookies()
         saved = Login("localhost", "", "", f"{base}{path}", passkeys=[used])
         assert passkey["privateKey"] not in repr(saved)
-        result = await sign_in(address(browser.chrome), [], saved)
+        result = await sign_in(address(window), [], saved)
         assert result["status"] == "signed_in", result
         [used] = result["passkeys"]
     assert site.log == ["passkey made", *["passkey right"] * 3]
 
     # Nothing of it is left for the agent
-    await browser.goto(f"{base}/passkey-login")
     script = """() => Promise.race([navigator.credentials.get({publicKey: {
         challenge: new Uint8Array(32)}}).then(() => "found", (error) => error.name),
         new Promise((done) => setTimeout(done, 1500, "nothing"))])"""
-    assert await browser.evaluate(script) != "found"
+    async with looking(window) as context:
+        page = await context.new_page()
+        await page.goto(f"{base}/passkey-login")
+        assert await page.evaluate(script) != "found"
 
 
-async def test_a_code_is_typed_in_afterwards(browser, site):
+async def test_a_code_is_typed_in_afterwards(window, site):
     base = f"http://127.0.0.1:{site.server_port}"
-    result = await login(browser.chrome, f"{base}/steps")
+    result = await login(window, f"{base}/steps")
     assert result["status"] == "needs_code", result
     for code, status in (("999999", "wrong_code"), (CODE, "signed_in")):
-        result = await enter_code(address(browser.chrome), tabs(browser.chrome), "127.0.0.1", code)
+        result = await enter_code(address(window), tabs(window), "127.0.0.1", code)
         assert result["status"] == status, result
     assert site.log == ["steps wrong", "steps right"]
