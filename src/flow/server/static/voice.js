@@ -4,6 +4,7 @@ import { api, attempt, button, bytes, h, icon, toast } from "./dom.js";
 
 const RATE = 16000; // what the server listens to
 const LONGEST_S = 300;
+const spoken = (code) => { try { return new Intl.DisplayNames([navigator.language], { type: "language" }).of(code); } catch { return code; } };
 const LANGUAGES = ["ar", "bg", "ca", "zh", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "he", "hi", "hu", "id", "it", "ja", "ko", "lv", "lt", "no", "fa", "pl", "pt", "ro", "ru", "sr", "sk", "sl", "es", "sv", "th", "tr", "uk", "ur", "vi"];
 
 // -- recording ----------------------------------------------------------------------------
@@ -110,6 +111,11 @@ export function microphone(area) {
 
 // -- setting it up ------------------------------------------------------------------------
 
+function languagePicker(value, onchange) {
+  const names = LANGUAGES.map((code) => [code, spoken(code)]).sort((a, b) => a[1].localeCompare(b[1]));
+  return select([["", "Find out each time"], ...names], value, onchange);
+}
+
 /** Call `draw` with the state for as long as something is being fetched. */
 async function follow(box, draw) {
   for (;;) {
@@ -130,6 +136,8 @@ function progress({ download }) {
 function setUp(now) {
   if (now.problem) throw new Error(now.problem);
   const model = now.models.find(({ id }) => id === now.suggested);
+  const own = navigator.language.split("-")[0];
+  const language = languagePicker(now.language || (LANGUAGES.includes(own) ? own : ""));
   dialog("Speak instead of typing", (close, box) => {
     const body = h("div", { className: "setup" });
     const draw = (state) => {
@@ -137,10 +145,15 @@ function setUp(now) {
       const { running, trouble, done } = state.download;
       body.replaceChildren(...[
         h("p", {}, `What you say is understood on this computer and never leaves it. For that, Flow fetches a model once, of ${bytes(model.size)}. While you speak it takes about ${bytes(model.memory)} of memory.`),
+        running ? null : field("You speak", language, "Flow is several times as quick if it knows. Other languages then come out wrong."),
         trouble ? h("p", { className: "problem" }, trouble) : null,
         running ? h("div", {}, progress(state), h("p", { className: "hint" }, `${bytes(done)} of ${bytes(model.size)}. You can close this; it goes on.`)) : null,
         h("footer", {}, h("button", { type: "button", className: "outline", onclick: close }, running ? "Close" : "Not now"),
-          running ? null : h("button", { type: "button", className: "primary", autofocus: true, onclick: attempt(async () => { await api("POST", "voice/download", { model: model.id }); await follow(box, draw); }) }, "Download")),
+          running ? null : h("button", { type: "button", className: "primary", autofocus: true, onclick: attempt(async () => {
+            await api("PUT", "voice", { language: language.value });
+            await api("POST", "voice/download", { model: model.id });
+            await follow(box, draw);
+          }) }, "Download")),
       ].filter(Boolean));
     };
     draw(now);
@@ -148,8 +161,6 @@ function setUp(now) {
     return body;
   }, { className: "narrow" });
 }
-
-const spoken = (code) => { try { return new Intl.DisplayNames([navigator.language], { type: "language" }).of(code); } catch { return code; } };
 
 /** The part of the settings that is about it. */
 export function voiceSettings() {
@@ -167,13 +178,12 @@ export function voiceSettings() {
           : model.here ? button("trash", `Remove ${model.name}`, { bare: true, onclick: act("DELETE", `voice/models/${model.id}`) })
             : h("button", { type: "button", className: "outline", disabled: download.running, onclick: act("POST", "voice/download", { model: model.id }) }, "Download"));
     };
-    const names = LANGUAGES.map((code) => [code, spoken(code)]).sort((a, b) => a[1].localeCompare(b[1]));
-    const language = select([["", "Find out each time"], ...names], now.language, attempt((value) => api("PUT", "voice", { language: value })));
+    const language = languagePicker(now.language, attempt((value) => api("PUT", "voice", { language: value })));
     box.replaceChildren(...[h("h2", {}, "Speak instead of typing"),
       h("p", {}, "With the microphone next to the text box, or a voice message to your bot in Telegram. What you say is understood on this computer."),
       download.trouble ? h("p", { className: "problem" }, download.trouble) : null,
       now.problem ? h("div", { className: "panel" }, blank("mic", "Not on this computer", now.problem)) : h("div", { className: "panel" }, now.models.map(row)),
-      now.ready ? h("div", { className: "panel pad" }, field("Your language", language, "Flow is quicker and makes fewer mistakes if it knows.")) : null,
+      now.ready ? h("div", { className: "panel pad" }, field("You speak", language, "Flow is several times as quick if it knows. Other languages then come out wrong.")) : null,
     ].filter(Boolean));
   };
   again();

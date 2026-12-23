@@ -44,6 +44,12 @@ def is_silent(voice: Any) -> bool:
     return max((float(np.sqrt(np.mean(p**2))) for p in parts if len(p)), default=0) < SILENCE
 
 
+def window(voice: Any) -> int:
+    """How much the model looks at, in steps of 20 ms. It is made for 30 seconds and takes the same
+    time for a short sentence, unless it is told that the rest is empty."""
+    return min(1500, len(voice) * 50 // RATE + 256)
+
+
 def tidy(text: str) -> str:
     """Without notes such as [MUSIC] or (coughs), which nobody has said."""
     return " ".join(re.sub(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]", " ", text).split())
@@ -72,7 +78,8 @@ def main() -> None:
             voice = decode(data)
             parts = []
             if not is_silent(voice):
-                parts = model.transcribe(voice, language=request["language"] or "auto")
+                language = request["language"] or "auto"
+                parts = model.transcribe(voice, language=language, audio_ctx=window(voice))
             answer(text=tidy(" ".join(part.text for part in parts)))
         except Exception as error:
             answer(error=f"{type(error).__name__}: {error}")

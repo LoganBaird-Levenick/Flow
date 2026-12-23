@@ -46,8 +46,8 @@ MODELS: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "turbo", "name": "Careful", "file": "ggml-large-v3-turbo-q5_0.bin",
-        "size": 574_041_195, "memory": 1_100_000_000,
-        "about": "Understands the most, and takes several times as long",
+        "size": 574_041_195, "memory": 900_000_000,
+        "about": "Understands the most, and takes four times as long",
         "hash": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     },
 )  # fmt: skip
