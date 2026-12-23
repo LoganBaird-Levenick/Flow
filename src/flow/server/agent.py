@@ -25,7 +25,7 @@ from .sessions import Session
 from .steps import Steps
 
 if TYPE_CHECKING:
-    from .routines import Routines
+    from .scripts import Learner
     from .team import Team
 
 log = logging.getLogger("flow.agent")
@@ -99,7 +99,7 @@ class Agent:
         fleet: Fleet,
         team: Team,
         steps: Steps,
-        routines: Routines,
+        learner: Learner,
         costs: Costs,
         fallback: Callable[[], Awaitable[ChatModel]] | None = None,
         final_check: bool = False,
@@ -112,12 +112,14 @@ class Agent:
         self.fleet = fleet
         self.team = team
         self.steps = steps
-        self.routines = routines
+        self.learner = learner  # what keeps scripts
+        self.learns = bool(session.row or (session.routine and not session.parent))
         self.leads = session.browsers > 1
         self.system, self.tools = prompts.for_agent(
             leads=self.leads,
             signs_in=bool(steps.usable_logins()) or (session.logins and steps.manager.on),
-            learns=bool(session.routine) and not session.parent,
+            learns=self.learns,
+            fills=bool(session.row),
         )
         self.connect = connect
         self.fallback = fallback  # to the model that takes over when the first one fails
@@ -555,8 +557,10 @@ class Agent:
                 return await self._delegate(call)
             case "sign_in":
                 return await self._sign_in(call)
-            case "save_script" if self.session.routine:
+            case "save_script" if self.learns:
                 return await self._save_script(call)
+            case "save_row" if self.session.row:
+                return self._save_row(call)
             case _:
                 hint = "Call `python` and use the function in its code."
                 return self._result(
@@ -648,6 +652,12 @@ class Agent:
             text += " The REPL was restarted for this, so your variables are gone."
         return self._result(call, f"{text}\n\n{state}", is_error=not ok)
 
+    def _save_row(self, call: ToolCall) -> Message:
+        """What was found for one row of a table."""
+        note = str(call.arguments.get("note") or "")
+        ok, text = self.learner.save_row(self.session, call.arguments.get("values"), note)
+        return self._result(call, text, is_error=not ok)
+
     async def _save_script(self, call: ToolCall) -> Message:
         code = call.arguments.get("code")
         if not isinstance(code, str) or not code.strip():
@@ -658,7 +668,7 @@ class Agent:
             if decision is not None:
                 return decision
         started = time.monotonic()
-        ok, text = await self.routines.save_script(self.session, code)
+        ok, text = await self.learner.save_script(self.session, code)
         self.session.emit(
             "result", id=call.id, status="ok" if ok else "error", output=text, state=None,
             images=[], duration=time.monotonic() - started,

@@ -4,6 +4,7 @@ Files come from anywhere, and what reads PDFs and pictures has had its share of 
 runs in a process of its own, as a user that may read nothing else and has no network:
 
     python -m flow.sandbox.preview NAME FIRST_PAGE < file > answer.json
+    python -m flow.sandbox.preview NAME rows < file > rows.json
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ PICTURE_SIZE = 1800
 MOST_ROWS, MOST_COLUMNS, MOST_SHEETS = 300, 40, 12
 MOST_TEXT = 200_000
 CELL_SIZE = 300
+WORK_ROWS, WORK_COLUMNS, WORK_CELL = 5_000, 60, 3_000  # of a table to do something for each row
 MOST_MEMORY = 3 * 2**30
 MOST_SECONDS = 25
 
@@ -156,6 +158,76 @@ def _cell(value: Any) -> Any:
     return str(value)[:CELL_SIZE]
 
 
+# -- a table to work with ---------------------------------------------------------------------
+
+
+def table(name: str, file: BinaryIO) -> dict[str, Any]:
+    """Every row with the names of its columns: {"columns": […], "rows": [{…}], "cut": bool}."""
+    if kind_of(name) == "sheets":
+        from openpyxl import load_workbook
+
+        book = load_workbook(file, read_only=True, data_only=True)
+        rows = [
+            list(row)
+            for row in book.worksheets[0].iter_rows(
+                max_row=WORK_ROWS + 20, max_col=WORK_COLUMNS, values_only=True
+            )
+        ]
+    else:
+        text = _decoded(file.read())
+        first = text[:20_000]
+        try:
+            dialect: Any = csv.Sniffer().sniff(first, ",;\t|")
+        except csv.Error:  # one column, or none of the usual signs
+            dialect = "excel" if "," in first else "excel-tab"
+        if "\t" not in first and kind_of(name) == "text":  # a plain list: one thing on each line
+            rows = [[line] for line in text.splitlines()]
+        else:
+            rows = list(csv.reader(io.StringIO(text, newline=""), dialect))
+    rows = [[_value(cell) for cell in row[:WORK_COLUMNS]] for row in rows]
+    rows = [row for row in rows if any(cell != "" for cell in row)]
+    if not rows:
+        return {"columns": [], "rows": [], "cut": False}
+    head, body = (rows[0], rows[1:]) if _is_head(rows) else ([], rows)
+    names: list[str] = []
+    for place in range(max(len(row) for row in rows)):
+        given = " ".join(str(head[place]).split())[:80] if place < len(head) else ""
+        title, again = given or ("Item" if len(rows[0]) < 2 else f"Column {place + 1}"), 2
+        while title in names:
+            title, again = f"{given or 'Column'} {again}", again + 1
+        names.append(title)
+    filled = [n for n in range(len(names)) if any(len(row) > n and row[n] != "" for row in rows)]
+    found = [{names[n]: row[n] if n < len(row) else "" for n in filled} for row in body]
+    return {
+        "columns": [names[n] for n in filled], "rows": found[:WORK_ROWS],
+        "cut": len(found) > WORK_ROWS,
+    }  # fmt: skip
+
+
+HEADS = set(
+    "address city company companies country customer customers domain email firm id item items "
+    "keyword keywords link links name names number product products question questions shop sku "
+    "site sites title topic topics url urls webpage website websites word words".split()
+)
+
+
+def _is_head(rows: list[list[Any]]) -> bool:
+    """Whether the first row has the names of the columns, or is one like the others."""
+    first = [cell for cell in rows[0] if cell != ""]
+    data = re.compile(r"https?://|www\.|[\w.+-]+@[\w-]+\.|[\w-]+(\.[\w-]+)*\.[a-z]{2,}$|[-+]?\d")
+    if len(rows) < 2 or any(not isinstance(c, str) or data.match(c.strip()) for c in first):
+        return False
+    if len(rows[0]) > 1:
+        return True
+    words = set(re.findall(r"[a-z]+", str(first[0]).lower()))
+    return bool(words & HEADS) and len(words) < 4  # else it is the first thing in a list
+
+
+def _value(cell: Any) -> Any:
+    value = _cell(cell) if not isinstance(cell, str) else cell.strip()[:WORK_CELL]
+    return value if value is not None else ""
+
+
 def _document(file: BinaryIO) -> dict[str, Any]:
     """The words of a Word document, without its looks."""
     with zipfile.ZipFile(file) as archive, archive.open("word/document.xml") as part:
@@ -199,7 +271,11 @@ def main() -> None:
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_AS, (MOST_MEMORY, MOST_MEMORY))
     try:
-        answer = look(sys.argv[1], sys.stdin.buffer, int(sys.argv[2]))
+        name, what = sys.argv[1:3]
+        file = sys.stdin.buffer
+        answer = (
+            table(name, io.BytesIO(file.read())) if what == "rows" else look(name, file, int(what))
+        )
     except (
         Exception
     ) as error:  # damaged, protected by a password, or something else than its name says

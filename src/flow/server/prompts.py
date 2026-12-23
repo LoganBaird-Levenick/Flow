@@ -194,9 +194,9 @@ SIGN_IN = Tool(
 SAVE_SCRIPT = Tool(
     name="save_script",
     description=(
-        "For a routine only: try a Python script that does the whole task without you, and save "
-        "it if it works. It runs in a new REPL with the same functions, and has to end with "
-        "report(value)."
+        "For a routine or a table only: try a Python script that does the whole task without you, "
+        "and save it if it works. It runs in a new REPL with the same functions, and has to end "
+        "with report(value)."
     ),
     parameters={
         "type": "object",
@@ -205,11 +205,33 @@ SAVE_SCRIPT = Tool(
     },
 )
 
+SAVE_ROW = Tool(
+    name="save_row",
+    description=(
+        "Put what you have found for this row into the user's table. Call it once, when the row "
+        "is done."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "values": {
+                "type": "object",
+                "description": 'The new columns with their values, as in {"Price": 12.5}',
+            },
+            "note": {
+                "type": "string",
+                "description": "Only if something was not found or not possible: what, and why",
+            },
+        },
+        "required": ["values"],
+    },
+)
+
 TOOLS = [PYTHON, ASK_USER]
 
 
 def for_agent(
-    leads: bool = False, signs_in: bool = False, learns: bool = False
+    leads: bool = False, signs_in: bool = False, learns: bool = False, fills: bool = False
 ) -> tuple[str, list[Tool]]:
     """The system prompt and the tools of an agent, by what it may do."""
     tools = [DELEGATE, *TOOLS] if leads else list(TOOLS)
@@ -217,6 +239,8 @@ def for_agent(
         tools.append(SIGN_IN)
     if learns:
         tools.append(SAVE_SCRIPT)
+    if fills:
+        tools.append(SAVE_ROW)
     return SYSTEM + TEAM if leads else SYSTEM, tools
 
 

@@ -82,6 +82,14 @@ also under **Settings → This installation**, where you can have old tasks dele
 - **Below each answer** are the files it mentions, which open right there: PDFs, pictures, tables and
   texts. **Save** makes one file of the answer and its sources, as PDF or web page. **Watch** shows
   what the browsers looked like at each step. **Again** repeats the task, as it was or with changes.
+- **A task for every row.** Attach a CSV or Excel file and say what to do for one row, such as "Look up
+  the phone number of this company". Flow does it for all of them, in several browsers at once, and
+  adds the new columns to the table. The agent does the first row and writes a script for the others,
+  so they need no model. Where the script fails, the agent takes over. Each row is saved when it is
+  done, and after a break Flow goes on with those that are left.
+- **Notes on sites.** When a task took many steps on a site, Flow writes down what would have saved
+  some, such as the address of the search. The next task there gets these notes. You can read, change,
+  delete and exchange them under **Settings → Notes on sites**.
 - **Examples of your own.** Save a task with gaps in `[brackets]`, under **Save as an example** in the
   menu of a task or **Add your own** on the start page. Flow asks for the gaps before the start. An
   example can be saved as a file for somebody else.

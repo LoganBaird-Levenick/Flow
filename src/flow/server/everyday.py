@@ -62,6 +62,8 @@ class Everyday:
         old = self._session(request)
         if old.lead or not old.user_messages:
             raise Problem("This can only be done again as a whole.")
+        if old.rows:
+            return JSONResponse(self.server.rows.repeat(old).summary(), 201)
         session = self.server.new_session(again(old))
         session.title = old.title
         self.server.say(session, old.user_messages[0])

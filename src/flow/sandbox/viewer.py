@@ -42,6 +42,15 @@ class Viewer:
         except ValueError:
             return {"kind": "none", "trouble": "The file is too large or damaged."}
 
+    async def table(self, name: str, data: bytes) -> dict[str, Any]:
+        """The rows of a file, to do something for each. See preview.py."""
+        command = [sys.executable, "-P", "-m", "flow.sandbox.preview", Path(name).name, "rows"]
+        answer = await self._run(command, LOOK_S, data=data)
+        try:
+            return json.loads(answer)
+        except ValueError:
+            return {"kind": "none", "trouble": "The file is too large or damaged."}
+
     async def pdf(self, html: bytes) -> bytes:
         """Print a page. It is one of ours, but what is in it was written by a model."""
         identity = self.identity()
@@ -65,12 +74,13 @@ class Viewer:
                 raise BrowserError("The page could not be printed.") from None
 
     async def _run(
-        self, command: list[str], timeout: float, stdin: Any = None, home: Path | None = None
-    ) -> bytes:
+        self, command: list[str], timeout: float, stdin: Any = None, home: Path | None = None,
+        data: bytes | None = None,
+    ) -> bytes:  # fmt: skip
         async with self.room:
             process = await asyncio.create_subprocess_exec(
                 *command,
-                stdin=stdin or asyncio.subprocess.DEVNULL,
+                stdin=stdin or asyncio.subprocess.DEVNULL if data is None else -1,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
                 cwd=home or "/",
@@ -83,7 +93,7 @@ class Viewer:
             )  # fmt: skip
             try:
                 async with asyncio.timeout(timeout):
-                    output, _ = await process.communicate()
+                    output, _ = await process.communicate(data)
                 return output
             except TimeoutError:
                 raise BrowserError("That took too long.") from None

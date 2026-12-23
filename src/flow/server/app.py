@@ -47,8 +47,10 @@ from .personal import Personal, body_of
 from .problems import Problem
 from .push import Push
 from .routines import Routines
+from .rows import Rows
 from .safety import Safety
 from .sandbox import Sandbox, SandboxError
+from .scripts import Learner, Scripts
 from .sessions import Session, SessionStore
 from .steps import Steps
 from .team import Team
@@ -82,7 +84,9 @@ class Server:
         self.push = Push(settings, self.devices)
         self.alerts = Alerts(settings, self.push)
         self.store.listener = self.alerts.watch
+        self.scripts = Scripts(self)
         self.routines = Routines(self, self.alerts)
+        self.rows = Rows(self)
         self.checks = Checks(self)
         self.bench = Bench(self)
         self.daily = Daily(self)
@@ -119,9 +123,13 @@ class Server:
             return None
         return self.connection(session, "fallback")
 
+    def learner(self, session: Session) -> Learner:
+        """What keeps the scripts of a session."""
+        return self.rows if (session.lead or session).rows else self.routines
+
     def steps(self, session: Session) -> Steps:
         return Steps(
-            session, self.sandbox, self.vault, self.routines, self.safety, self.mailbox,
+            session, self.sandbox, self.vault, self.learner(session), self.safety, self.mailbox,
             self.manager,
             self.connection(session, "checks"), limit=20_000,
             pictures=self.settings.results.get("film", True) and session.origin != "check",
@@ -131,7 +139,7 @@ class Server:
         checks = self.settings.results.get("final_check", True) and session.origin != "check"
         return Agent(
             session, self.sandbox, self.connection(session, "helpers" if session.lead else ""),
-            self.fleet, self.team, self.steps(session), self.routines, self.costs,
+            self.fleet, self.team, self.steps(session), self.learner(session), self.costs,
             self.second_model(session), checks, self.settings.max_steps,
             offer=self.settings.results.get("offers", True) and not session.origin,
             notes=self.site_notes.for_task(session),
@@ -524,11 +532,13 @@ class Server:
             clocks = [
                 asyncio.create_task(self.fleet.tidy_forever()),
                 asyncio.create_task(self.routines.keep_time()),
+                asyncio.create_task(self.rows.resume()),
                 asyncio.create_task(self.installation.tidy_forever()),
             ]
             yield
             for clock in clocks:
                 clock.cancel()
+            self.rows.closing = True
             await self.checks.stop()
             await self.bench.stop()
             await self.site_notes.stop()
@@ -579,6 +589,7 @@ class Server:
                 *self.devices.routes(),
                 *self.personal.routes(),
                 *self.automation.routes(),
+                *self.rows.routes(),
                 *self.everyday.routes(),
                 *self.site_notes.routes(),
                 *self.safety.routes(),

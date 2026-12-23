@@ -27,7 +27,7 @@ EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 PUBLIC = (
     "created", "updated", "approve", "browsers", "logins", "login_sites", "sites", "use_sites",
     "spend", "spent", "budget", "cost", "tokens", "origin", "routine", "model", "parent",
-    "outcome", "started", "finished", "plan",
+    "outcome", "started", "finished", "plan", "rows", "rows_done", "row",
 )  # fmt: skip
 SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed", "sources")
 
@@ -67,6 +67,9 @@ class Session:
     model: str = ""  # the id of a model, if not the one in use
     plan: bool = False  # the user wants to see a plan before it starts
     parent: str = ""  # for a helper: the task it belongs to
+    rows: int = 0  # how many a table has, if the task is done for each of them. See rows.py
+    rows_done: int = 0
+    row: int = 0  # for a helper: the row that it does
     outcome: str = ""  # of the last run: done | failed | stopped
     started: float = 0  # the last run
     finished: float = 0
@@ -122,6 +125,10 @@ class Session:
     def stream(self, kind: str, text: str) -> None:
         """Send a piece of text that is still being generated. Not recorded."""
         self._publish({"type": "delta", "kind": kind, "text": text})
+
+    def tell(self, event: dict[str, Any]) -> None:
+        """Send something to everyone who is watching, without recording it."""
+        self._publish(event)
 
     def set_status(self, status: str) -> None:
         self.status = status

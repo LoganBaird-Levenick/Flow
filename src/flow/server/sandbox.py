@@ -220,7 +220,14 @@ class Sandbox:
     async def list_files(self) -> list[dict[str, Any]]:
         return (await self.request("GET", "/files")).json()
 
-    async def put_file(self, path: str, content: AsyncIterator[bytes]) -> dict[str, Any]:
+    async def rows(self, name: str, content: AsyncIterator[bytes] | bytes) -> dict[str, Any]:
+        """The rows of a table in a file: {"columns", "rows", "cut"}."""
+        response = await self.request(
+            "POST", "/rows", params={"name": name}, content=content, timeout=90
+        )
+        return response.json()
+
+    async def put_file(self, path: str, content: AsyncIterator[bytes] | bytes) -> dict[str, Any]:
         response = await self.request("PUT", _file_url(path), content=content, timeout=600)
         return response.json()
 

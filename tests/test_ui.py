@@ -14,6 +14,8 @@ from playwright.async_api import async_playwright, expect
 
 from .test_agent import TOKEN, Script, ask, browsers, code, flow, sandbox, say  # noqa: F401
 from .test_routines import script as save
+from .test_rows import DOUBLE, Clerks
+from .test_rows import save as save_row
 from .test_team import WHERE, Crew, delegate
 from .test_watch import picks  # noqa: F401
 
@@ -770,6 +772,67 @@ async def test_examples_of_your_own(ui, tmp_path):
     await expect(own).to_have_count(0)
     await ui.locator("#starters-tools input").set_input_files(file)
     await expect(own).to_contain_text("What does [word] mean in [language]?")
+
+
+async def test_a_task_for_every_row(ui, tmp_path, monkeypatch):
+    monkeypatch.setattr("flow.server.scripts.OPEN_TAB", "")
+    monkeypatch.setattr("flow.server.scripts.CLOSE_TABS", "")
+    script = "if given['Number'] == '3': raise ValueError('gone')\n" + DOUBLE
+
+    def work(number, row):
+        if number == 1:
+            return [save(script), say("Done.")]
+        return [save_row({"Double": 6}, "The page is gone, so this is a guess."), say("Done.")]
+
+    ui.flow.model = Clerks(work)
+    table = tmp_path / "firms.csv"
+    table.write_text("Company,Number\nAcme,1\nBolt,2\nCog,3\nDent,4\n")
+    await ui.locator("#attach-input").set_input_files(table)
+    await expect(ui.locator("#each")).to_contain_text("4 rows: Company, Number")
+    await ui.get_by_label("Task", exact=True).fill("Double the number")
+    await ui.get_by_role("button", name="Start 4 rows").click()
+
+    rows = ui.locator("#rows tbody tr")
+    await expect(ui.locator("#rows")).to_contain_text("All 4 rows are done")
+    await expect(rows.nth(1)).to_contain_text("4")
+    await expect(rows.nth(2)).to_contain_text("The page is gone")
+    await expect(ui.locator(".log")).to_contain_text("2 of them needed no model")
+    await ui.get_by_role("button", name="The script").click()
+    await expect(ui.get_by_role("dialog")).to_contain_text("raise ValueError('gone')")
+    await ui.keyboard.press("Escape")
+    await rows.nth(2).get_by_role("button", name="More about row 3").click()
+    await ui.get_by_role("menuitem", name="See what the agent did").click()
+    await expect(ui.locator("#side-head")).to_contain_text("Cog")
+    await expect(ui.locator("#watch")).to_be_visible()
+    await ui.get_by_role("link", name="Back").click()
+    await expect(ui.locator("#rows")).to_be_visible()
+    await ui.get_by_role("button", name="Save the table").click()
+    async with ui.expect_download() as download:
+        await ui.get_by_role("menuitem", name="As CSV").click()
+    assert (await download.value).suggested_filename == "firms - done.csv"
+
+    # A task without a table does not show one.
+    ui.flow.model = Script(say("Hello."))
+    await ui.get_by_role("link", name="New task").click()
+    await expect(ui.locator("#each")).to_be_hidden()
+    await ui.get_by_label("Task", exact=True).fill("Say hello")
+    await ui.get_by_role("button", name="Start", exact=True).click()
+    await expect(ui.locator("#watch")).to_be_visible()
+    await expect(ui.locator("#tab-rows")).to_be_hidden()
+
+
+async def test_notes_on_sites(ui):
+    await ui.goto(ui.url.split("#")[0] + "#/settings/sites")
+    await ui.get_by_role("button", name="Write one").click()
+    dialog = ui.get_by_role("dialog")
+    await dialog.get_by_label("Site").fill("shop.example")
+    await dialog.get_by_label("What an agent should know").fill(
+        "The search needs the article number."
+    )
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(ui.locator("#page-settings")).to_contain_text("shop.example")
+    notes = (await ui.flow.http.get("/api/notes")).json()
+    assert "article number" in json.dumps(notes)
 
 
 async def test_looking_into_files(ui):

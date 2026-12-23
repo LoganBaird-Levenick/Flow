@@ -1,16 +1,17 @@
 // The start page: say what to do, in how many browsers, and go.
 import { approvalPicker, loginsPicker, NOTIFY, sitesPicker } from "./choices.js";
-import { field, picker, popover, select } from "./controls.js";
+import { field, picker, popover, select, toggle } from "./controls.js";
 import { $, api, attempt, autosize, button, dropZone, h, icon, recall, remember, toast } from "./dom.js";
 import { editExample, GAP, ownExample, readExamples } from "./examples.js";
 import { scheduleFields, scheduleWords, zone } from "./schedule.js";
+import { isTable } from "./rows.js";
 import { card, reconcile, refreshPhotos } from "./tasks.js";
 
 const IDEAS = [
   { icon: "tag", title: "Watch a price", text: "Watch the price of [link to a product]. Tell me when it costs less than [amount].", repeat: { time: "08:00" } },
   { icon: "house", title: "Collect new listings", text: "Look on [link to your search] for new flats that fit: [what matters to you]. Give me title, price, size and link of each.", repeat: { time: "07:30" } },
   { icon: "scale", title: "Compare offers", text: "Compare [product or service] at [four shops or providers]. Put price, delivery and conditions in a table, and say which one you would take.", browsers: 4 },
-  { icon: "table-2", title: "Fill in a spreadsheet", text: "The attached file has a list of [companies]. Look up the [website, address and phone number] of each and save everything as a new Excel file.", browsers: 4, files: true },
+  { icon: "table-2", title: "Fill in a spreadsheet", text: "Look up the [website, address and phone number] of this [company].", browsers: 4, files: true },
   { icon: "receipt", title: "Download invoices", text: "Sign in to [site] and download the invoice of last month. Save it as a PDF, named after the date and the amount.", logins: true, repeat: { time: "09:00", day: 2 } },
   { icon: "newspaper", title: "A morning briefing", text: "Read the front pages of [three news sites] and sum up the five most important stories, with links.", browsers: 3, repeat: { time: "07:00" } },
   { icon: "scan-search", title: "Check my website", text: "Check the website [your address] with check_site(): broken links and pictures, errors, slow pages, and what does not work on a phone. Then read the pages for typos and unclear texts, add what you find to the report, and list the most important points. Report the problems, so that I hear about new ones.", repeat: { time: "06:00", days: [0] } },
@@ -36,6 +37,9 @@ let notify = "changes";
 let fit = () => {};
 let model, logins, approve, sites, again, plan;
 let own = []; // examples that the user has saved
+let table = null; // the attached one, if there is just one: { columns, count }
+let each = true; // whether to do the task for each of its rows
+let wantedColumns = "";
 
 const keepChoices = () => remember(LAST, { browsers: wanted, logins: logins.all, approve: approve.value, plan: plan.on });
 
@@ -49,7 +53,8 @@ function showFleet() {
   }
   $("panes").children[chosen - 1].firstChild.checked = true;
   $("fleet-count").textContent = chosen === 1 ? "1 browser" : `${chosen} browsers`;
-  $("fleet-hint").textContent = chosen === 1 ? "works step by step. Add more for tasks with several parts." : `split the task and work on up to ${chosen} parts at the same time.`;
+  if (table && each) $("fleet-hint").textContent = chosen === 1 ? "does one row after the other. Add more to do several at once." : `do up to ${chosen} rows at the same time.`;
+  else $("fleet-hint").textContent = chosen === 1 ? "works step by step. Add more for tasks with several parts." : `split the task and work on up to ${chosen} parts at the same time.`;
 }
 
 // -- again and again ----------------------------------------------------------------------
@@ -59,8 +64,16 @@ function setRepeat(schedule) {
   again.lastChild.textContent = repeat ? scheduleWords(repeat) : "Once";
   again.classList.toggle("on", Boolean(repeat));
   again.setAttribute("aria-label", `Repeat: ${again.lastChild.textContent}`);
-  plan.hidden = Boolean(repeat); // a routine starts when nobody is there
-  $("start").firstChild.textContent = settings.models.length ? (repeat ? "Start routine" : "Start") : "Set up a model";
+  settle();
+}
+
+/** Some choices exclude others. */
+function settle() {
+  const rows = Boolean(table && each);
+  showFleet();
+  again.hidden = rows;
+  plan.hidden = rows || Boolean(repeat); // a routine starts when nobody is there
+  $("start").firstChild.textContent = !settings.models.length ? "Set up a model" : rows ? `Start ${table.count} rows` : repeat ? "Start routine" : "Start";
 }
 
 function repeatChip() {
@@ -94,6 +107,35 @@ function showAttached() {
   $("attached").hidden = !files.length;
   $("attached").replaceChildren(...files.map((file) => h("li", {}, icon("file"), file.name,
     button("x", `Remove ${file.name}`, { bare: true, onclick: () => { files = files.filter((f) => f !== file); showAttached(); } }))));
+  lookInside();
+}
+
+/** If one table is attached, offer to do the task for each of its rows. */
+const lookInside = attempt(async () => {
+  const only = files.length === 1 && isTable(files[0].name) ? files[0] : null;
+  if (only && only === table?.of) return;
+  table = null;
+  showEach();
+  if (!only || only.size > 30 * 1024 * 1024) return;
+  const found = await api("POST", `rows/look?name=${encodeURIComponent(only.name)}`, only);
+  if (files[0] !== only || files.length !== 1 || found.count < 2) return;
+  table = { ...found, of: only };
+  each = true;
+  setRepeat(null);
+  showEach();
+});
+
+function showEach() {
+  $("each").hidden = !table;
+  if (table) {
+    const columns = h("input", { value: wantedColumns, placeholder: "Website, Phone", oninput: () => { wantedColumns = columns.value; } });
+    const more = field("Columns to fill in", columns, "Leave this empty and Flow chooses them.");
+    const turn = toggle("Do this for each row", each, (on) => { each = on; more.hidden = !on; settle(); },
+      `${table.count.toLocaleString()} rows${table.cut ? ", the first of a longer table" : ""}: ${table.columns.slice(0, 6).join(", ")}${table.columns.length > 6 ? "…" : ""}`);
+    more.hidden = !each;
+    $("each").replaceChildren(turn, more);
+  }
+  settle();
 }
 
 function attach(list) {
@@ -103,7 +145,7 @@ function attach(list) {
 
 /** Put the files into the workspace, without replacing others of the same name. */
 async function upload() {
-  if (!files.length) return "";
+  if (!files.length) return { names: [] };
   const taken = new Set((await api("GET", "files")).map((file) => file.path));
   const folder = apart && !logins.value ? "without-logins/" : "";
   const names = [];
@@ -115,7 +157,7 @@ async function upload() {
     await api("PUT", `files/${folder}${encodeURIComponent(name)}`, file);
     names.push(name);
   }
-  return `\n\nAttached files, in the working directory: ${names.join(", ")}`;
+  return { names, folder };
 }
 
 // -- the form -----------------------------------------------------------------------------
@@ -137,10 +179,15 @@ const start = attempt(async () => {
   if ([...IDEAS, ...own].some((idea) => (idea.text.match(GAP) || []).some((gap) => text.includes(gap))) && nextGap()) return toast(new Error("Fill in the part in brackets first."));
   $("start").disabled = true;
   try {
-    const task = text + await upload();
+    const { names, folder } = await upload();
+    const rows = table && each;
+    const task = names.length && !rows ? `${text}\n\nAttached files, in the working directory: ${names.join(", ")}` : text;
     const choices = { browsers: Math.min(wanted, maximum), ...logins.choices, ...approve.choices, ...sites.choices, model: model.value };
     let next;
-    if (repeat) {
+    if (rows) {
+      const session = await api("POST", "rows", { ...choices, text, file: folder + names[0], columns: wantedColumns });
+      next = `#/task/${session.id}`;
+    } else if (repeat) {
       const routine = await api("POST", "routines", { ...choices, model: "", task, schedule: repeat, zone: zone(), notify });
       next = `#/routines/${routine.id}`;
     } else {
@@ -150,6 +197,7 @@ const start = attempt(async () => {
     }
     $("task").value = "";
     files = [];
+    wantedColumns = "";
     sites.choices = {};
     approve.limit = "";
     setRepeat(null);
@@ -170,7 +218,7 @@ function use(idea) {
   fit();
   $("page-home").scrollTo({ top: 0, behavior: "smooth" });
   if (!nextGap()) $("task").focus();
-  if (idea.files) toast("Attach your file with the paper clip.", "paperclip");
+  if (idea.files && !files.length) toast("Attach your table with the paper clip. Flow does this for each row.", "paperclip");
 }
 
 const showIdeas = attempt(async () => {
@@ -200,11 +248,11 @@ export function homeKnows({ models, active, sandbox }) {
   maximum = sandbox?.max_browsers || 1;
   apart = Boolean(sandbox?.own_folder);
   showFleet();
-  const settle = () => { model.value = settings.active; location.hash = "#/settings/models"; };
+  const setUp = () => { model.value = settings.active; location.hash = "#/settings/models"; };
   model.setOptions([
     ...models.map((one) => ({ value: one.id, icon: one.provider === "ollama" || /host\.docker|\/\/ollama/.test(one.base_url) ? "cpu" : "cloud", label: one.label, hint: one.check ? `Passed ${one.check.passed} of ${one.check.total} test tasks` : null })),
     ...(models.length ? [{ line: true }] : []),
-    { value: "+", icon: "plus", label: models.length ? "Add a model" : "Choose a model", run: settle },
+    { value: "+", icon: "plus", label: models.length ? "Add a model" : "Choose a model", run: setUp },
   ], active || "+");
   setRepeat(repeat);
   $("no-model").hidden = models.length > 0;

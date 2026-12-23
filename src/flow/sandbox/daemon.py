@@ -39,6 +39,7 @@ log = logging.getLogger("flow.sandbox")
 
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_LISTED = 2_000
+TABLE_SIZE = 30 * 1024 * 1024  # of one to work through, row by row
 PASSKEYS_S = 60  # they stay in the user's window for as long as it is open, and a little longer
 PICKING_S = 180  # for the user to click what they want to watch
 # In lists of files, the folder of tasks without logins looks like one inside the other folder.
@@ -93,6 +94,7 @@ class Api:
                 Route("/kernels/{name}", self.remove, methods=["DELETE"]),
                 Route("/files", self.list_files),
                 Route("/preview/{path:path}", self.preview),
+                Route("/rows", self.rows, methods=["POST"]),
                 Route("/pdf", self.pdf, methods=["POST"]),
                 Route("/files/{path:path}", self.get_file, methods=["GET"]),
                 Route("/files/{path:path}", self.put_file, methods=["PUT"]),
@@ -411,6 +413,14 @@ class Api:
             raise HTTPException(404, "There is no such file.")
         first = request.query_params.get("first", "0")
         return JSONResponse(await self.viewer.look(path, int(first) if first.isdecimal() else 0))
+
+    async def rows(self, request: Request) -> JSONResponse:
+        data = b""
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > TABLE_SIZE:
+                raise HTTPException(413, "This file is too large for a table.")
+        return JSONResponse(await self.viewer.table(request.query_params.get("name", ""), data))
 
     async def pdf(self, request: Request) -> Response:
         self.viewer.sandboxed = bool(getattr(self.browsers, "sandboxed", False))

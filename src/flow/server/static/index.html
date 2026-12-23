@@ -52,6 +52,7 @@
         <form class="ask" id="ask">
           <textarea id="task" rows="3" aria-label="Task" placeholder="Look something up, compare, collect, fill in, keep an eye on…"></textarea>
           <ul class="attached" id="attached" aria-label="Attached files" hidden></ul>
+          <div class="each" id="each" hidden></div>
           <div class="options" id="options">
             <button type="button" class="bare" id="attach" title="Attach files" aria-label="Attach files"><i data-icon="paperclip"></i></button>
             <input type="file" id="attach-input" multiple hidden>
@@ -129,10 +130,12 @@
           <div class="states" id="task-state"></div>
           <div class="controls" id="task-controls"></div>
           <div class="tabs" role="tablist" aria-label="Views">
+            <button type="button" role="tab" id="tab-rows" aria-controls="rows" aria-selected="false" tabindex="-1" hidden><i data-icon="table-2"></i>Table</button>
             <button type="button" role="tab" id="tab-watch" aria-controls="watch" aria-selected="true"><i data-icon="monitor"></i>Live</button>
             <button type="button" role="tab" id="tab-repl" aria-controls="repl" aria-selected="false" tabindex="-1"><i data-icon="terminal"></i>Python</button>
           </div>
         </header>
+        <div class="rows" id="rows" role="tabpanel" aria-labelledby="tab-rows" hidden></div>
         <div class="desk" id="watch" role="tabpanel" aria-labelledby="tab-watch"><div class="windows" id="windows"></div></div>
         <div class="repl" id="repl" role="tabpanel" aria-labelledby="tab-repl" hidden>
           <div class="slot" id="cells-slot"></div>

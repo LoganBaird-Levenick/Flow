@@ -14,12 +14,12 @@ import calendar
 import contextlib
 import json
 import logging
-import re
 import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -29,8 +29,8 @@ from .choices import choices_of, chosen
 from .history import KEYS, NAMES, History
 from .problems import Problem
 from .sandbox import CellResult, SandboxError
+from .scripts import MAX_ATTEMPTS, problem, trouble_in
 from .sessions import Session
-from .steps import Steps
 
 if TYPE_CHECKING:
     from .app import Server
@@ -40,12 +40,7 @@ log = logging.getLogger("flow.routines")
 KEEP_RUNS = 30
 KEEP_SCRIPTS = 12
 GIVEN_SIZE = 200_000  # characters of what a run can be started with
-MAX_ATTEMPTS = 3  # at writing a script, before the agent just does the task each time
-SCRIPT_TIME_S = 600
 TRIAL_TIME_S = 180  # while the user looks on
-# The user's own browser may be the one that is used. It should look the same afterwards.
-OPEN_TAB = 'before_ = list(context.pages)\ngoto("about:blank", new_tab=True)'
-CLOSE_TABS = "for tab_ in list(context.pages):\n    if tab_ not in before_: tab_.close()"
 NOTIFY = ("changes", "always", "failures", "daily")
 
 
@@ -539,17 +534,20 @@ class Routines:
         trouble = "It was stopped."
         try:
             async with self.server.fleet.use(session, photo=False):
-                result = await self._run_script(session, routine)
+                run = partial(
+                    self.server.scripts.run, session, routine.script, routine.given, routine.value
+                )
+                result = await run()
                 trouble = problem(result, routine.value)
                 if trouble and routine.sign_in and session.logins:
                     for site in routine.sign_in:  # most likely it has been signed out
                         await self.server.steps(session).sign_in(f"again_{site}", site, "")
-                    result = await self._run_script(session, routine)
+                    result = await run()
                     trouble = problem(result, routine.value)
                 with contextlib.suppress(SandboxError):
                     session.save_photo(await self.server.sandbox.screenshot(session.browser))
                     if not trouble:  # the agent may want to see where it got stuck
-                        await self.server.steps(session).execute(CLOSE_TABS, observe=False)
+                        await self.server.scripts.close_tabs(session)
         except asyncio.CancelledError:
             session.emit("notice", level="info", text="Stopped.")
             session.end("stopped")
@@ -569,26 +567,6 @@ class Routines:
         session.end("done")
         return ""
 
-    async def _run_script(self, session: Session, routine: Routine) -> CellResult:
-        script = routine.script
-        with contextlib.suppress(SandboxError):  # as in a REPL that has just been started
-            await self.server.sandbox.remove_kernel(session.id)
-        steps: Steps = self.server.steps(session)
-        await steps.execute(_prepare(routine.given, routine.value), observe=False)
-        for _ in range(4):
-            id = f"script_{len(session.events)}"
-            session.emit("code", id=id, code=script, by="routine")
-            result = await steps.execute(
-                script, timeout=SCRIPT_TIME_S, observe=False, guard="words", step=id
-            )  # fmt: skip
-            steps.show_result(id, result)
-            await steps.settle_held(result, look=False)
-            # If it was not allowed to open a page, it has stopped there. Now it may be.
-            visits = [item["url"] for item in result.held if item["kind"] == "visit"]
-            if result.status == "ok" or not any(map(steps.may_open, visits)):
-                break
-        return result
-
     # -- learning -------------------------------------------------------------------------
 
     async def save_script(self, session: Session, script: str) -> tuple[bool, str]:
@@ -596,12 +574,12 @@ class Routines:
         routine = self.store.routines.get(session.routine)
         if routine is None:
             return False, "This is not a routine."
-        result = CellResult()
-        if _uses_ids(script):
-            trouble = "It uses element ids, which are different every time. Use locators."
-        else:
-            result = await self._try(session, script, routine)
-            trouble = "" if result.held and result.status == "ok" else problem(result, None)
+        result, trouble = CellResult(), trouble_in(script, None)
+        if not trouble:
+            result = await self.server.scripts.try_out(
+                session, script, routine.given, routine.value
+            )
+            trouble = trouble_in(script, result)
         if trouble:
             routine.attempts += 1
             self.store.save(routine)
@@ -624,6 +602,9 @@ class Routines:
             "Now give the user the result, in the way they asked for it."
         )
 
+    def save_row(self, session: Session, values: Any, note: str) -> tuple[bool, str]:
+        return False, "This is not a table."
+
     async def try_out(self, routine: Routine, script: str) -> dict[str, Any]:
         """Run a script that the user has changed, without keeping it or what it finds."""
         session = self.server.store.create(
@@ -632,7 +613,9 @@ class Routines:
         )  # fmt: skip
         try:
             async with self.server.fleet.use(session, wait=False, photo=False):
-                result = await self._try(session, script, routine, TRIAL_TIME_S)
+                result = await self.server.scripts.try_out(
+                    session, script, routine.given, routine.value, TRIAL_TIME_S
+                )
         except SandboxError as error:
             raise RoutineError(str(error)) from None
         finally:
@@ -645,24 +628,6 @@ class Routines:
             "value": report["value"], "alert": report["alert"],
             "changes": changes(routine.value, report["value"])[:50] if result.reports else [],
         }  # fmt: skip
-
-    async def _try(
-        self, session: Session, script: str, routine: Routine, timeout: float = SCRIPT_TIME_S
-    ) -> CellResult:
-        sandbox, name = self.server.sandbox, f"{session.id}-trial"
-        where = {"browser": session.browser, "observe": False}
-        try:
-            await sandbox.execute(name, _prepare(routine.given, routine.value), **where)
-            rules = self.server.steps(session).rules("words")
-            result = await sandbox.execute(name, script, timeout=timeout, guard=rules, **where)
-            for item in result.held:  # a trial does not buy anything
-                if item["id"]:
-                    await sandbox.decide(session.browser, item["id"], False)
-            await sandbox.execute(name, CLOSE_TABS, **where)
-            return result
-        finally:
-            with contextlib.suppress(SandboxError):
-                await sandbox.remove_kernel(name)
 
     def note_allowed(self, session: Session, what: str) -> None:
         """The user said yes for the whole task. For a routine, that means every run."""
@@ -759,26 +724,3 @@ class Routines:
                 "needs_you": bool(session and session.summary()["pending"]),
             })  # fmt: skip
         return result
-
-
-def _prepare(given: Any, last: Any) -> str:
-    """What runs before a script: an empty tab, what the run was started with, the last result."""
-    data = json.dumps([given, last])
-    return f"import json as json_\ngiven, last = json_.loads({data!r})\n{OPEN_TAB}"
-
-
-def _uses_ids(script: str) -> bool:
-    pattern = r"(?<![\w.])(click|fill|select|hover|upload|el)\(\s*\[?\d+"
-    return re.search(pattern, script) is not None
-
-
-def problem(result: CellResult, before: Any) -> str:
-    """Why the result of a script cannot be trusted, or nothing."""
-    if result.status != "ok":
-        return f"It ended with an error:\n{result.output[-3000:].strip() or result.status}"
-    if not result.reports:
-        return "It did not call report(value)."
-    value = result.reports[-1]["value"]
-    if value in (None, "", [], {}) and before not in (None, "", [], {}):
-        return "It found nothing, although there was something the last time."
-    return ""

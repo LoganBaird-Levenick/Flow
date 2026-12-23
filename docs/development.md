@@ -29,6 +29,8 @@ src/flow/
     plan.py        what the agent wants to do, for the user to agree to before the start
     film.py        pictures of each step; page.py: a result as one file; examples.py: tasks to start from
     everyday.py    the API for these, and for looking into files
+    rows.py        one task for every row of a table; scripts.py: runs and tries scripts, also of routines
+    notes.py       what works on which site
     personal.py, automation.py   the API for logins and settings, and for routines and alerts
     prompts.py     everything the model is told
     sessions.py    conversations and how they are stored
@@ -43,6 +45,7 @@ src/flow/
       windows.js     live pictures of browsers; watch.js: click a part of a page to watch it
       chart.js       values over time; script.js: the editor for scripts of routines
       answer.js      what can be done with an answer; film.js, viewer.js: watch a task, look into files
+      rows.js        the table that Flow works through; notes.js: notes on sites
       sw.js          shows alerts when Flow is not open
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket

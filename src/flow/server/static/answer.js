@@ -29,7 +29,7 @@ async function filesIn(text) {
 }
 
 /** A row below the last answer. `first` is what the user asked for at the beginning. */
-export function answerTools({ id, text, first, acted }) {
+export function answerTools({ id, text, first, acted, rows }) {
   const files = h("div", { className: "answer-files", hidden: true });
   filesIn(text).then((found) => {
     files.hidden = !found.length;
@@ -43,7 +43,7 @@ export function answerTools({ id, text, first, acted }) {
     ]),
     acted ? button("film", "Watch", { className: "quiet", title: "See what happened, step by step", onclick: () => playFilm(id) }) : null,
     actions(button("rotate-ccw", "Again", { className: "quiet" }), () => [
-      { icon: "play", label: "Just like this", hint: "The same task and the same choices", run: () => startAgain(id) },
-      { icon: "pencil", label: "With changes", hint: "You can edit it before the start", run: () => changeAndStart(id, first) },
+      { icon: "play", label: "Just like this", hint: rows ? "The same task for the same table" : "The same task and the same choices", run: () => startAgain(id) },
+      rows ? null : { icon: "pencil", label: "With changes", hint: "You can edit it before the start", run: () => changeAndStart(id, first) },
     ])));
 }

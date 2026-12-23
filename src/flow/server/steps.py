@@ -27,7 +27,7 @@ from .sessions import Session
 from .vault import Entry, Vault, VaultError, host_of, under
 
 if TYPE_CHECKING:
-    from .routines import Routines
+    from .scripts import Learner
 
 OUTCOMES = {
     "signed_in": "You are signed in to {site} as {user}.",
@@ -67,7 +67,7 @@ def _failed(reason: str) -> dict[str, Any]:
 
 class Steps:
     def __init__(
-        self, session: Session, sandbox: Sandbox, vault: Vault, routines: Routines,
+        self, session: Session, sandbox: Sandbox, vault: Vault, learner: Learner,
         safety: Safety, mailbox: Mailbox, manager: Manager,
         connect: Callable[[], Awaitable[ChatModel]], limit: int, pictures: bool = False,
     ) -> None:  # fmt: skip
@@ -75,7 +75,7 @@ class Steps:
         self.session = session
         self.sandbox = sandbox
         self.vault = vault
-        self.routines = routines
+        self.learner = learner
         self.safety = safety
         self.mailbox = mailbox
         self.manager = manager
@@ -262,7 +262,7 @@ class Steps:
     def _remember(self, item: dict[str, Any], scope: str) -> None:
         what = self.safety.allow(self.session, item, scope)
         if scope == "task":
-            self.routines.note_allowed(self.session, what)
+            self.learner.note_allowed(self.session, what)
 
     async def _let_go(self, item: dict[str, Any], by: str) -> str:
         """Carry it out without a question, because of an earlier yes or after a second look."""
@@ -408,7 +408,7 @@ class Steps:
         self.session.emit("signed_in", id=id, status=result["status"], detail=result["detail"])
         ok = result["status"] in ("signed_in", "already")
         if ok:
-            self.routines.note_sign_in(self.session, site)
+            self.learner.note_sign_in(self.session, site)
         text = OUTCOMES.get(result["status"], OUTCOMES["failed"]).format(
             site=site, user=username or "the user", url=result["url"], detail=result["detail"]
         )

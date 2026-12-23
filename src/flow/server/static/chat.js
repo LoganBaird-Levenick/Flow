@@ -204,6 +204,14 @@ export class Conversation {
     this.add(h("div", { className: "notice info" }, icon("notebook-pen"), h("span", {}, `Wrote down what works on ${site}. `, h("a", { href: "#/settings/sites" }, "Look at it"))));
   }
 
+  /** The task is done for every row of a table. See rows.js. */
+  on_rows({ file, count }) {
+    this.rows = true;
+    this.add(h("div", { className: "notice info" }, icon("table-2"), h("span", {}, `Does this for each of the ${count} rows in ${file}.`)));
+  }
+
+  on_row(event) { this.rowChanged?.(event); }
+
   /** Doing this again and again might be useful. */
   on_offer({ every }) {
     this.steps.get("offer")?.node.remove();
@@ -228,7 +236,7 @@ export class Conversation {
     this.settle();
     const more = attempt(async () => {
       await api("PATCH", `sessions/${this.id}`, { budget: limit * 2 });
-      await this.post("message", { text: "Go on." });
+      await (this.rows ? this.post("rows/continue") : this.post("message", { text: "Go on." }));
     });
     const row = kind === "task" ? h("div", { className: "row" }, h("button", { className: "primary", onclick: more }, `Go on, up to ${dollars(limit * 2)}`)) : null;
     const node = h("div", { className: "card" }, heading("gauge", "The limit is reached"), h("p", {}, text), row);
@@ -242,7 +250,7 @@ export class Conversation {
     if (text) this.add(citing(markdown(text), this.sources, (name) => `/api/sessions/${this.id}/images/${name}`, final));
     if (final && text && this.whole) {
       this.tools?.remove();
-      this.tools = answerTools({ id: this.id, text, first: this.first, acted: this.acted });
+      this.tools = answerTools({ id: this.id, text, first: this.first, acted: this.acted, rows: this.rows });
       this.add(this.tools);
     }
     if (usage?.input && usage.context) {

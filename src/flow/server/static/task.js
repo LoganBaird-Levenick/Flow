@@ -8,6 +8,7 @@ import { editExample } from "./examples.js";
 import { playFilm } from "./film.js";
 import { examplesChanged } from "./home.js";
 import { makeRoutine } from "./routines.js";
+import { RowsView } from "./rows.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { watchButton } from "./watch.js";
 import { LiveView, columns } from "./windows.js";
@@ -27,6 +28,7 @@ function costTag({ tokens, cost }) {
 
 let page = null;
 let approve = null;
+let choose = () => {}; // shows one of the views
 
 export function showTask(id, focus) {
   if (page?.id !== id) {
@@ -88,7 +90,12 @@ class TaskPage {
     $("windows").replaceChildren();
     for (const slot of ["task-title", "task-state", "task-controls", "side-head", "asks"]) { $(slot).replaceChildren(); $(slot).key = null; }
     this.lead = new Conversation(id, (team) => { if (team) this.team = team; this.render(); });
+    this.lead.rowChanged = (event) => this.rows?.put(event);
     this.attach(this.lead);
+    $("tab-rows").hidden = true;
+    $("tab-repl").hidden = false;
+    $("rows").replaceChildren();
+    if ($("tab-rows").ariaSelected === "true") choose($("tab-watch"));
     this.watcher = new ResizeObserver(() => this.arrange());
     this.watcher.observe($("windows"));
     api("GET", `sessions/${id}`).catch(() => { if (page === this) location.hash = "#/tasks"; });
@@ -113,7 +120,20 @@ class TaskPage {
     this.wanted = id;
     $("message").value = this.drafts.get(id) || "";
     this.pausing = false;
+    if (this.rows) choose($(id ? "tab-watch" : "tab-rows"));
     this.render();
+  }
+
+  /** A task for every row has its table instead of the notebook. */
+  showRows(task) {
+    if (!this.rows) {
+      this.rows = new RowsView(this.id);
+      $("rows").replaceChildren(this.rows.root);
+      $("tab-rows").hidden = false;
+      $("tab-repl").hidden = true;
+      choose($(this.wanted ? "tab-watch" : "tab-rows"));
+    }
+    this.rows.update(task);
   }
 
   /** The session whose conversation is shown. */
@@ -138,6 +158,7 @@ class TaskPage {
     if (!this.team || this.closed) return;
     const { task, helpers } = this.team, shown = this.shown;
     if (shown.status !== "running") this.pausing = false;
+    if (task.rows) this.showRows(task);
 
     // The conversation
     const helper = shown === task ? "" : shown.id;
@@ -166,7 +187,7 @@ class TaskPage {
         $("windows").insertBefore(tile.root, next ? next.root : null);
       }
       tile.update({
-        session, number: place + 1, title: session === task ? "Main agent" : session.title, large: view === large, alone,
+        session, number: task.rows ? session.row : place + 1, title: session === task ? "Main agent" : session.title, large: view === large, alone,
         note: { queued: "All browsers are in use. This starts as soon as one is free.", running: "The browser opens in a moment.", waiting: session.pending?.kind === "plan" ? "The browser opens when you agree to the plan." : "" }[session.status] || "This browser is closed. Your next message opens it again.",
       });
       if (!view.browser) tile.picture.classList.toggle("over", session.status === "idle");
@@ -232,9 +253,9 @@ class TaskPage {
       ];
     });
 
-    const place = helpers.indexOf(shown) + 1;
-    keep($("side-head"), [shown.id, shown.title, task.routine], () => (place
-      ? [h("a", { className: "button bare", href: `#/task/${task.id}`, "aria-label": "Back", title: "Back" }, icon("arrow-left")), h("span", { className: "number" }, place), h("h2", {}, shown.title)]
+    const place = task.rows ? shown.row : helpers.indexOf(shown) + 1;
+    keep($("side-head"), [shown.id, shown.title, task.routine], () => (shown !== task
+      ? [h("a", { className: "button bare", href: `#/task/${task.id}`, "aria-label": "Back", title: "Back" }, icon("arrow-left")), place ? h("span", { className: "number" }, place) : null, h("h2", {}, shown.title)]
       : [h("h2", {}, "Conversation"), task.routine ? h("a", { className: "button quiet end", href: `#/routines/${task.routine}` }, icon("repeat"), "Routine") : null]));
 
     // Helpers that wait for the user, so that nobody has to look for them.
@@ -249,10 +270,10 @@ class TaskPage {
     return actions(button("ellipsis", "More", { bare: true }), () => [
       acted || this.team.helpers.length ? { icon: "film", label: "Watch what happened", run: () => playFilm(task.id, task.title) } : null,
       idle && first ? { icon: "rotate-ccw", label: "Do it again", run: () => startAgain(task.id) } : null,
-      idle && first ? { icon: "play", label: "Do it again with changes", run: () => changeAndStart(task.id, first) } : null,
+      idle && first && !task.rows ? { icon: "play", label: "Do it again with changes", run: () => changeAndStart(task.id, first) } : null,
       idle && task.outcome === "done" ? { icon: "file-text", label: "Save the result as a PDF", run: () => saveAs(task.id, "pdf") } : null,
       first ? { icon: "bookmark", label: "Save as an example", run: () => editExample({ title: task.title.slice(0, 80), text: first, browsers: task.browsers, logins: task.logins }, examplesChanged) } : null,
-      idle && task.outcome === "done" && !task.routine ? { icon: "repeat", label: "Make this a routine", run: () => makeRoutine(task) } : null,
+      idle && task.outcome === "done" && !task.routine && !task.rows ? { icon: "repeat", label: "Make this a routine", run: () => makeRoutine(task) } : null,
       { icon: "pencil", label: "Rename", run: () => dialog("Rename task", (close) => {
         const title = h("input", { value: task.title, required: true, maxLength: 120 });
         return h("form", { className: "fields", onsubmit: attempt(async (event) => {
@@ -285,8 +306,8 @@ class TaskPage {
 }
 
 export function initTask() {
-  const tabs = [$("tab-watch"), $("tab-repl")];
-  const choose = (tab) => {
+  const tabs = [$("tab-rows"), $("tab-watch"), $("tab-repl")];
+  choose = (tab) => {
     for (const one of tabs) {
       one.setAttribute("aria-selected", one === tab);
       one.tabIndex = one === tab ? 0 : -1;
@@ -297,7 +318,7 @@ export function initTask() {
     tab.addEventListener("click", () => choose(tab));
     tab.addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-      const other = tabs[1 - tabs.indexOf(tab)];
+      const other = tabs.find((one) => one !== tab && !one.hidden);
       choose(other);
       other.focus();
     });

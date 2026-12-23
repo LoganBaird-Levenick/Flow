@@ -120,7 +120,7 @@ export function reconcile(container, items, key, make) {
 
 export function card(task, old) {
   const said = task.status === "idle" ? task.answer || task.trouble : task.pending?.question;
-  const doing = task.parts_done < task.parts ? `${task.parts_done} of ${task.parts} parts done` : String(describe(task.step));
+  const doing = task.rows ? `${task.rows_done} of ${task.rows} rows done` : task.parts_done < task.parts ? `${task.parts_done} of ${task.parts} parts done` : String(describe(task.step));
   const line = plain(said) || (task.status === "idle" ? "" : doing);
   return h("a", { className: "task-card", href: `#/task/${task.id}` },
     mosaic(task, old?.querySelector(".mosaic")),

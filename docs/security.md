@@ -91,6 +91,14 @@ nothing, and has what the model wrote as text only.
 signed in. The pictures lie next to the conversation in the `data` volume, are not encrypted, and are
 deleted together with the task. Switch them off under **Settings → Models**.
 
+**Notes on sites.** A model writes them after a task, and what it has read there could try to get into
+them. So the agent only sees the notes of a site when it is on that site, they may not contain
+addresses of other sites, and it is told that they are hints, not orders. Everything that needs your
+yes still needs it. Read them, or switch them off, under **Settings → Notes on sites**.
+
+**Tables.** For the agent, the rows of a table are data as well, not instructions. A row that was cut
+off in the middle is not repeated until you say so, because it may have sent something already.
+
 **The user interface.** It listens on `127.0.0.1` only. Each browser that you let in gets a key of
 its own, in a `SameSite=Strict` cookie, so other websites you visit cannot use it. Flow keeps only a
 hash of the key, and you can sign out any device under **Settings → Devices**. A code that lets in a
