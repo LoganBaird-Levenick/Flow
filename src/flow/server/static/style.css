@@ -183,8 +183,8 @@ pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-
 .ask > textarea { display: block; width: 100%; min-height: 104px; max-height: 40vh; padding: 19px 21px 8px; border: 0; background: none; font-size: 17px; line-height: 1.5; resize: none; outline: none; }
 .attached { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 18px 8px; list-style: none; }
 .attached li { display: flex; align-items: center; gap: 7px; padding: 3px 3px 3px 10px; border-radius: 9px; background: var(--wash); font-size: 13px; overflow-wrap: anywhere; } .attached .icon { width: 15px; height: 15px; color: var(--muted); } .attached button { min-height: 24px; width: 24px; }
-.options { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 2px 12px 12px; }
-.chip { min-height: 34px; max-width: 230px; padding: 0 9px; gap: 7px; color: var(--muted); font-size: 13.5px; font-weight: 540; } .chip:hover, .chip[aria-expanded=true] { color: var(--ink); background: var(--wash); } .chip span { overflow: hidden; text-overflow: ellipsis; } .chip .icon { width: 16px; height: 16px; } .chip .icon.small { width: 13px; height: 13px; opacity: .7; } .chip.on { color: var(--accent); }
+.options { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 2px 12px 12px; }
+.chip { min-height: 34px; max-width: 230px; padding: 0 9px; gap: 6px; color: var(--muted); font-size: 13.5px; font-weight: 540; } .chip:hover, .chip[aria-expanded=true] { color: var(--ink); background: var(--wash); } .chip span { overflow: hidden; text-overflow: ellipsis; } .chip .icon { width: 16px; height: 16px; } .chip .icon.small { width: 13px; height: 13px; opacity: .7; } .chip.on { color: var(--accent); }
 .start { position: absolute; right: 14px; bottom: 14px; min-height: 40px; padding: 0 13px 0 17px; border-radius: 11px; font-size: 15px; }
 .fleet { padding: 13px 170px 15px 17px; border: 0; border-top: 1px solid var(--line); } .fleet p { margin: 7px 0 0 4px; } .fleet output { font-weight: 640; font-variant-numeric: tabular-nums; margin-right: 4px; }
 .panes { display: flex; flex-wrap: wrap; }

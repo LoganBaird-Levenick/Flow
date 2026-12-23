@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as connect_websocket
 from websockets.exceptions import WebSocketException
+
+log = logging.getLogger("flow.devtools")
 
 # What can go wrong when talking to a Chrome that may be busy, restarting or gone.
 FAILURES = (OSError, ValueError, KeyError, IndexError, TimeoutError, WebSocketException)
@@ -90,6 +93,7 @@ class DevTools:
                 await self._socket.send(json.dumps(message))
                 return await future
         except TimeoutError:
+            log.info("no answer to %s within %g seconds", method, timeout)
             raise TimeoutError(f"Chrome did not answer in time ({method})") from None
         finally:
             self._waiting.pop(id, None)

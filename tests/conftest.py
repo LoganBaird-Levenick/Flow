@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -36,6 +38,36 @@ def find_chrome() -> str | None:
     asked = subprocess.run([sys.executable, "-c", PLAYWRIGHTS_OWN], capture_output=True, text=True)
     candidates = (CHROME_CANDIDATES[0], asked.stdout.strip(), *CHROME_CANDIDATES[1:])
     return next((path for c in candidates if c and (path := shutil.which(c))), None)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
+    """When a test with Chrome fails, tell what its processes are doing at that moment."""
+    report = yield
+    if report.when == "call" and report.failed and "chrome" in getattr(item, "fixturenames", ()):
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            report.sections.append(("Chrome's processes", processes()))
+    return report
+
+
+def processes() -> str:
+    table = subprocess.run(
+        ["ps", "-A", "-o", "pid=,stat=,%cpu=,etime=,command="],
+        capture_output=True, text=True, timeout=10,
+    ).stdout  # fmt: skip
+    lines, pages = [f"load {os.getloadavg()}"], []
+    for line in table.splitlines():
+        if kind := re.search(r"--type=(\w[\w-]*)", line):
+            pid, state, busy, age = line.split()[:4]
+            lines.append(f"{pid} {kind[1]}: {state}, {busy} % busy, {age} old")
+            if kind[1] == "renderer":
+                pages.append(pid)
+    if sys.platform == "darwin":  # where in the program they are
+        for pid in pages[-4:]:
+            sample = ["sudo", "-n", "sample", pid, "1", "-mayDie"]
+            text = subprocess.run(sample, capture_output=True, text=True, timeout=30).stdout
+            lines += [f"-- {pid}", *text.partition("Call graph:")[2].splitlines()[:45]]
+    return "\n".join(lines)
 
 
 @pytest.fixture(scope="session")
