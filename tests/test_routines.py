@@ -12,7 +12,7 @@ from flow.server import alerts as alerts_module
 from flow.server.models import Message, Reply, ToolCall
 from flow.server.routines import RoutineError, as_markdown, changes, clean_schedule, next_time
 from flow.server.sandbox import CellResult
-from flow.server.scripts import problem
+from flow.server.scripts import problem, trouble_in
 
 from .test_agent import Script, browsers, flow, sandbox, say  # noqa: F401
 
@@ -167,6 +167,17 @@ def test_what_is_wrong_with_a_script():
     assert problem(helper, ended, None).endswith("Add a last line: b(given)")
     for script in ("x = 1", "def a(): pass\na()", "await x", "def"):
         assert problem(script, ended, None) == "It did not call report(value)."
+
+
+def test_a_script_that_replaces_what_it_is_given():
+    fixed = 'given = {"package": "httpx"}\nreport(given["package"])'
+    assert trouble_in(fixed, None).startswith("It sets given itself")
+    for script in (
+        "given = dict(given)\nreport(given)", "given = given or {}\nreport(1)",
+        "given = page.title()",
+        "def go(given):\n    given = 1\n    return given\nreport(go(given))", "report(given)",
+    ):  # fmt: skip
+        assert trouble_in(script, None) == ""
 
 
 async def test_scripts_that_do_not_work_are_not_saved(routines):

@@ -1661,6 +1661,7 @@
   "It only defines a function, and nothing calls it. Add a last line: {0}": "Il ne fait que définir une fonction, et rien ne l’appelle. Ajoutez une dernière ligne : {0}",
   "It did not call report(value).": "Il n’a pas appelé report(value).",
   "It found nothing, although there was something the last time.": "Il n’a rien trouvé, alors qu’il y avait quelque chose la dernière fois.",
-  "It ended with an error:\n{0}": "Il s’est terminé par une erreur :\n{0}"
+  "It ended with an error:\n{0}": "Il s’est terminé par une erreur :\n{0}",
+  "It sets given itself, so it would do the same every time. Leave out that line.": "Il définit lui-même given, et ferait donc la même chose à chaque fois. Retirez cette ligne."
  }
 }

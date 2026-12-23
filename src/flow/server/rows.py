@@ -75,8 +75,8 @@ The other rows are of the same kind. So once you have done this one, write a Pyt
 does it for any row, and save it with the tool `save_script`. Then the other rows need no model. \
 The script starts in an empty tab of the browser that is open, so it does not start one, and in a \
 new REPL without your variables. It must:
-- take what it needs from the dict `given`, which has the row as you see it above. Nothing of this \
-row may stand in the script itself.
+- take what it needs from the dict `given`, which is there already and has the row as you see it \
+above. Nothing of this row may stand in the script itself.
 - open every page itself with goto(url), and find things with Playwright locators, links() or \
 read(). Do not use click(id), fill(id) or other functions with ids: ids differ every time.
 - end with report({{"column": value}}), a dict with the same columns for each row. This counts for \

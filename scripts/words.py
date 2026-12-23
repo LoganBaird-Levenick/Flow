@@ -72,6 +72,7 @@ What your routines found
 It wants to run some code.
 It did not finish.
 It uses element ids, which are different every time. Use locators.
+It sets given itself, so it would do the same every time. Leave out that line.
 It only defines a function, and nothing calls it. Add a last line: {0}
 It did not call report(value).
 It found nothing, although there was something the last time.

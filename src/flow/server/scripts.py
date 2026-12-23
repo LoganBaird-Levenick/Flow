@@ -110,6 +110,8 @@ def trouble_in(script: str, result: CellResult | None, before: Any = None) -> st
     """Why a script or its result cannot be trusted, or nothing."""
     if uses_ids(script):
         return "It uses element ids, which are different every time. Use locators."
+    if sets_given(script):
+        return "It sets given itself, so it would do the same every time. Leave out that line."
     if result is None:
         return ""
     if result.held and result.status == "ok":
@@ -117,13 +119,34 @@ def trouble_in(script: str, result: CellResult | None, before: Any = None) -> st
     return problem(script, result, before)
 
 
+def _read(script: str) -> ast.Module:
+    try:
+        return ast.parse(script)
+    except (SyntaxError, ValueError, RecursionError):
+        return ast.Module([], [])  # what is wrong with it shows when it runs
+
+
+def _names(node: ast.AST) -> set[str]:
+    return {one.id for one in ast.walk(node) if isinstance(one, ast.Name)}
+
+
+def sets_given(script: str) -> bool:
+    """Whether it replaces what Flow hands over with something fixed.
+
+    Models write `given = {"package": "x"}` for a trial. Each row would get the result of that one.
+    """
+    for node in _read(script).body:
+        if isinstance(node, ast.Assign) and "given" in {getattr(t, "id", "") for t in node.targets}:
+            with contextlib.suppress(ValueError):
+                ast.literal_eval(node.value)
+                return True
+    return False
+
+
 def never_called(script: str) -> str:
     """The call that is missing in a script that only says what to do. Small models write that."""
-    try:
-        tree = ast.parse(script)
-    except (SyntaxError, ValueError, RecursionError):
-        return ""
-    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    tree = _read(script)
+    used = _names(tree)
     for node in reversed(tree.body):
         if isinstance(node, ast.FunctionDef) and node.name not in used:
             return f"{node.name}({'given' if node.args.args else ''})"
