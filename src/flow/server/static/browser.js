@@ -161,5 +161,5 @@ const showSettings = attempt(async () => {
         h("div", { className: "field wide" }, h("span", { className: "label" }, t("Theme of sites")), h("div", {}, theme)))),
     h("section", { className: "block" }, h("h2", {}, t("How it works for you")),
       h("div", { className: "panel pad fields" }, field(t("Search engine"), search), field(t("Zoom"), zoom), field(t("Start page"), start, null, "wide"), h("div", { className: "wide" }, bar), h("div", { className: "wide" }, third), h("div", { className: "wide" }, ads))),
-    h("div", { className: "row end" }, h("span", { className: "hint" }, t("Time zone, zoom and theme restart your browser. Its tabs stay.")), h("button", { className: "primary" }, t("Save")))));
+    h("div", { className: "row end" }, h("span", { className: "hint" }, t("Time zone, zoom, theme and ads restart your browser. Its tabs stay.")), h("button", { className: "primary" }, t("Save")))));
 });

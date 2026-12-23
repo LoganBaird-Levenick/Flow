@@ -96,7 +96,7 @@
   "Search engine": "Buscador",
   "Zoom": "Zoom",
   "Start page": "Página de inicio",
-  "Time zone, zoom and theme restart your browser. Its tabs stay.": "La zona horaria, el zoom y el tema reinician tu navegador. Sus pestañas se quedan.",
+  "Time zone, zoom, theme and ads restart your browser. Its tabs stay.": "La zona horaria, el zoom, el tema y los anuncios reinician tu navegador. Sus pestañas se quedan.",
   "{0}, from {1} to {2}. The values are in the table below. With the arrow keys you go from one to the next.": "{0}, de {1} a {2}. Los valores están en la tabla de abajo. Con las flechas pasas de uno a otro.",
   "and {0} more, in the files": "y {0} más, en los archivos",
   "Number of entries": "Número de entradas",
