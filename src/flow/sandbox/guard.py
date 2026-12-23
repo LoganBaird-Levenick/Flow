@@ -19,15 +19,14 @@ from typing import Any
 
 from . import sensitive
 from .devtools import FAILURES
-from .pages import Pages, host_of
+from .pages import host_of
 from .settings import belongs
+from .worlds import Worlds
 
 log = logging.getLogger("flow.guard")
 
 SCRIPT = (Path(__file__).parent / "guard.js").read_text()
 RULES = "{ /* filled in by guard.py */ }"
-WORLD = "flow-guard"
-BINDING = "flowHold"
 MAX_HELD = 5
 DOCUMENTS = [{"urlPattern": "*", "resourceType": "Document"}]
 LOGIN_COOKIE = 16  # a site keeps the proof of a login in a long value its scripts cannot read
@@ -67,8 +66,10 @@ class Rules:
         )
 
 
-class Guard(Pages):
+class Guard(Worlds):
     """Watches one browser during one cell."""
+
+    world = "flow-guard"
 
     def __init__(
         self, url: str, on_held: Callable[[dict[str, Any]], None], rules: Rules | None = None
@@ -77,7 +78,6 @@ class Guard(Pages):
         self.on_held = on_held
         self.rules = rules or Rules()
         self.held: dict[str, dict[str, Any]] = {}
-        self._contexts: dict[tuple[str, int], str] = {}  # (session, context) -> its frame
         self._asked: set[str] = set()  # hosts that wait for a decision
         self._armed = False
 
@@ -91,11 +91,12 @@ class Guard(Pages):
         await self.settle()
         pages = [s for s, target in self._targets.items() if target["type"] == "page"]
         await asyncio.gather(
-            *(self._evaluate(session, id, "flowGuard.armed = false")
+            *(self.run(session, id, "flowGuard.armed = false")
               for session, id in list(self._contexts)),
             *(self.send(session, "Fetch.disable") for session in pages if self.rules.visits),
             return_exceptions=True,
         )  # fmt: skip
+        await self.collect()
         if not self.held:
             await self.close()
 
@@ -113,7 +114,7 @@ class Guard(Pages):
         try:
             choice = "true" if allowed else "false"
             script = f"flowGuard.resolve({int(item['number'])}, {choice})"
-            done = await self._evaluate(session, context, script, gesture=True)
+            done = await self.run(session, context, script, gesture=True)
             if done in ("enter", "combo"):
                 key = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
                 if done == "combo":
@@ -128,59 +129,28 @@ class Guard(Pages):
 
     # -- pages ----------------------------------------------------------------------------
 
-    async def enter(self, session: str, kind: str) -> None:
-        if kind not in ("page", "iframe"):
-            return
+    def script(self) -> str:
         rules = {name: getattr(self.rules, name) for name in ("paying", "unknown", "harmless")}
-        await self.send(session, "Page.enable")
-        await self.send(session, "Runtime.enable")
-        await self.send(session, "Runtime.addBinding", name=BINDING, executionContextName=WORLD)
-        await self.send(
-            session, "Page.addScriptToEvaluateOnNewDocument",
-            source=SCRIPT.replace(RULES, json.dumps(rules), 1), worldName=WORLD,
-            runImmediately=True,
-        )  # fmt: skip
+        return SCRIPT.replace(RULES, json.dumps(rules), 1)
+
+    async def enter(self, session: str, kind: str) -> None:
+        await super().enter(session, kind)
         if kind == "page" and self.rules.visits:
             await self.send(session, "Fetch.enable", patterns=DOCUMENTS)
 
-    async def _evaluate(
-        self, session: str, context: int, script: str, gesture: bool = False
-    ) -> Any:
-        reply = await self._chrome.send(
-            "Runtime.evaluate",
-            {
-                "expression": script, "contextId": context, "returnByValue": True,
-                "userGesture": gesture,
-            },
-            session=session, timeout=3,
-        )  # fmt: skip
-        return reply["result"].get("value")
-
     def on_event(self, session: str, method: str, params: dict[str, Any]) -> None:
         super().on_event(session, method, params)
-        match method:
-            case "Runtime.executionContextCreated":
-                context = params["context"]
-                if context["name"] == WORLD:
-                    frame = (context.get("auxData") or {}).get("frameId", "")
-                    self._contexts[session, context["id"]] = frame
-            case "Runtime.executionContextDestroyed":
-                self._contexts.pop((session, params["executionContextId"]), None)
-            case "Runtime.bindingCalled" if params["name"] == BINDING:
-                self._hold(session, params["executionContextId"], params["payload"])
-            case "Fetch.requestPaused":
-                self.start(self._visit(session, params))
+        if method == "Fetch.requestPaused":
+            self.start(self._visit(session, params))
 
     # -- clicks ---------------------------------------------------------------------------
 
-    def _hold(self, session: str, context: int, payload: str) -> None:
-        if (session, context) not in self._contexts:
-            return
+    def told(self, session: str, context: int, text: str) -> None:
         if len(self.held) >= MAX_HELD:
             self.on_held({"type": "held", "id": ""})  # one too many: dropped, and said so
             return
         try:
-            item = json.loads(payload)
+            item = json.loads(text)
             number, report = int(item["id"]), _report(item)
         except (ValueError, KeyError, TypeError):
             return

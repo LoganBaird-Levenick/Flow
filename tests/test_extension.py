@@ -29,7 +29,7 @@ def language():
 @pytest.fixture
 async def page(flow, tmp_path, language):  # noqa: F811
     """The page of the extension in a browser of its own. `page.code` is what the user pastes."""
-    binary = find_chrome()
+    binary = find_chrome(chromium=True)
     if binary is None:
         pytest.skip("Chrome is not installed")
     copy = tmp_path / "extension"

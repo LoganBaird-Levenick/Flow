@@ -29,7 +29,9 @@ voice = [
 ]
 # What runs next to Chrome. Holds no secrets.
 sandbox = [
-    "playwright>=1.60",
+    # Playwright, minus what lets a page notice that a program drives the browser. It handles a
+    # browser with the user's logins, so this is one exact version, which uv.lock pins by hash.
+    "patchright==1.64.4",
     "pyseccomp>=0.1.2",
     # Pre-installed for the agent's REPL.
     "beautifulsoup4",
@@ -46,7 +48,13 @@ sandbox = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=1", "pytest-xdist>=3", "ruff>=0.12"]
+dev = [
+    "playwright>=1.60", # for tests of the interface: Patchright does not tell what a page logs
+    "pytest>=8",
+    "pytest-asyncio>=1",
+    "pytest-xdist>=3",
+    "ruff>=0.12",
+]
 
 [project.scripts]
 flow = "flow.cli:main"

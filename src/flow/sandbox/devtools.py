@@ -77,7 +77,7 @@ class DevTools:
 
     async def send(
         self, method: str, params: dict[str, Any] | None = None, *,
-        session: str = "", timeout: float = 10,
+        session: str = "", timeout: float | None = 10,
     ) -> dict[str, Any]:  # fmt: skip
         assert self._socket is not None
         if self._reader is None or self._reader.done():

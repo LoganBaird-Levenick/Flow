@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 
 import pytest
-from playwright.async_api import Error as PageError
+from patchright.async_api import Error as PageError
 
 from flow.sandbox.fence import Fence
 from flow.sandbox.guard import Guard, Rules
@@ -104,6 +104,7 @@ async def test_sensitive_sites_wait_for_a_yes(browser, site, watch):  # noqa: F8
     [item] = guard.log
     assert item["kind"] == "visit" and item["label"] == "127.0.0.1" and item["why"] == "added"
     await guard.disarm()
+    await browser.wait_for_url("chrome-error://**")  # it comes a moment after the refusal
     await browser.goto(f"{base}/home")  # this is the user, who may go anywhere
     allowed = await watch(**rules, approved=("127.0.0.1",))
     await browser.goto(f"{base}/shop")
@@ -131,7 +132,7 @@ async def leaks(page, site, base: str, expected: int = 0) -> list[str]:  # noqa:
     """Everything that gets out of a page that tries all it can."""
     site.log.clear()
     await page.goto(f"{base}/leaks")
-    ways = await page.evaluate("Object.keys(ways)")
+    ways = await page.evaluate("Object.keys(ways)", isolated_context=False)
 
     async def arrived(count: int) -> None:
         for _ in range(50):  # a Mac takes longer to find localhost, others to start a worker
@@ -143,7 +144,7 @@ async def leaks(page, site, base: str, expected: int = 0) -> list[str]:  # noqa:
         if way == "form":  # it leaves the page, and that ends what is still on its way
             await arrived(expected - 1)
         with contextlib.suppress(PageError):  # what it needs for that has been taken away
-            await page.evaluate("(way) => { ways[way](); }", way)
+            await page.evaluate("(way) => { ways[way](); }", way, isolated_context=False)
         await page.wait_for_timeout(150)
     await page.wait_for_timeout(700)
     await arrived(expected)

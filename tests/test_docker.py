@@ -612,7 +612,7 @@ def test_looking_into_files(api):
 
 USER_AT_WORK = """
 import http.server, sys, threading, time
-from playwright.sync_api import sync_playwright
+from patchright.sync_api import sync_playwright
 
 class Shop(http.server.BaseHTTPRequestHandler):
     def do_GET(self):

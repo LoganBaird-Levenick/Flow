@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from playwright.async_api import async_playwright
+from patchright.async_api import async_playwright
 
 from flow.sandbox import desktop, memory, settings
 from flow.sandbox.desktop import (
@@ -211,7 +211,7 @@ def test_chrome_keeps_its_sandbox_unless_told_otherwise(tmp_path):
 
 async def test_ads_are_left_out(tmp_path):
     """The browser itself does it, by the list in the folder `lighter`."""
-    if (chrome := find_chrome()) is None:
+    if (chrome := find_chrome(chromium=True)) is None:
         pytest.skip("Chrome is not installed")
     browser = Browser(config(tmp_path), 0, False)
     browser.profile.mkdir(parents=True, exist_ok=True)

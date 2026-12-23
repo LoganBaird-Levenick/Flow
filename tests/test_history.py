@@ -222,7 +222,9 @@ async def test_everything_of_a_day_on_one_page(routines, workspace):  # noqa: F8
     ]  # fmt: skip
     assert page["routines"][0]["changes"][0]["text"] == "1 → 2"
     assert page["before"] and not page["after"] and page["routines"][1]["text"] == "Nothing."
-    earlier = await routines.http.get("/api/today", params={"day": page["before"]})
+    earlier = await routines.http.get(
+        "/api/today", params={"day": page["before"], "zone": "Asia/Tokyo"}
+    )
     assert earlier.json()["routines"][0]["runs"] == 1
 
     settings = {"time": "7:30", "zone": "Asia/Tokyo"}

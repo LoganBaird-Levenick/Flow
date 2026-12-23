@@ -133,14 +133,18 @@ async def _look_at(page: Any, url: str, start: str) -> Page:
         if "BLOCKED_BY_CLIENT" in (request.failure or ""):
             left_out.add(request.url)
 
-    def on_error(error: Any) -> None:
-        errors.append(str(error).splitlines()[0][:200])
+    def on_error(event: dict[str, Any]) -> None:
+        details = event["exceptionDetails"]
+        text = details.get("exception", {}).get("description") or details.get("text", "")
+        errors.append((text.splitlines() or ["Error"])[0][:200])
 
     def on_response(answer: Any) -> None:
         if answer.status >= 400 and answer.url != page.url and answer.frame == page.main_frame:
             failed.append(f"{answer.status} for {_short(answer.url, start)}")
 
-    page.on("pageerror", on_error)
+    console = await page.context.new_cdp_session(page)
+    console.on("Runtime.exceptionThrown", on_error)
+    await console.send("Runtime.enable")
     page.on("response", on_response)
     page.on("requestfailed", on_failure)
     began = time.monotonic()
@@ -163,7 +167,8 @@ async def _look_at(page: Any, url: str, start: str) -> Page:
         add("serious", "Broken page", f"This page did not open within {after} s: {text[:150]}")
         return seen
     finally:
-        page.remove_listener("pageerror", on_error)
+        with contextlib.suppress(Exception):
+            await console.detach()
         page.remove_listener("response", on_response)
         page.remove_listener("requestfailed", on_failure)
 

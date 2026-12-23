@@ -94,7 +94,7 @@ class BrowserSession:
         return self._context
 
     async def _connect(self) -> None:
-        from playwright.async_api import async_playwright
+        from patchright.async_api import async_playwright
 
         if self._playwright is None:
             self._playwright = await async_playwright().start()

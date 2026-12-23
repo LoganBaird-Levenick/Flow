@@ -108,14 +108,14 @@
     for (const other of held.values()) if (other.el === el && other.kind === kind) return; // it tries again
     const id = ++last, area = around(el);
     held.set(id, { kind, el, name, ...extra });
-    globalThis.flowHold(JSON.stringify({
+    globalThis.flowMail.tell(JSON.stringify({
       id, kind, label: name, url: location.href, known, key: key(name),
       money: PAY.test(name) ? "yes" : PAY_PERHAPS.test(name) ? "maybe" : "",
       fields: area ? filled(area).slice(0, 8).map((one) => [title(one).slice(0, 60), content(one).slice(0, 300)]) : [],
       prices: prices(el),
     }));
   };
-  const free = (el) => !guard.armed || typeof globalThis.flowHold !== "function" || (pass && performance.now() < passUntil && (pass === el || pass === el?.form || pass.form === el || pass.contains?.(el)));
+  const free = (el) => !guard.armed || !globalThis.flowMail || (pass && performance.now() < passUntil && (pass === el || pass === el?.form || pass.form === el || pass.contains?.(el)));
 
   /** Whether a form may well send something, although no word on its button says so. */
   const doubtful = (form, name) => {

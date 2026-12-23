@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 import builtins
 import importlib
+import importlib.abc
+import importlib.util
 import inspect
 import json
 import linecache
@@ -215,11 +217,11 @@ class Kernel:
             inner is not None
             and inner not in mine
             and not inner.filename.startswith(PACKAGE_DIR)
-            and "playwright" not in inner.filename
+            and "patchright" not in inner.filename
         ):
             mine.append(inner)
         text = str(error)
-        if type(error).__module__.startswith("playwright"):
+        if type(error).__module__.startswith("patchright"):
             text = "\n".join(line for line in text.splitlines() if line.strip()).strip()
             text = text[:1500]
         kind = "Error" if isinstance(error, ToolError) else type(error).__name__
@@ -331,6 +333,21 @@ class _AsyncContext:
         return self.value.__exit__(*exc)
 
 
+class Playwright(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """`playwright` is called patchright in here. Code that imports it does not need to know."""
+
+    def find_spec(self, name: str, path: Any = None, target: Any = None) -> Any:
+        if name.partition(".")[0] == "playwright":
+            return importlib.util.spec_from_loader(name, self)
+        return None
+
+    def create_module(self, spec: Any) -> Any:
+        return importlib.import_module(spec.name.replace("playwright", "patchright", 1))
+
+    def exec_module(self, module: Any) -> None:
+        """It has run already."""
+
+
 def main() -> None:
     os.umask(0o002)  # Chrome shares the workspace through a common group
     sys.stdout.reconfigure(line_buffering=True, errors="replace")  # type: ignore[union-attr]
@@ -342,6 +359,7 @@ def main() -> None:
     for fd in (request_fd, event_fd):
         os.set_inheritable(fd, False)  # subprocesses of the agent must not hold our pipes
     sys.argv = [""]
+    sys.meta_path.insert(0, Playwright())
     sys.path.append(os.getcwd())  # modules the agent writes, after all installed ones
     Kernel(request_fd, event_fd, os.environ.get("FLOW_CDP_URL", "http://127.0.0.1:9222")).serve()
 

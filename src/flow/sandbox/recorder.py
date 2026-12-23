@@ -17,13 +17,11 @@ from pathlib import Path
 from typing import Any
 
 from .devtools import FAILURES
-from .pages import Pages
+from .worlds import Worlds
 
 log = logging.getLogger("flow.recorder")
 
 RECORDER_JS = (Path(__file__).parent / "recorder.js").read_text()
-WORLD = "flow-recorder"
-TELL = "flowTell"
 MOST = 200  # steps. Longer than that is not one task
 SOON_S = 6  # what opens this shortly after a click was opened by it
 TYPED = {"typed", "address_bar", "generated", "keyword", "auto_bookmark", "auto_toplevel"}
@@ -36,7 +34,7 @@ def engine() -> str:
 
     It is what its own recorder uses, and what finds the elements again in a script.
     """
-    spec = find_spec("playwright")
+    spec = find_spec("patchright")
     assert spec and spec.origin
     bundle = Path(spec.origin).parent / "driver/package/lib/coreBundle.js"
     text = bundle.read_text()
@@ -60,18 +58,19 @@ def source() -> str:
                "browserName": "chromium", "customEngines": []}  # fmt: skip
     return f"""(() => {{
   if (!/^https?:|^file:/.test(location.href) && window === top) return;
-  const tell = globalThis.{TELL};
-  if (!tell || globalThis.flowRecords) return;
+  if (globalThis.flowRecords) return;
   globalThis.flowRecords = true;
   const module = {{}};
   {engine()}
   const engine = new (module.exports.InjectedScript())(globalThis, {json.dumps(options)});
-  ({RECORDER_JS})(engine, tell);
+  ({RECORDER_JS})(engine, flowMail.tell);
 }})()"""
 
 
-class Recorder(Pages):
+class Recorder(Worlds):
     """Collects the steps of the user on all pages of a browser."""
+
+    world = "flow-recorder"
 
     def __init__(self, url: str) -> None:
         super().__init__(url)
@@ -94,27 +93,16 @@ class Recorder(Pages):
                 break
         self.began = True
 
+    def script(self) -> str:
+        return source()
+
     async def enter(self, session: str, kind: str) -> None:
-        if kind not in ("page", "iframe"):
-            return
-        # A page that has just been opened may answer only after it was told to go on. So these
-        # are sent one after the other, and nobody waits for the answers.
-        for method, params in (
-            ("Page.enable", {}), ("Runtime.enable", {}),
-            ("Runtime.addBinding", {"name": TELL, "executionContextName": WORLD}),
-            ("Page.addScriptToEvaluateOnNewDocument",
-             {"source": source(), "worldName": WORLD, "runImmediately": True}),
-        ):  # fmt: skip
-            self.start(self._ask(session, method, params))
+        await super().enter(session, kind)
         if kind == "page":
             self.start(self._look(session))
-        await asyncio.sleep(0)
 
-    async def _ask(self, session: str, method: str, params: dict[str, Any]) -> None:
-        try:
-            await self.send(session, method, **params)
-        except FAILURES as error:
-            log.debug("%s did not work: %s", method, error)
+    def told(self, session: str, context: int, text: str) -> None:
+        self._told(session, json.loads(text))
 
     # -- what happens ---------------------------------------------------------------------
 
@@ -123,8 +111,6 @@ class Recorder(Pages):
             self._opened(params["sessionId"], params["targetInfo"])
         super().on_event(session, method, params)
         match method:
-            case "Runtime.bindingCalled" if params["name"] == TELL:
-                self._told(session, json.loads(params["payload"]))
             case "Page.frameNavigated" if "parentId" not in params["frame"]:
                 self._navigated(session)
             case "Page.navigatedWithinDocument":

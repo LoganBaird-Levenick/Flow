@@ -49,8 +49,11 @@ class Bridge:
             raise
 
 
+EVALUATE = ("evaluate", "evaluate_all", "evaluate_handle")
+
+
 def _is_playwright(value: Any) -> bool:
-    return type(value).__module__.split(".")[0] == "playwright" and not isinstance(
+    return type(value).__module__.split(".")[0] == "patchright" and not isinstance(
         value, BaseException
     )
 
@@ -106,6 +109,14 @@ class LazyProxy(Proxy):
         return self._target()
 
 
+def _in_the_page(name: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Code that is given to `page.evaluate()` may use the variables of the page.
+
+    Flow's own scripts look at a page from a world beside it, where it cannot notice them.
+    """
+    return {"isolated_context": False, **kwargs} if name in EVALUATE else kwargs
+
+
 def wrap(bridge: Bridge, value: Any) -> Any:
     """Turn Playwright values coming back to user code into synchronous proxies."""
     if isinstance(value, Proxy):
@@ -121,6 +132,7 @@ def wrap(bridge: Bridge, value: Any) -> Any:
         def method(*args: Any, **kwargs: Any) -> Any:
             args = tuple(unwrap(bridge, a) for a in args)
             kwargs = {k: unwrap(bridge, v) for k, v in kwargs.items()}
+            kwargs = _in_the_page(value.__name__, kwargs)
             return wrap(bridge, bridge.call(value, *args, **kwargs))
 
         method.__name__ = value.__name__

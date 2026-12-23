@@ -38,9 +38,11 @@ with sync_playwright() as playwright:
 
 
 @functools.cache
-def find_chrome() -> str | None:
+def find_chrome(chromium: bool = False) -> str | None:
+    """`chromium`: not Google Chrome, which takes no extensions from the command line."""
     asked = subprocess.run([sys.executable, "-c", PLAYWRIGHTS_OWN], capture_output=True, text=True)
     candidates = (CHROME_CANDIDATES[0], asked.stdout.strip(), *CHROME_CANDIDATES[1:])
+    candidates = tuple(c for c in candidates if not (chromium and "google" in c))
     return next((path for c in candidates if c and (path := shutil.which(c))), None)
 
 

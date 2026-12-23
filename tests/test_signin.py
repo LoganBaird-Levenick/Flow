@@ -8,7 +8,7 @@ import time
 import urllib.request
 
 import pytest
-from playwright.async_api import async_playwright
+from patchright.async_api import async_playwright
 
 from flow.sandbox.devtools import DevTools, devtools
 from flow.sandbox.guard import Guard, Rules
