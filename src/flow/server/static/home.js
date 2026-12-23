@@ -5,6 +5,7 @@ import { $, api, attempt, autosize, button, dropZone, h, icon, recall, remember,
 import { editExample, GAP, ownExample, readExamples } from "./examples.js";
 import { scheduleFields, scheduleWords, zone } from "./schedule.js";
 import { isTable } from "./rows.js";
+import { servicesPicker } from "./services.js";
 import { card, reconcile, refreshPhotos } from "./tasks.js";
 
 const IDEAS = [
@@ -35,7 +36,7 @@ let wanted = 1; // how many browsers the user chose, even if there is no room fo
 let repeat = null; // a schedule, or null for a task that is done once
 let notify = "changes";
 let fit = () => {};
-let model, logins, approve, sites, again, plan;
+let model, logins, approve, sites, services, again, plan;
 let own = []; // examples that the user has saved
 let table = null; // the attached one, if there is just one: { columns, count }
 let each = true; // whether to do the task for each of its rows
@@ -182,7 +183,7 @@ const start = attempt(async () => {
     const { names, folder } = await upload();
     const rows = table && each;
     const task = names.length && !rows ? `${text}\n\nAttached files, in the working directory: ${names.join(", ")}` : text;
-    const choices = { browsers: Math.min(wanted, maximum), ...logins.choices, ...approve.choices, ...sites.choices, model: model.value };
+    const choices = { browsers: Math.min(wanted, maximum), ...logins.choices, ...approve.choices, ...sites.choices, ...services.choices, model: model.value };
     let next;
     if (rows) {
       const session = await api("POST", "rows", { ...choices, text, file: folder + names[0], columns: wantedColumns });
@@ -199,6 +200,7 @@ const start = attempt(async () => {
     files = [];
     wantedColumns = "";
     sites.choices = {};
+    services.choices = {};
     approve.limit = "";
     setRepeat(null);
     showAttached();
@@ -236,6 +238,7 @@ export function fillIn(task) {
   approve.value = task.approve;
   approve.limit = task.spend;
   sites.choices = { sites: task.sites, use_sites: task.use_sites };
+  services.choices = task;
   plan.on = Boolean(task.plan);
   if (task.model && settings.models.some((one) => one.id === task.model)) model.value = task.model;
   setRepeat(null);
@@ -294,9 +297,10 @@ export function initHome(activated) {
   logins = loginsPicker(last.logins ?? true, keepChoices);
   approve = approvalPicker(last.approve || "important", keepChoices, "");
   sites = sitesPicker();
+  services = servicesPicker();
   repeatChip();
   plan = planChip(Boolean(last.plan));
-  $("options").append(model, logins, approve, sites, again, plan);
+  $("options").append(model, logins, approve, sites, services, again, plan);
 
   $("ask").addEventListener("submit", (event) => { event.preventDefault(); start(); });
   area.addEventListener("keydown", (event) => {
@@ -315,7 +319,11 @@ export function initHome(activated) {
     button("plus", "Add your own", { className: "quiet", onclick: () => editExample({ text: area.value.trim(), browsers: wanted, logins: Boolean(logins.value) }, showIdeas) }),
     button("upload", "From a file", { className: "quiet", title: "Add an example that somebody gave you", onclick: () => chooser.click() }));
   showIdeas();
+  services.load();
 }
+
+/** The start page has been opened: something may have been connected in the meantime. */
+export const homeOpens = () => services.load();
 
 /** After an example was saved somewhere else. */
 export const examplesChanged = () => showIdeas();

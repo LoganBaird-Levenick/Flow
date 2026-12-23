@@ -8,6 +8,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 import uvicorn
@@ -185,7 +186,7 @@ async def test_the_other_pages(ui):
     await expect(ui.locator("#browser-hint")).to_contain_text("Sign in to sites here")
     await ui.get_by_role("link", name="Settings").last.click()
     await expect(ui.locator("#models .item")).to_have_count(1)
-    await ui.get_by_role("link", name="This installation").click()
+    await ui.get_by_role("link", name="System", exact=True).click()
     await expect(ui.locator("#settings")).to_contain_text("Up to 4")
 
 
@@ -433,9 +434,62 @@ async def test_alerts_and_connections(ui):
     await expect(ui.locator(".item", has_text="Webhook")).to_contain_text("127.0.0.1:1")
     await expect(ui.locator(".toast")).to_contain_text("That did not work")  # nobody is there
     await ui.get_by_role("switch", name="When a longer task is finished").uncheck()
-    await ui.get_by_role("link", name="Other programs").click()
+    await ui.get_by_role("link", name="Other agents").click()
     await expect(ui.locator("#settings")).to_contain_text("claude mcp add")
     assert not ui.flow.server.alerts.wanted("finished")
+
+
+async def test_a_task_that_uses_a_calendar(ui):
+    from .test_services import BACK, Calendar, Door, use
+
+    door, calendar = Door(), Calendar()
+    door.calendar.key = "nobody has this"
+    door.about = {"registration_endpoint": None}
+    ui.flow.server.safety.change({"second_look": False})
+    base = ui.url.split("#")[0]
+    async with serve(calendar.app) as plain, serve(door.calendar.app) as locked:
+        await expect(ui.get_by_role("button", name="Services:")).to_be_hidden()
+        await ui.goto(base + "#/settings/services")
+        await ui.get_by_role("button", name="Connect Another service").click()
+        await ui.get_by_label("Name", exact=True).fill("My calendar")
+        await ui.get_by_label("Address", exact=True).fill(f"{plain}/mcp")
+        await ui.get_by_role("dialog").get_by_role("button", name="Connect").click()
+        await expect(ui.locator(".item", has_text="My calendar")).to_contain_text("2 tools")
+
+        # One that needs a sign-in, at a place where Flow has to be registered by hand.
+        await ui.get_by_role("button", name="Connect Another service").click()
+        await ui.get_by_label("Name", exact=True).fill("Locked")
+        await ui.get_by_label("Address", exact=True).fill(f"{locked}/mcp")
+        await ui.get_by_role("dialog").get_by_role("button", name="Connect").click()
+        await expect(ui.get_by_role("dialog")).to_contain_text(base + BACK.rsplit("/", 1)[1])
+        await ui.get_by_label("Client ID").fill("mine")
+        await ui.get_by_role("dialog").get_by_role("button", name="Sign in").click()
+        await ui.wait_for_url(f"{locked}/authorize**")
+        said = door.agree(ui.url)
+        await ui.goto(f"{base}connected?{urlencode(said)}")
+        await ui.wait_for_url(f"{base}#/settings/services")
+        await expect(ui.locator(".item", has_text="Locked")).to_contain_text("2 tools")
+
+        await ui.locator(".item", has_text="Locked").get_by_role("button", name="Tools").click()
+        await ui.get_by_label("List events").select_option("off")
+        await ui.get_by_role("button", name="Save").click()
+        await expect(ui.get_by_role("dialog")).to_have_count(0)
+        assert ui.flow.server.services.public()[0]["tools"][0]["rule"] == "off"
+
+        await ui.goto(base + "#/")
+        await ui.get_by_role("button", name="Services: No services").click()
+        await ui.get_by_role("switch", name="My calendar").check()
+        await ui.get_by_role("button", name="Apply").click()
+        ui.flow.model = Script(use("my_calendar__create_event", title="Dentist"), say("Booked."))
+        await ui.get_by_label("Task", exact=True).fill("Book the dentist")
+        await ui.get_by_role("button", name="Start", exact=True).click()
+        card = ui.locator(".card")
+        await expect(card).to_contain_text("Create event in My calendar?")
+        await expect(card).to_contain_text("Dentist")
+        await card.get_by_role("button", name="Allow").click()
+        await expect(ui.locator("#log-slot")).to_contain_text("Booked.")
+        assert calendar.events == [{"title": "Dentist"}]
+        await expect(ui.locator("#task-state")).to_contain_text("My calendar")
 
 
 async def test_finding_things_and_the_theme(ui):
@@ -458,7 +512,8 @@ async def test_on_a_phone(ui):
     await expect(ui.get_by_text("Nothing repeats yet")).to_be_visible()
     await expect(ui.get_by_role("link", name="Logins", exact=True)).to_be_hidden()
     pages = ("", "tasks", "routines", "browser/settings", "browser/bring", "logins", "files")
-    for page in (*pages, "settings/models", "settings/alerts", "settings/programs"):
+    settings = ("models", "alerts", "services", "programs")
+    for page in (*pages, *(f"settings/{name}" for name in settings)):
         await ui.goto(ui.url.split("#")[0] + f"#/{page}")
         await ui.wait_for_timeout(150)
         # Nothing may be wider than the screen

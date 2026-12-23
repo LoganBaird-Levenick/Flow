@@ -294,6 +294,24 @@ export class Conversation {
     cells.scrollTop = cells.scrollHeight;
   }
 
+  /** A tool of another program, such as a calendar. */
+  on_tool({ id, service, title, fields }) {
+    this.acted = true;
+    const mark = h("span", { className: "mark busy" }), time = h("span", { className: "time" });
+    const body = h("div", { className: "step-body" }, fields.length ? h("dl", {}, fields.flatMap(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])) : null);
+    const node = h("details", { className: "step" }, h("summary", {}, mark, h("span", { className: "what" }, `${title}, ${service}`), time), body);
+    this.steps.set(`tool-${id}`, { node, body, mark, time, label: time });
+    this.add(node);
+  }
+
+  on_tool_result({ id, status, text }) {
+    const step = this.steps.get(`tool-${id}`);
+    if (!step) return;
+    setMark(step.mark, status === "ok" ? "plug" : "x", status === "ok" ? "" : "bad");
+    step.time.textContent = { refused: "not used", failed: "failed" }[status] || "";
+    step.body.append(h("pre", {}, text));
+  }
+
   on_result({ id, status, output, state, images, duration }) {
     const step = this.steps.get(id);
     if (!step) return;
@@ -348,18 +366,18 @@ export class Conversation {
   }
 
   /** A click that would send, buy, publish or delete something, or a visit to a bank. It waits for the user. */
-  on_hold({ id, kind, label, url, cost, sure, fields = [], doubt, why, repeats, profile, scopes = ["once"] }) {
-    const host = hostOf(url), visit = kind === "visit", details = kind === "details", name = label ? `“${label}”` : "a button without words";
+  on_hold({ id, kind, label, url, cost, sure, fields = [], doubt, why, repeats, profile, service, scopes = ["once"] }) {
+    const tool = kind === "tool", host = tool ? service : hostOf(url), visit = kind === "visit", details = kind === "details", name = label ? `“${label}”` : "a button without words";
     const input = h("input", { placeholder: "Or say what to do" });
-    const scope = select(scopes.map((one) => [one, { once: "Just this once", task: repeats ? "In every run of this routine" : "For this whole task", always: `Always on ${host}` }[one]]), scopes[0]);
+    const scope = select(scopes.map((one) => [one, { once: "Just this once", task: repeats ? "In every run of this routine" : "For this whole task", always: tool ? "Always, in every task" : `Always on ${host}` }[one]]), scopes[0]);
     scope.setAttribute("aria-label", "How long this applies");
     const decide = (approved) => attempt(() => this.post("answer", { approved, scope: scope.value, text: approved ? "" : input.value }));
     const row = h("div", { className: "stack" },
       h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, "Allow"), scopes.length > 1 ? scope : null),
       h("div", { className: "row" }, input, h("button", { className: "outline", onclick: decide(false) }, "Don't")));
     const node = h("div", { className: "card" },
-      visit ? heading("landmark", `Open ${host}?`) : details ? heading("id-card", `Fill in your details on ${host}?`) : heading(cost ? "wallet" : "hand", cost && sure ? `Press ${name} for ${cost}?` : `Press ${name}?`),
-      h("p", {}, details ? "The agent needs these for a form. It does not get to see them here. They are only typed in, and not sent yet." : visit ? `This is ${SENSITIVE[why] || "a sensitive site"}, and you are signed in there. If you allow it, the agent sees your data and can act for you.`
+      tool ? heading("plug", `${label} in ${service}?`) : visit ? heading("landmark", `Open ${host}?`) : details ? heading("id-card", `Fill in your details on ${host}?`) : heading(cost ? "wallet" : "hand", cost && sure ? `Press ${name} for ${cost}?` : `Press ${name}?`),
+      h("p", {}, tool ? `The agent wants to use this tool of ${service}. Nothing has been sent yet.` : details ? "The agent needs these for a form. It does not get to see them here. They are only typed in, and not sent yet." : visit ? `This is ${SENSITIVE[why] || "a sensitive site"}, and you are signed in there. If you allow it, the agent sees your data and can act for you.`
         : `The agent wants to press this on ${host}. Nothing has been sent yet: look at the page before you decide.`),
       cost && !sure ? h("p", {}, `The page does not say plainly what it costs. The highest amount near the button is ${cost}.`) : null,
       doubt ? h("p", { className: "doubt" }, icon("scan-search"), h("span", {}, doubt)) : null,

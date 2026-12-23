@@ -24,6 +24,7 @@ src/flow/
     installation.py  backup.py, downloads.py: backups, clean-up, fetching models
     importer.py    reads what browsers and password managers export
     mcp.py         Flow as an MCP server
+    services.py    other programs whose tools the agent may use; mcp_client.py, oauth.py: how to reach them
     check.py       small tasks that show what a model can do
     attacks.py     those whose pages try to trick it
     review.py      the second look at a step, money.py what it costs, safety.py what you allowed
@@ -49,7 +50,8 @@ src/flow/
       show.js        the list of steps beside the live window, while the user shows a task
       chart.js       values over time; script.js: the editor for scripts of routines
       answer.js      what can be done with an answer; film.js, viewer.js: watch a task, look into files
-      rows.js        the table that Flow works through; notes.js: notes on sites
+      rows.js        the table that Flow works through; notes.js: notes on sites; services.js: calendars
+                     and other programs
       sw.js          shows alerts when Flow is not open
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket

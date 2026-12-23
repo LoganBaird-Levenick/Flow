@@ -52,6 +52,7 @@ from .rows import Rows
 from .safety import Safety
 from .sandbox import Sandbox, SandboxError
 from .scripts import Learner, Scripts
+from .services import Services
 from .sessions import Session, SessionStore
 from .show import Show
 from .steps import Steps
@@ -79,6 +80,7 @@ class Server:
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
         self.details = Details(settings.data_dir)
+        self.services = Services(settings.data_dir)
         self.costs = Costs(settings)
         self.safety = Safety(settings)
         self.mailbox = Mailbox(settings)
@@ -134,7 +136,7 @@ class Server:
     def steps(self, session: Session) -> Steps:
         return Steps(
             session, self.sandbox, self.vault, self.learner(session), self.safety, self.mailbox,
-            self.manager, self.details,
+            self.manager, self.details, self.services,
             self.connection(session, "checks"), limit=20_000,
             pictures=self.settings.results.get("film", True) and session.origin != "check",
         )  # fmt: skip
@@ -547,6 +549,7 @@ class Server:
             await self.bench.stop()
             await self.site_notes.stop()
             await self.installation.downloads.stop()
+            await self.services.close()
             for running in list(self.store.sessions.values()):
                 await self.stop_session(running)
             await self.sandbox.close()
@@ -599,6 +602,7 @@ class Server:
                 *self.site_notes.routes(),
                 *self.safety.routes(),
                 *self.details.routes(),
+                *self.services.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],

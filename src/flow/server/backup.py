@@ -65,6 +65,7 @@ class Backup:
             "settings": (self._settings, self._restore_settings),
             "logins": (self._logins, self._restore_logins),
             "details": (self._details, self._restore_details),
+            "services": (self._services, self._restore_services),
             "routines": (self._routines, self._restore_routines),
             "examples": (self._examples, self._restore_examples),
             "notes": (self._notes, self._restore_notes),
@@ -106,6 +107,12 @@ class Backup:
     async def _restore_logins(self, rows: list[dict[str, Any]]) -> dict[str, int]:
         count = self.server.vault.add_many(rows)
         return {"logins": count["added"] + count["updated"]}
+
+    async def _services(self) -> list[dict[str, Any]]:
+        return self.server.services.all
+
+    async def _restore_services(self, services: list[dict[str, Any]]) -> dict[str, int]:
+        return {"services": self.server.services.restore(services)}
 
     async def _details(self) -> list[dict[str, Any]]:
         return self.server.details.sets

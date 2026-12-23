@@ -56,6 +56,7 @@ class Script:
         self.replies = list(replies)
         self.seen: list[list[Message]] = []
         self.looks: list[str] = []  # what a second look finds. Otherwise all is well
+        self.system, self.tools = "", []  # as of the last call
         self.plans: list[str] = []  # what it wants to do, when it is asked for a plan
         self.planned: list[str] = []  # what it was asked then
         self.looked: list[str] = []  # what it was shown
@@ -90,6 +91,7 @@ class Script:
             yield say(self.notes.pop(0) if self.notes else "NOTHING")
             return
         self.seen.append(list(messages))
+        self.system, self.tools = system, list(tools)
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply

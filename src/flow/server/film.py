@@ -102,6 +102,8 @@ def _of_one(session: Session, task: Session) -> list[dict[str, Any]]:
                 add(event, "user", event["text"] or ANSWERED[bool(event["approved"])])
             case "sign_in":
                 add(event, "sign_in", f"Signs in to {event['site']}")
+            case "tool":
+                add(event, "tool", f"{event['title']}, {event['service']}")
             case "source":
                 add(event, "source", f"“{event['quote']}”", event["image"])
             case "notice" if event["level"] == "error":

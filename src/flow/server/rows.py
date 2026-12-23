@@ -505,7 +505,8 @@ class Rows:
 
     # -- with the agent -------------------------------------------------------------------
 
-    def _instructions(self, job: Job, row: Row, trouble: str) -> str:
+    def _instructions(self, job: Job, row: Row, trouble: str, services: bool = False) -> str:
+        """`services`: tools are used that no script can call."""
         names = job.found
         columns = COLUMNS.format(names=", ".join(names)) if names else NEW_COLUMNS
         parts = [ROW.format(
@@ -515,7 +516,7 @@ class Rows:
         more = any(other.state == "waiting" for other in job.rows)
         if trouble and job.learnings < LEARNINGS:
             parts.append(REPAIR.format(script=job.script, trouble=trouble[-3_000:]))
-        elif not job.script and more and job.learnings < MAX_ATTEMPTS:
+        elif not job.script and more and job.learnings < MAX_ATTEMPTS and not services:
             parts.append(LEARN)
         return "\n\n".join(parts)
 
@@ -525,7 +526,7 @@ class Rows:
         helper.user_messages = [f"(For this row: {json.dumps(row.data, ensure_ascii=False)})"]
         job.put(row, session=helper.id)
         before = job.script
-        text = self._instructions(job, row, trouble)
+        text = self._instructions(job, row, trouble, bool(session.services))
         helper.emit("user", text=f"Row {row.n}: {row.name}")
         await self._run(self.server.agent(helper).run(text), helper)
         await self._put_away(helper)

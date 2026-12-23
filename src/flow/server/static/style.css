@@ -249,6 +249,8 @@ pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-
 .mark.busy { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 .step-body { border-top: 1px solid var(--line); } .step-body pre { padding: 9px 12px; max-height: 340px; overflow: auto; } .step-body pre.code { background: var(--code); }
 .step-body pre + pre, .step-body pre + details, .step-body details + pre { border-top: 1px solid var(--line); } .step-body details > summary { cursor: pointer; padding: 6px 12px; color: var(--muted); font-size: 12.5px; }
+.step-body dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; padding: 9px 12px; font-size: 13px; } .step-body dt { color: var(--muted); } .step-body dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; } .step-body dl + pre { border-top: 1px solid var(--line); }
+.tools-list { max-height: min(60vh, 520px); overflow: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: var(--radius); } .tools-list .item { padding: 9px 12px; } .tools-list strong .tag { margin-left: 8px; } .tools-list select { width: auto; flex: none; }
 .step-body img, .cell img { display: block; max-width: 100%; border-top: 1px solid var(--line); }
 .card { display: grid; gap: 11px; padding: 14px; border-radius: 14px; background: var(--you-soft); } .card.done { background: var(--wash); }
 .card h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 640; color: var(--you); } .card h3 .icon { width: 17px; height: 17px; } .card.done h3 { color: var(--muted); } .card p { white-space: pre-wrap; } .card .outline { border-color: transparent; }

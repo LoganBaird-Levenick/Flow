@@ -7,6 +7,7 @@ every chat model, since all of them know that format.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -65,10 +66,24 @@ report(page.locator("h1").inner_text())
 ```
 """
 
+# All others, with the arguments as JSON. There can be many, so they are written down briefly.
+MORE = """
+These tools can be used as well. Write the name of one on the first line of a `tool` block, and \
+its arguments as JSON below it, like this:
+
+```tool
+{name}
+{{"argument": "value"}}
+```
+
+{tools}
+"""
+
 EXTRAS = {"delegate": DELEGATE, "sign_in": SIGN_IN, "save_script": SAVE_SCRIPT}
+PLAIN = ("python", "ask_user", *EXTRAS)
 
 BLOCK = re.compile(
-    r"^[ \t]*```[ \t]*(python|py|ask_user|delegate|sign_in|save_script)\b[^\n]*\n"
+    r"^[ \t]*```[ \t]*(python|py|ask_user|delegate|sign_in|save_script|tool)\b[^\n]*\n"
     r"(.*?)(?:^[ \t]*```|\Z)",
     re.M | re.S,
 )
@@ -94,10 +109,19 @@ class TextTools:
         if tools:
             system += INSTRUCTIONS
             system += "".join(EXTRAS.get(tool.name, "") for tool in tools)
+            if more := [tool for tool in tools if tool.name not in PLAIN]:
+                system += MORE.format(name=more[0].name, tools="\n".join(map(_brief, more)))
         async for event in self.inner.stream(system, [_to_text(m) for m in messages], []):
             if isinstance(event, Reply) and tools:
                 event = parse(event)
             yield event
+
+
+def _brief(tool: Tool) -> str:
+    schema = json.dumps(tool.parameters.get("properties", {}), ensure_ascii=False)
+    needed = ", ".join(tool.parameters.get("required") or [])
+    more = f" Needed: {needed}." if needed else ""
+    return f"- {tool.name}: {tool.description}\n  Arguments: {schema}{more}"
 
 
 def _to_text(message: Message) -> Message:
@@ -117,13 +141,31 @@ def _to_text(message: Message) -> Message:
                 case "sign_in":
                     names = (call.arguments.get(k) for k in ("site", "account"))
                     body = " ".join(str(name) for name in names if name)
-                case _:
+                case "python" | "save_script":
                     body = call.arguments.get("code", "")
-            language = call.name if call.name in ("ask_user", *EXTRAS) else "python"
+                case _:
+                    body = f"{call.name}\n{json.dumps(call.arguments, ensure_ascii=False)}"
+            language = call.name if call.name in PLAIN else "tool"
             block = f"```{language}\n{body}\n```"
             text = f"{text}\n\n{block}" if text else block
         return Message("assistant", text=text)
     return message
+
+
+def _named(id: str, body: str) -> ToolCall:
+    """A call of a tool by its name."""
+    name, _, given = body.strip().partition("\n")
+    name, given = name.strip(), given.strip()
+    if not given and "{" in name:  # all on one line
+        name, _, given = name.partition("{")
+        name, given = name.strip(), "{" + given
+    try:
+        arguments = json.loads(given or "{}")
+    except ValueError as error:
+        return ToolCall(id, name, {}, error=f"The arguments are not valid JSON: {error}")
+    if not isinstance(arguments, dict):
+        return ToolCall(id, name, {}, error="The arguments have to be a JSON object.")
+    return ToolCall(id, name, arguments)
 
 
 def parse(reply: Reply) -> Reply:
@@ -147,6 +189,8 @@ def parse(reply: Reply) -> Reply:
     elif match[1] == "sign_in":
         site, _, account = body.strip().partition(" ")
         call = ToolCall(id, "sign_in", {"site": site, "account": account.strip()})
+    elif match[1] == "tool":
+        call = _named(id, body)
     else:
         call = ToolCall(id, "python" if match[1] == "py" else match[1], {"code": body})
     # Whatever follows the block is usually an imagined result, so it is dropped.

@@ -5,6 +5,7 @@ import { lineChart } from "./chart.js";
 import { $, api, attempt, button, h, icon, keep, seconds, toast } from "./dom.js";
 import { followers, scheduleFields, scheduleWords, soon, zone } from "./schedule.js";
 import { editScript, outside } from "./script.js";
+import { serviceFields, serviceNames } from "./services.js";
 import { table, words } from "./tables.js";
 import { ago } from "./tasks.js";
 
@@ -105,10 +106,10 @@ function showOne(routine, changed) {
             h("dl", { className: "panel facts-list stacked" }, facts(routine).map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
             h("button", { type: "button", className: "outline", onclick: () => edit(routine) }, icon("pencil"), "Edit")),
           h("section", { className: "block" }, h("h2", {}, "Script"),
-            routine.script
+            routine.script && !routine.services.length
               ? [h("p", { className: "hint" }, `${routine.versions.at(-1)?.by === "you" ? "Changed by you." : "Written by the agent."} It runs in the sandbox, without a model.`),
                 h("button", { type: "button", className: "outline", onclick: () => editScript(routine, again) }, icon("file-code"), "Open the script")]
-              : h("p", { className: "hint" }, runs.length ? "The agent does this task itself each time, because no script can, or because you want a new one." : "The agent writes one when it does the task for the first time.")),
+              : h("p", { className: "hint" }, routine.services.length ? "The agent does this task itself each time, because a script cannot use your services." : runs.length ? "The agent does this task itself each time, because no script can, or because you want a new one." : "The agent writes one when it does the task for the first time.")),
           h("section", { className: "block" }, h("h2", {}, "Start from outside"), outside(routine, again))),
       ),
     ];
@@ -136,6 +137,9 @@ function overTime(routine) {
 
 /** "press shop.test add to list" or "open bank.test" for people. */
 function allowedWords(what) {
+  const [kind, where, ...more] = what.split("\n"), last = more.at(-1)?.replaceAll("_", " ");
+  if (kind === "fill") return `your ${last} for ${where}`;
+  if (kind === "use") return `the tool “${last}”`;
   const [action, host, ...label] = what.split(" ");
   return action === "open" ? `opening ${host}` : `“${label.join(" ")}” on ${host}`;
 }
@@ -151,6 +155,7 @@ function facts(routine) {
     ["Tells you", NOTIFY.find(([key]) => key === routine.notify)[1]],
     ["Task", routine.task],
     ["Logins", !routine.logins ? "None" : routine.login_sites.join(", ") || "Yours"],
+    routine.services.length ? ["Uses", serviceNames(routine.services)] : null,
     routine.sites.length ? ["Opens only", routine.sites.join(", ")] : null,
     routine.use_sites.length ? ["Sends only from", routine.use_sites.join(", ")] : null,
     ["Asks you", APPROVALS.find(({ value }) => value === routine.approve).label],
@@ -174,11 +179,11 @@ function edit(routine) {
     const tell = () => { which.textContent = some.length ? `Only for ${some.join(", ")}` : "Only for some sites…"; which.hidden = !logins.input.checked; };
     tell();
     const sites = siteFields(routine), { root: limit, field: limitLine } = limitField(routine.spend);
-    const budget = budgetField(routine.budget);
+    const budget = budgetField(routine.budget), services = serviceFields(routine.services);
     const forget = toggle("Ask again about what I have allowed", false, null, routine.allowed.map(allowedWords).join(", "));
     return h("form", { className: "fields", onsubmit: attempt(async (event) => {
       event.preventDefault();
-      const changes = { title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value, approve: approve.value, logins: logins.input.checked, login_sites: some, spend: limit.value, budget: budget.value, ...sites.read() };
+      const changes = { title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value, approve: approve.value, logins: logins.input.checked, login_sites: some, spend: limit.value, budget: budget.value, services: services.read(), ...sites.read() };
       if (forget.input.checked) changes.allowed = [];
       if (task.value.trim() !== routine.task) changes.task = task.value;
       await save(routine, changes);
@@ -189,7 +194,7 @@ function edit(routine) {
       field("Task", task, routine.script ? "If you change this, the agent writes a new script the next time." : null, "wide"),
       field("When", schedule, null, "wide"),
       field("Tell me", notify), field("Ask me", approve),
-      h("div", { className: "wide" }, logins, which),
+      h("div", { className: "wide" }, logins, which), services.root,
       ...sites.fields, limitLine,
       field("Each run may cost", budget, "In US dollars, for the model. Empty: the usual limit from the settings.", "wide"),
       routine.allowed.length ? h("div", { className: "wide" }, forget) : null,
@@ -207,12 +212,12 @@ export function makeRoutine(task, repeat = { time: "08:00" }) {
       event.preventDefault();
       const routine = await api("POST", "routines", { session: task.id, title: title.value, schedule: schedule.value, zone: zone(), notify: notify.value });
       close();
-      toast(`“${routine.title}” is a routine now. The agent writes its script.`, "repeat");
+      toast(`“${routine.title}” is a routine now.${task.services.length ? "" : " The agent writes its script."}`, "repeat");
     }) },
       field("Name", title, null, "wide"),
       field("When", schedule, null, "wide"),
       field("Tell me", notify, null, "wide"),
-      h("p", { className: "hint wide" }, "The agent now writes a script from what it has just done, and tries it. You can watch it here."),
+      h("p", { className: "hint wide" }, task.services.length ? "The agent does each run itself, because a script cannot use your services." : "The agent now writes a script from what it has just done, and tries it. You can watch it here."),
       h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, "Cancel"), h("button", { className: "primary" }, "Make routine")));
   });
 }

@@ -20,7 +20,10 @@ COOKIE = "flow_token"
 IMPORT_PATH = "/api/import"
 YEAR_S = 365 * 86400
 # The source of the interface is no secret, and phones fetch an app's icons without a cookie.
-OPEN = ("/healthz", "/sw.js", "/manifest.webmanifest")
+OPEN = (
+    "/healthz", "/sw.js", "/manifest.webmanifest",
+    "/connected", "/oauth-client.json",  # see services.py
+)  # fmt: skip
 HOOKS = "/hooks/"  # these addresses have their own keys in them, see automation.py
 SECURITY_HEADERS = {
     # Model output can be steered by web pages, so the UI must not load anything it names.

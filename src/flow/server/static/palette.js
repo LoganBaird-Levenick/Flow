@@ -7,7 +7,7 @@ const PAGES = [
   ["plus", "New task", "#/"], ["list-checks", "Tasks", "#/tasks"], ["repeat", "Routines", "#/routines"], ["newspaper", "Today: what the routines have found", "#/today"], ["app-window", "Your browser", "#/browser"], ["circle-dot", "Show Flow a task once", "#/browser/show"],
   ["settings", "Browser settings: languages, zoom, theme, search engine", "#/browser/settings"], ["puzzle", "Bring over logins, bookmarks and settings", "#/browser/bring"],
   ["key-round", "Logins and passwords", "#/logins"], ["folder", "Files", "#/files"], ["cpu", "Models", "#/settings/models"], ["bell", "Alerts", "#/settings/alerts"], ["notebook-pen", "Notes on sites", "#/settings/sites"],
-  ["plug", "Connect other programs, MCP", "#/settings/programs"], ["server", "This installation", "#/settings/system"],
+  ["plug", "Connect services: calendar, mail, Home Assistant", "#/settings/services"], ["terminal", "Let other agents use Flow, MCP", "#/settings/programs"], ["server", "System: version, clean-up, backup", "#/settings/system"],
 ];
 
 export function openPalette(tasks) {

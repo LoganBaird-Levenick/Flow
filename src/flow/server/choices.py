@@ -79,6 +79,11 @@ def clean_budget(value: Any) -> float:
     return round(amount, 4)
 
 
+def clean_ids(value: Any) -> list[str]:
+    items = value if isinstance(value, list) else []
+    return list(dict.fromkeys(str(item)[:40] for item in items[:50]))
+
+
 CHOICES: dict[str, Callable[[Any], Any]] = {
     "approve": approval,
     "browsers": number_of_browsers,
@@ -88,6 +93,7 @@ CHOICES: dict[str, Callable[[Any], Any]] = {
     "use_sites": clean_sites,  # it may send something from these only, and read the rest
     "spend": clean_limit,
     "budget": clean_budget,
+    "services": clean_ids,  # other programs whose tools it may use, see services.py. Empty: none
     "model": lambda value: str(value or ""),
 }
 

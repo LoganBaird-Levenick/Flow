@@ -69,7 +69,7 @@ the newest Flow and the newest Chromium:
 
 **Make a backup.** Settings, logins, routines, bookmarks and cookies go into one file, encrypted with
 a password of your choice. `./flow restore` brings them back, here or on another computer. Both are
-also under **Settings → This installation**, where you can have old tasks deleted after a while.
+also under **Settings → System**, where you can have old tasks deleted after a while.
 
 ```bash
 ./flow backup
@@ -133,6 +133,23 @@ yourself. Flow does not solve CAPTCHAs; it stops and asks you.
 
 **Browser → Settings** holds languages, time zone, zoom, theme, search engine and more. They apply to
 every browser that Flow opens.
+
+## Your calendar and other services
+
+Under **Settings → Services** you connect programs that speak MCP, such as Google Calendar, Fastmail or
+Home Assistant. Then a booking also lands in your calendar, and "is anything planned on Friday?" needs no
+website.
+
+- **You choose for each task.** On the start page, **No services** opens the list. A task only knows the
+  tools of the services that you tick, and so does each routine.
+- **What only reads runs by itself. All else waits for you**, with what would be sent. You can allow it
+  once, for the task or for good, and under **Tools** you set it for each tool, or switch it off.
+- **Signing in** happens on the page of the service. Google wants you to register Flow there first; the
+  dialog has a link to its guide. Where a key is enough, enter that instead.
+- **At home**, give an IP address instead of a name that ends in `.local`. Flow only talks to services
+  over `http` or `https`. Those that are started as a command need a gateway in front of them.
+
+A script cannot use these tools, so a routine with services is done by the agent each time.
 
 ## Routines
 
@@ -270,11 +287,12 @@ split runs in one browser, however many you allow.
 ```
 
 The answer goes to stdout and the progress to stderr, so it fits into scripts. `./flow run --help`
-lists the options, and `./flow status` checks the browser, the firewall and the model.
+lists the options, such as `--service Calendar`, and `./flow status` checks the browser, the firewall and
+the model.
 
 ## From other programs
 
-Flow is an [MCP](https://modelcontextprotocol.io) server. **Settings → Other programs** shows the
+Flow is an [MCP](https://modelcontextprotocol.io) server. **Settings → Other agents** shows the
 command for Claude Code and the configuration for others. A program can hand over a whole task and
 wait for the answer, or run Python in a browser itself. The key it gets opens nothing but that. For
 programs that want to start a command instead of opening an address, there is `./flow mcp`.

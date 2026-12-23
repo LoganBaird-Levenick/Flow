@@ -9,6 +9,7 @@ import { playFilm } from "./film.js";
 import { examplesChanged } from "./home.js";
 import { makeRoutine } from "./routines.js";
 import { RowsView } from "./rows.js";
+import { serviceNames } from "./services.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { watchButton } from "./watch.js";
 import { LiveView, columns } from "./windows.js";
@@ -223,10 +224,11 @@ class TaskPage {
     keep($("task-title"), [task.title], () => task.title);
     $("task-title").title = task.title;
     const open = windows.length;
-    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large, task.sites, task.use_sites, task.spent, task.tokens, task.cost], () => [
+    keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large, task.sites, task.use_sites, serviceNames(task.services), task.spent, task.tokens, task.cost], () => [
       this.pausing ? h("span", { className: "state live" }, "Finishing this step…") : stateChip(shown),
       task.browsers > 1 && open && !large ? h("span", { className: "hint" }, `${open} of ${task.browsers} browsers open`) : null,
       task.sites.length ? h("span", { className: "tag", title: `Opens only: ${task.sites.join(", ")}` }, icon("lock", "small"), siteWords(task.sites)) : null,
+      task.services.length ? h("span", { className: "tag", title: `It may use ${serviceNames(task.services)}` }, icon("plug", "small"), serviceNames(task.services)) : null,
       task.use_sites.length ? h("span", { className: "tag", title: `Fills in and sends only on: ${task.use_sites.join(", ")}` }, icon("mouse-pointer-click", "small"), siteWords(task.use_sites)) : null,
       costTag(task),
       ...Object.entries(task.spent).map(([currency, amount]) => h("span", { className: "tag", title: task.spend ? `Spent, of at most ${moneyWords(task.spend)}` : "Spent in this task" }, icon("wallet", "small"), moneyWords(`${amount} ${currency}`))),

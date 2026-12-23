@@ -91,6 +91,9 @@ def steps_of(events: Sequence[dict[str, Any]]) -> str:
                 lines.append("the user did not allow that step")
             case "sign_in":
                 lines.append("signed in with a saved login")
+            case "tool_result":
+                worked = "used" if event["status"] == "ok" else "could not use"
+                lines.append(f"{worked} a tool of another program: {event['text'][:200]}")
     left_out = len(lines) - STEPS_SHOWN
     if left_out > 0:
         half = STEPS_SHOWN // 2

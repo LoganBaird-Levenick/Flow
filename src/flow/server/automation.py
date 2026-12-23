@@ -92,8 +92,9 @@ class Automation:
         }
         routine = store.edit({**own, **body, "script": ""})
         source.routine = routine.id
-        source.emit("user", text="Make this a routine.")
-        server.start(source, LEARN)
+        if not routine.services:  # the agent does it each time then, as it has just done
+            source.emit("user", text="Make this a routine.")
+            server.start(source, LEARN)
         return JSONResponse(self._public(routine), 201)
 
     async def get_routine(self, request: Request) -> JSONResponse:

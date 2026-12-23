@@ -4,7 +4,7 @@ import { picker } from "./controls.js";
 import { initDevices, notify } from "./devices.js";
 import { $, api, attempt, h, icon, keep, placeIcons, toast } from "./dom.js";
 import { initFiles, showFiles } from "./files.js";
-import { homeKnows, homeShows, initHome, takePage } from "./home.js";
+import { homeKnows, homeOpens, homeShows, initHome, takePage } from "./home.js";
 import { showLogins } from "./logins.js";
 import { initModels } from "./models.js";
 import { openPalette } from "./palette.js";
@@ -52,6 +52,7 @@ function navigate() {
   if (next === "files") showFiles();
   if (next === "logins") showLogins();
   if (part === "from") takePage(id);
+  if (next === "home" && moved) homeOpens(); // something may have been connected in the meantime
   if (next === "settings") { showSettings(id, state); if (moved) learn(); }
   if (next === "home" && matchMedia("(pointer: fine)").matches) $("task").focus({ preventScroll: true }); // no keyboard on phones
   showLatest();

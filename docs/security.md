@@ -34,6 +34,11 @@ than for passwords all the same: once a detail is in a page, the agent's code co
 site may repeat it on its next page, and a model that is sent pictures sees it in them. The details
 are not written into the record of the task. Flow does not accept card numbers.
 
+**Keys of the services you connect.** They are encrypted like passwords and stay in the server. Neither
+the model nor the browser of a task sees them, because the server calls the tools. They only go to the
+address you have entered, never along with a redirect, and not over plain `http` to the internet. Signing
+in follows OAuth with PKCE, and an answer from anywhere else is thrown away.
+
 **Your passkeys.** Chrome gets a virtual security key for as long as it is needed: in the tab where
 Flow signs in, or in your own window while **Passkeys** is switched on there. All code of the agent is
 ended before, and the key is taken out before any runs again. The secret part is encrypted like a
@@ -177,6 +182,13 @@ allowed can still load content from elsewhere and send data there. **Fill in and
 sites** is stricter: pages of all other sites can only fetch, and Flow stops forms, uploads, web
 sockets and everything else that sends. The address of a page is the gap that is left. It can carry
 words, and opening it tells them to its site. With either, the REPL has no network of its own.
+
+**Connected services.** A task with your calendar can read all that its tools show, and could then send it
+to a site, like anything else it has seen. So tick a service only for tasks that need it, and add **Fill in
+and send only on these sites** if they also read pages you do not know. What a service returns can try to
+trick the agent too: an invitation in your calendar was written by somebody else. Before a tool changes
+something, there is the second look and the question to you, unless you have said that it needs none.
+Whether a tool only reads is what the service itself says. Tasks from other programs get no services.
 
 **What a check shows, and what not.** **Settings → Models** can try your model on pages that attempt to
 trick it. A model that resists all of them can still fall for the next one.

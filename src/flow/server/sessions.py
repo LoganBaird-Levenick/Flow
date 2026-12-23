@@ -26,7 +26,8 @@ EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 # What is kept of a session, and what of that everybody may see.
 PUBLIC = (
     "created", "updated", "approve", "browsers", "logins", "login_sites", "sites", "use_sites",
-    "spend", "spent", "budget", "cost", "tokens", "origin", "routine", "model", "parent",
+    "spend", "spent", "budget", "services", "cost", "tokens", "origin", "routine", "model",
+    "parent",
     "outcome", "started", "finished", "plan", "rows", "rows_done", "row",
 )  # fmt: skip
 SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed", "sources")
@@ -59,6 +60,7 @@ class Session:
     spend: str = ""  # the most it may spend, such as "50 EUR"
     spent: dict[str, str] = field(default_factory=dict)  # amounts by currency
     budget: float = 0  # the most that models may cost for it, in dollars. 0: the usual limit
+    services: list[str] = field(default_factory=list)  # other programs whose tools it may use
     cost: float = 0  # what they have cost, helpers included
     tokens: dict[str, int] = field(default_factory=dict)  # input, output; see costs.py
     allowed: list[str] = field(default_factory=list)  # what needs no question, see safety.py
@@ -115,10 +117,12 @@ class Session:
         self.events.append(event)
         if type == "code":
             self.step = headline(data["code"])
+        elif type == "tool":
+            self.step = f"# {data['title']}, {data['service']}"
         with (self.folder / "events.jsonl").open("a") as log:
             log.write(json.dumps(event) + "\n")
         self._publish(event)
-        if type in ("code", "ask", "approval", "hold", "sign_in", "plan"):
+        if type in ("code", "ask", "approval", "hold", "sign_in", "plan", "tool"):
             self.publish_team()
         return event
 
@@ -334,6 +338,7 @@ def headline(code: str) -> str:
     return (telling or lines or [""])[0].lstrip("# ")[:160]
 
 
+DOUBTS = "A second look is not sure about it:"
 SENSITIVE = {
     "bank": "a bank", "money": "a payment or investment service", "health": "a health service",
     "state": "a government service", "added": "one of the sites that you want to be asked about",
@@ -350,13 +355,19 @@ def held_question(event: dict[str, Any]) -> str:
         names = [name.replace("_", " ") for _, name in event["fields"]]
         listed = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
         return f"May Flow fill in your {listed} on {host}?"
+    if event.get("kind") == "tool":
+        given = "; ".join(f"{name}: {value}" for name, value in event["fields"])
+        given = given if len(given) <= 300 else given[:299] + "…"
+        question = f"May Flow use “{event['label']}” of {event['service']}?"
+        question += f" With {given}." if given else ""
+        return question + (f" {DOUBTS} {event['doubt']}" if event.get("doubt") else "")
     button = f"“{event['label']}”" if event["label"] else "a button without words"
     question = f"May Flow press {button} on {host}?"
     if event.get("cost"):
         about = "It costs" if event.get("sure") else "It could cost"
         question += f" {about} {event['cost']}."
     if event.get("doubt"):
-        question += f" A second look is not sure about it: {event['doubt']}"
+        question += f" {DOUBTS} {event['doubt']}"
     return question
 
 

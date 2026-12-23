@@ -118,6 +118,7 @@ def run(options: argparse.Namespace) -> int:
             "spend": options.spend,
             "budget": options.budget,
             "plan": options.plan,
+            "services": services_named(client, options.service),
         }
         session = client.call("POST", "sessions", choices)["id"]
     client.call("POST", f"sessions/{session}/message", {"text": task})
@@ -175,7 +176,7 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 reply = terminal.ask("Run this code? [y/N, or say what to do instead]")
                 client.call("POST", path, decision(reply))
             case "hold":
-                for name, value in event["fields"]:
+                for name, value in event["fields"] if event["kind"] != "tool" else ():
                     about = "your " if event["kind"] == "details" else ""
                     terminal.line(f"  {name}: {about}{value}")
                 scopes = event["scopes"]
@@ -185,6 +186,12 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 refused = event["outcome"] == "refused"
                 text = f"not pressed: {event['reason']}" if refused else "checked and pressed"
                 terminal.line(f"─── “{event['label']}” {text}", RED if refused else DIM)
+            case "tool":
+                given = "".join(f"\n  {name}: {value}" for name, value in event["fields"])
+                terminal.line(f"─── {event['service']}: {event['title']}{given}", DIM)
+            case "tool_result":
+                style = DIM if event["status"] == "ok" else RED
+                terminal.line(event["text"][:2000], style)
             case "sign_in":
                 terminal.line(f"─── signing in to {event['site']}", DIM)
             case "source":
@@ -214,6 +221,17 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
             terminal.write("\n")
         print(in_words(answer, sources))
     return 0 if answer is not None and not failed else 1
+
+
+def services_named(client: Client, names: list[str]) -> list[str]:
+    """The ids of other programs that a task may use."""
+    if not names:
+        return []
+    known = {one["name"].lower(): one["id"] for one in client.call("GET", "services")["services"]}
+    if wrong := [name for name in names if name.lower() not in known]:
+        connected = ", ".join(sorted(known)) or "none"
+        raise CommandError(f"{wrong[0]!r} is not connected. Connected services: {connected}.")
+    return [known[name.lower()] for name in names]
 
 
 SCOPES = {"y": "once", "yes": "once", "t": "task", "a": "always"}
@@ -581,6 +599,10 @@ def main(argv: list[str] | None = None) -> int:
     task.add_argument(
         "-b", "--browsers", type=int, default=1, metavar="N",
         help="work on up to N parts of the task at the same time",
+    )  # fmt: skip
+    task.add_argument(
+        "--service", action="append", default=[], metavar="NAME",
+        help="let it use a program that you have connected, such as Calendar. Can be repeated",
     )  # fmt: skip
     logins = task.add_mutually_exclusive_group()
     logins.add_argument("--clean", action="store_true", help="work without your logins")

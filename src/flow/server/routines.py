@@ -66,6 +66,7 @@ class Routine:
     spend: str = ""
     budget: float = 0
     approve: str = "important"
+    services: list[str] = field(default_factory=list)  # whose tools it uses. A script cannot
     model: str = ""
     allowed: list[str] = field(default_factory=list)  # clicks that need no question any more
     created: float = field(default_factory=time.time)
@@ -479,9 +480,10 @@ class Routines:
     async def _work(self, routine: Routine, session: Session) -> None:
         how, trouble = "script", ""
         try:
-            if routine.script:
+            script = routine.script if not routine.services else ""
+            if script:
                 trouble = await self._replay(routine, session)
-            if not routine.script or trouble:
+            if not script or trouble:
                 how = "agent"
                 await self.server.agent(session).run(self._instructions(routine, trouble))
                 await self._drain(session)
@@ -519,7 +521,7 @@ class Routines:
 
     @staticmethod
     def may_learn(routine: Routine) -> bool:
-        return routine.attempts < MAX_ATTEMPTS
+        return routine.attempts < MAX_ATTEMPTS and not routine.services
 
     def _last_answer(self, routine: Routine) -> str:
         for run in reversed(routine.runs):
