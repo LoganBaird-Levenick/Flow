@@ -56,6 +56,8 @@ class Script:
         self.replies = list(replies)
         self.seen: list[list[Message]] = []
         self.looks: list[str] = []  # what a second look finds. Otherwise all is well
+        self.plans: list[str] = []  # what it wants to do, when it is asked for a plan
+        self.planned: list[str] = []  # what it was asked then
         self.looked: list[str] = []  # what it was shown
         self.checks: list[str] = []  # what a check of the answer finds. Otherwise no answer
         self.checked: list[str] = []  # what that was shown
@@ -76,6 +78,10 @@ class Script:
         if system.startswith("You check the answer"):
             self.checked.append(messages[0].text)
             yield say(self.checks.pop(0)) if self.checks else Reply(Message("assistant"))
+            return
+        if "tell the user how you will go about it" in system:
+            self.planned.append(messages[0].text)
+            yield say(self.plans.pop(0))
             return
         self.seen.append(list(messages))
         reply = self.replies.pop(0)
@@ -321,7 +327,7 @@ async def test_a_task_from_start_to_finish(flow, monkeypatch):
     session = await flow.begin("add", code("x = 40"), code("print(x + 2)", "c2"), say("It is 42."))
     await flow.finish()
     assert [e["type"] for e in flow.events()] == [
-        "user", "reply", "code", "result", "reply", "code", "result", "reply",
+        "user", "reply", "code", "picture", "result", "reply", "code", "result", "reply",
     ]  # fmt: skip
     assert flow.events("result")[1]["output"] == "42\n"
     assert flow.events("reply")[-1]["final"] and flow.events("reply")[-1]["text"] == "It is 42."

@@ -88,7 +88,8 @@ function roles() {
   });
   return h("div", { className: "panel" }, rows, h("div", { className: "item" },
     toggle("Compare each answer with the task", state.final_check !== false, (on) => saveRoles({ final_check: on }), "A fresh look before you get the answer. If something is missing, the agent goes on. It costs one more question to the model.")), h("div", { className: "item" },
-    toggle("Offer to repeat tasks", state.offers !== false, (on) => saveRoles({ offers: on }), "After a task whose answer changes with time, such as a price or a list of new flats.")));
+    toggle("Offer to repeat tasks", state.offers !== false, (on) => saveRoles({ offers: on }), "After a task whose answer changes with time, such as a price or a list of new flats.")), h("div", { className: "item" },
+    toggle("Keep a film of each task", state.film !== false, (on) => saveRoles({ film: on }), "A picture of the browser after each step, so that you can see later what happened. The pictures stay on this computer and are deleted together with the task.")));
 }
 
 /** What the models have cost this month, and where to stop. */

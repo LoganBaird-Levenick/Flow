@@ -91,12 +91,13 @@ def shortened(asked: Sequence[str]) -> str:
 
 
 async def ask(
-    connect: Callable[[], Awaitable[ChatModel]], system: str, question: str
-) -> tuple[str, Usage]:
+    connect: Callable[[], Awaitable[ChatModel]], system: str, question: str,
+    patience: float = PATIENCE_S,
+) -> tuple[str, Usage]:  # fmt: skip
     """One question in a conversation of its own. Returns no text if there was no answer."""
     model = None
     try:
-        async with asyncio.timeout(PATIENCE_S):
+        async with asyncio.timeout(patience):
             model = await connect()
             async with contextlib.aclosing(
                 model.stream(system, [Message("user", question)], [])

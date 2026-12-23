@@ -1,8 +1,12 @@
 // One task: its browsers side by side, or one of them large, next to the conversation.
+import { changeAndStart, saveAs, startAgain } from "./answer.js";
 import { Conversation } from "./chat.js";
 import { approvalPicker, moneyWords, siteWords } from "./choices.js";
 import { actions, dialog, field, sure } from "./controls.js";
 import { $, api, attempt, autosize, button, dollars, h, icon, keep, short } from "./dom.js";
+import { editExample } from "./examples.js";
+import { playFilm } from "./film.js";
+import { examplesChanged } from "./home.js";
 import { makeRoutine } from "./routines.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { watchButton } from "./watch.js";
@@ -51,7 +55,7 @@ class Tile {
   update({ session, number, title, large, alone, note }) {
     this.root.classList.toggle("large", large);
     this.root.dataset.state = stateOf(session)[0];
-    const doing = session.pending ? plain(session.pending.question) || "Waits for your answer"
+    const doing = session.pending ? (session.pending.kind === "plan" ? "Waits until you agree to its plan" : plain(session.pending.question) || "Waits for your answer")
       : String(describe(session.step)) || (session.status === "running" ? "Thinking" : "");
     keep(this.caption, [number, title, stateOf(session), doing, alone], () => [
       number ? h("span", { className: "number" }, number) : null,
@@ -139,7 +143,7 @@ class TaskPage {
     const helper = shown === task ? "" : shown.id;
     if ((this.helper?.id || "") !== helper) {
       this.helper?.close();
-      this.helper = helper ? new Conversation(helper, () => this.render()) : null;
+      this.helper = helper ? new Conversation(helper, () => this.render(), false) : null;
       if (this.helper) this.attach(this.helper);
     }
     this.lead.show(!this.helper);
@@ -163,7 +167,7 @@ class TaskPage {
       }
       tile.update({
         session, number: place + 1, title: session === task ? "Main agent" : session.title, large: view === large, alone,
-        note: { queued: "All browsers are in use. This starts as soon as one is free.", running: "The browser opens in a moment." }[session.status] || "This browser is closed. Your next message opens it again.",
+        note: { queued: "All browsers are in use. This starts as soon as one is free.", running: "The browser opens in a moment.", waiting: session.pending?.kind === "plan" ? "The browser opens when you agree to the plan." : "" }[session.status] || "This browser is closed. Your next message opens it again.",
       });
       if (!view.browser) tile.picture.classList.toggle("over", session.status === "idle");
     }
@@ -241,8 +245,13 @@ class TaskPage {
 
   /** What can be done with a task as a whole. */
   menu(task) {
-    const idle = task.status === "idle";
+    const idle = task.status === "idle", { first, acted } = this.lead;
     return actions(button("ellipsis", "More", { bare: true }), () => [
+      acted || this.team.helpers.length ? { icon: "film", label: "Watch what happened", run: () => playFilm(task.id, task.title) } : null,
+      idle && first ? { icon: "rotate-ccw", label: "Do it again", run: () => startAgain(task.id) } : null,
+      idle && first ? { icon: "play", label: "Do it again with changes", run: () => changeAndStart(task.id, first) } : null,
+      idle && task.outcome === "done" ? { icon: "file-text", label: "Save the result as a PDF", run: () => saveAs(task.id, "pdf") } : null,
+      first ? { icon: "bookmark", label: "Save as an example", run: () => editExample({ title: task.title.slice(0, 80), text: first, browsers: task.browsers, logins: task.logins }, examplesChanged) } : null,
       idle && task.outcome === "done" && !task.routine ? { icon: "repeat", label: "Make this a routine", run: () => makeRoutine(task) } : null,
       { icon: "pencil", label: "Rename", run: () => dialog("Rename task", (close) => {
         const title = h("input", { value: task.title, required: true, maxLength: 120 });

@@ -97,6 +97,11 @@ def chosen(data: dict[str, Any]) -> dict[str, Any]:
     return {name: clean(data[name]) for name, clean in CHOICES.items() if name in data}
 
 
+def again(session: Any) -> dict[str, Any]:
+    """The choices of a task, to do the same thing once more."""
+    return {**choices_of(session), "plan": session.plan}
+
+
 def choices_of(source: Any) -> dict[str, Any]:
     """Those of a session or a routine, for another one."""
     return {name: getattr(source, name) for name in CHOICES}

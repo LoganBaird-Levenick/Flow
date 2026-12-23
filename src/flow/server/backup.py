@@ -65,6 +65,7 @@ class Backup:
             "settings": (self._settings, self._restore_settings),
             "logins": (self._logins, self._restore_logins),
             "routines": (self._routines, self._restore_routines),
+            "examples": (self._examples, self._restore_examples),
             "browser": (self._browser, self._restore_browser),
         }
 
@@ -109,6 +110,14 @@ class Backup:
 
     async def _restore_routines(self, routines: list[dict[str, Any]]) -> dict[str, int]:
         return {"routines": self.server.routines.store.restore(routines)}
+
+    async def _examples(self) -> list[dict[str, Any]]:
+        return self.server.examples.all
+
+    async def _restore_examples(self, examples: list[dict[str, Any]]) -> dict[str, int]:
+        for example in examples:
+            self.server.examples.put(example, str(example.get("id") or ""))
+        return {"examples": len(examples)}
 
     async def _browser(self) -> dict[str, Any]:
         return await self.server.sandbox.profile()

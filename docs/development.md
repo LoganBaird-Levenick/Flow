@@ -26,6 +26,9 @@ src/flow/
     review.py      the second look at a step, money.py what it costs, safety.py what you allowed
     finish.py      the look at an answer before the user gets it; sources.py: where its facts are from
     costs.py       tokens and prices of models, and the limits; bench.py: lists of tasks from outside
+    plan.py        what the agent wants to do, for the user to agree to before the start
+    film.py        pictures of each step; page.py: a result as one file; examples.py: tasks to start from
+    everyday.py    the API for these, and for looking into files
     personal.py, automation.py   the API for logins and settings, and for routines and alerts
     prompts.py     everything the model is told
     sessions.py    conversations and how they are stored
@@ -39,6 +42,7 @@ src/flow/
       chat.js        a conversation, from its stream of events
       windows.js     live pictures of browsers; watch.js: click a part of a page to watch it
       chart.js       values over time; script.js: the editor for scripts of routines
+      answer.js      what can be done with an answer; film.js, viewer.js: watch a task, look into files
       sw.js          shows alerts when Flow is not open
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket
@@ -55,6 +59,7 @@ src/flow/
     site_check.py, site.js   goes through a website and writes a report about its faults
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
     passkeys.py    Chrome's virtual security key, with the passkeys that Flow keeps
+    preview.py     looks into PDFs, pictures and tables; viewer.py: runs it, and prints pages as PDF
     settings.py    the user's browser settings, as policies and preferences of Chrome
     bridge.py      makes Playwright's async API synchronous and interruptible
   cli.py           the `flow` command

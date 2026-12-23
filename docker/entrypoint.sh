@@ -34,7 +34,7 @@ if [[ -n ${FLOW_ALLOWED_DOMAINS:-} ]]; then repl_network=off; fi
 # one. It listens on port 9222 + n. See desktop.py. The REPL of a task that may open certain
 # sites only runs as offline<n> instead, and never gets to the network.
 agents="1002, 1301-1315"
-offline="1401-1415"
+offline="1401-1415, 1500" # 1500: the viewer, which reads files and prints pages
 own_browser_only() {
   local n user
   for n in {0..15}; do

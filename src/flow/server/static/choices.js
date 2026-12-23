@@ -93,7 +93,10 @@ export function loginsPicker(value, onchange = () => {}) {
   });
   const root = picker({ label: "Logins", options: options(), value: some.length ? "some" : Boolean(value), onchange: () => onchange(root.all) });
   Object.defineProperty(root, "all", { get: () => (root.value === "some" ? some : root.value) });
-  Object.defineProperty(root, "choices", { get: () => ({ logins: Boolean(root.value), login_sites: root.value === "some" ? some : [] }) });
+  Object.defineProperty(root, "choices", {
+    get: () => ({ logins: Boolean(root.value), login_sites: root.value === "some" ? some : [] }),
+    set: (next) => { some = next.login_sites || []; root.setOptions(options(), next.logins && some.length ? "some" : Boolean(next.logins)); },
+  });
   return root;
 }
 

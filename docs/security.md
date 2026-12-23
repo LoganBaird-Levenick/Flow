@@ -81,6 +81,16 @@ elsewhere will ask for it again.
 as users that cannot look into the folder of the other tasks. What they saved can be read by tasks with
 logins but not changed by them.
 
+**Files that you open in Flow.** They can come from anywhere. A PDF or a picture is turned into plain
+pictures, and a table into text, by a process of its own in the sandbox. It runs as a user that can
+read nothing else and has no network, so a file made to break its reader does not get far. The
+interface never shows the file itself. A result that you save as a page contains no scripts, loads
+nothing, and has what the model wrote as text only.
+
+**The film of a task.** A picture of the browser is kept for each step, also of pages where you are
+signed in. The pictures lie next to the conversation in the `data` volume, are not encrypted, and are
+deleted together with the task. Switch them off under **Settings → Models**.
+
 **The user interface.** It listens on `127.0.0.1` only. Each browser that you let in gets a key of
 its own, in a `SameSite=Strict` cookie, so other websites you visit cannot use it. Flow keeps only a
 hash of the key, and you can sign out any device under **Settings → Devices**. A code that lets in a

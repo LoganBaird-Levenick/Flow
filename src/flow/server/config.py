@@ -237,6 +237,7 @@ class Settings:
             "active": self.active, "models": models, "roles": roles, "limits": limits,
             "final_check": self.results.get("final_check", True),
             "offers": self.results.get("offers", True),
+            "film": self.results.get("film", True),
         }  # fmt: skip
 
     def token(self) -> str:

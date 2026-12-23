@@ -87,7 +87,7 @@ async def test_parts_are_done_side_by_side(team, browsers):  # noqa: F811
     assert session.conclusion == "a wins" and session.outcome == "done"
     # Two browsers for three parts, and the lead's own is one of them.
     assert browsers.log == ["open b0 with logins"]
-    places = [h.events[2]["output"].strip() for h in session.helpers]
+    places = [h.events_of("result")[0]["output"].strip() for h in session.helpers]
     assert sorted(places[:2]) == ["b0", "main"] and places[2] in ("b0", "main")
 
     first, second = crew.lead.seen[0][0].text, crew.lead.seen[1][-1].text

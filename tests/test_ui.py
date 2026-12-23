@@ -694,3 +694,92 @@ async def test_watching_a_part_of_a_page(ui, picks):  # noqa: F811
     await expect(ui.locator("#routines-title")).to_have_text("Walnut desk on shop.test")
     [routine] = ui.flow.server.routines.store.routines.values()
     assert "now < 400.0" in routine.script and routine.schedule == {"every": 60}
+
+
+async def test_a_plan_before_the_start(ui):
+    ui.flow.model = Script(code("print(1)"), say("All in prices.csv."), say("And again."))
+    ui.flow.model.plans = ["1. Open the shop.\n2. Note the prices.\nQUESTION: Which one?",
+                           "1. Open the other shop."]  # fmt: skip
+    await ui.flow.http.put("/api/files/prices.csv", content=b"what,price\nsocks,5\n")
+    await ui.get_by_label("Task", exact=True).fill("Collect the prices")
+    await ui.get_by_role("button", name="Plan first").click()
+    await ui.get_by_role("button", name="Start").click()
+
+    card = ui.locator(".agree")
+    await expect(card.locator("li")).to_have_text(["Open the shop.", "Note the prices."])
+    await expect(card).to_contain_text("Which one?")
+    await card.get_by_placeholder("Your answer").fill("The other one")
+    await card.get_by_role("button", name="Answer").click()
+    await expect(card.nth(1).locator("li")).to_have_text(["Open the other shop."])
+    await expect(card.nth(0)).to_contain_text("An earlier plan")
+    await card.nth(1).get_by_role("button", name="Edit").click()
+    await card.nth(1).get_by_label("Steps, one per line").fill("Open the other shop.\nBuy nothing.")
+    await card.nth(1).get_by_role("button", name="Start").click()
+    await expect(card.nth(1)).to_contain_text("The plan you agreed to")
+    await expect(card.nth(1).locator("li")).to_have_count(2)
+
+    # Below the answer: its file, the film, and the same once more
+    tools = ui.locator(".answer-tools")
+    await expect(tools).to_be_visible()
+    assert "2. Buy nothing." in ui.flow.model.seen[0][0].text
+    await tools.get_by_role("button", name="prices.csv").click()
+    dialog = ui.get_by_role("dialog")
+    await expect(dialog.locator("tbody td")).to_have_text(["socks", "5"])
+    await dialog.get_by_role("button", name="Close").click()
+    await tools.get_by_role("button", name="Watch").click()
+    await expect(dialog.locator("img")).to_be_visible()  # it plays until there is a page
+    await ui.keyboard.press("Space")
+    await expect(dialog.get_by_role("button", name="Play")).to_be_visible()
+    await dialog.get_by_label("Step", exact=True).press("End")
+    await expect(dialog.locator(".film-line")).to_contain_text("All in prices.csv.")
+    await dialog.get_by_role("button", name="Close").click()
+
+    await tools.get_by_role("button", name="Again").click()
+    await ui.get_by_role("menuitem", name="With changes").click()
+    await expect(ui.get_by_label("Task", exact=True)).to_have_value("Collect the prices")
+    await expect(ui.get_by_role("button", name="Plan first")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    await ui.get_by_role("button", name="Plan first").click()
+    await ui.get_by_role("button", name="Start").click()
+    await expect(ui.locator("#log-slot .md").last).to_have_text("And again.")
+
+
+async def test_examples_of_your_own(ui, tmp_path):
+    await ui.get_by_role("button", name="Add your own").click()
+    dialog = ui.get_by_role("dialog")
+    await dialog.get_by_label("Name").fill("Look up a word")
+    await dialog.get_by_label("Task").fill("What does [word] mean in [language]?")
+    await dialog.get_by_role("button", name="Save").click()
+    own = ui.locator(".own")
+    await own.get_by_role("button", name="Look up a word", exact=False).first.click()
+    task = ui.get_by_label("Task", exact=True)
+    assert await task.evaluate("t => t.value.slice(t.selectionStart, t.selectionEnd)") == "[word]"
+    await ui.get_by_role("button", name="Start").click()
+    await expect(ui.locator("#toasts")).to_contain_text("Fill in the part in brackets first.")
+
+    await own.get_by_role("button", name="More about").click()
+    async with ui.expect_download() as download:
+        await ui.get_by_role("menuitem", name="Save as a file").click()
+    file = tmp_path / "example.json"
+    await (await download.value).save_as(file)
+    await ui.wait_for_timeout(250)  # a menu does not open again with the click that closed it
+    await own.get_by_role("button", name="More about").click()
+    await ui.get_by_role("menuitem", name="Delete").click()
+    await dialog.get_by_role("button", name="Delete").click()
+    await expect(own).to_have_count(0)
+    await ui.locator("#starters-tools input").set_input_files(file)
+    await expect(own).to_contain_text("What does [word] mean in [language]?")
+
+
+async def test_looking_into_files(ui):
+    http = ui.flow.http
+    await http.put("/api/files/notes.md", content=b"# Notes\n\nSome **words**")
+    await http.put("/api/files/what.bin", content=b"\0\1")
+    await ui.get_by_role("link", name="Files").click()
+    dialog = ui.get_by_role("dialog")
+    await ui.get_by_role("button", name="notes.md", exact=True).click()
+    await expect(dialog.locator("h1, h2").last).to_have_text("Notes")
+    await dialog.get_by_role("button", name="Close").click()
+    await ui.get_by_role("button", name="what.bin", exact=True).click()
+    await expect(dialog).to_contain_text("Flow cannot show this file")

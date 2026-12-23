@@ -26,6 +26,8 @@ watch and take over at any time.
 - **Answers you can check.** Behind each fact is a mark. It leads to the words on the page, with a
   link and a picture of the spot. Before you get the answer, a fresh look compares it with your task
   and sends the agent back if something is missing.
+- **It shows its plan, and what it did.** For a larger task, see the plan first and change it. Afterwards,
+  watch the task like a film, picture by picture, or save the result with its sources as a PDF.
 - **A Python REPL instead of a list of tools.** The agent works by writing Python in a persistent,
   sandboxed session. Variables survive between steps, so it can loop over pages, clean up data with
   pandas, plot it and save files, in one go rather than click by click.
@@ -72,6 +74,17 @@ also under **Settings → This installation**, where you can have old tasks dele
 ```bash
 ./flow backup
 ```
+
+## Tasks
+
+- **Plan first.** With this switched on, Flow writes down what it is going to do and waits. You can edit
+  the steps, say what to change, or call it off. No browser opens before you agree.
+- **Below each answer** are the files it mentions, which open right there: PDFs, pictures, tables and
+  texts. **Save** makes one file of the answer and its sources, as PDF or web page. **Watch** shows
+  what the browsers looked like at each step. **Again** repeats the task, as it was or with changes.
+- **Examples of your own.** Save a task with gaps in `[brackets]`, under **Save as an example** in the
+  menu of a task or **Add your own** on the start page. Flow asks for the gaps before the start. An
+  example can be saved as a file for somebody else.
 
 ## Your browser, your logins
 

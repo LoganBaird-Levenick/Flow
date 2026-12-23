@@ -1,4 +1,5 @@
 // Renders a session's event stream: as a conversation, and as a notebook of what ran.
+import { answerTools } from "./answer.js";
 import { select } from "./controls.js";
 import { api, attempt, dollars, h, icon, seconds, toast } from "./dom.js";
 import { citing } from "./sources.js";
@@ -30,8 +31,10 @@ const heading = (picture, text) => h("h3", {}, icon(picture), text);
 
 export class Conversation {
   /** `changed` is called with the state of the team whenever there is a new one. */
-  constructor(id, changed = () => {}) {
+  constructor(id, changed = () => {}, whole = true) {
     this.id = id;
+    this.whole = whole; // not just a part of a task
+    this.first = ""; // what the user asked for at the beginning
     this.changed = changed;
     this.steps = new Map(); // tool-call id -> nodes
     this.parts = new Map(); // session id of a helper -> its row in the plan
@@ -126,6 +129,40 @@ export class Conversation {
     this.changed(team);
   }
 
+  /** What the agent is going to do. Nothing happens before the user has agreed. */
+  on_plan({ id, steps, question }) {
+    this.clearLive();
+    const list = h("ol", { className: "steps" }, steps.map((step) => h("li", {}, step)));
+    const lines = h("textarea", { rows: Math.max(3, steps.length + 1), value: steps.join("\n"), "aria-label": "Steps, one per line", hidden: Boolean(steps.length) });
+    const input = h("input", { placeholder: question ? "Your answer" : "Or say what to change" });
+    const send = (body) => attempt(() => this.post("answer", { id, ...body }));
+    const ask = attempt(async () => { if (!input.value.trim()) return input.focus(); await this.post("message", { text: input.value.trim() }); });
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); ask(); } });
+    const start = attempt(() => this.post("answer", { id, approved: true, text: question ? input.value.trim() : "", ...(lines.hidden ? {} : { steps: lines.value.split("\n") }) }));
+    const edit = h("button", { type: "button", className: "outline", onclick: () => { list.hidden = true; lines.hidden = edit.hidden = false; edit.hidden = true; lines.focus(); } }, "Edit");
+    edit.hidden = !steps.length;
+    const row = h("div", { className: "stack" },
+      question ? h("p", { className: "doubt" }, icon("circle-question-mark"), h("span", {}, question)) : null,
+      h("div", { className: "row" }, input, h("button", { type: "button", className: "outline", onclick: ask }, question ? "Answer" : "Change")),
+      h("div", { className: "row" }, h("button", { type: "button", className: "primary", onclick: start }, "Start"), edit, h("button", { type: "button", className: "quiet", onclick: send({ approved: false }) }, "Don't do it")));
+    const node = h("div", { className: "card agree" }, heading("list-checks", steps.length ? "This is the plan" : "There is no plan yet"),
+      steps.length ? null : h("p", {}, "The model has not written a usable one. Write the steps yourself, one per line, or start without."), list, lines, row);
+    this.steps.set(`plan-${id}`, { node, row, list, lines });
+    this.add(node);
+  }
+
+  on_planned({ id, approved, steps }) {
+    const plan = this.steps.get(`plan-${id}`);
+    if (!plan) return;
+    plan.row.remove();
+    plan.lines.remove();
+    plan.list.hidden = false;
+    plan.list.replaceChildren(...steps.map((step) => h("li", {}, step)));
+    plan.node.classList.add("done");
+    if (approved) plan.node.firstChild.lastChild.textContent = "The plan you agreed to";
+    else plan.node.firstChild.lastChild.textContent = "An earlier plan";
+  }
+
   /** The plan: which parts there are, and how each of them is doing. */
   on_delegate({ parts }) {
     this.clearLive();
@@ -146,6 +183,8 @@ export class Conversation {
   }
 
   on_user({ text }) {
+    this.first ||= text;
+    this.tools?.remove();
     const limit = this.steps.get("limit");
     if (limit?.row) { limit.row.remove(); limit.node.classList.add("done"); }
     this.steps.get("offer")?.node.remove();
@@ -197,6 +236,11 @@ export class Conversation {
     this.clearLive();
     if (thinking) this.add(h("details", { className: "thinking" }, h("summary", {}, "Thought", icon("chevron-right", "small")), h("div", {}, thinking)));
     if (text) this.add(citing(markdown(text), this.sources, (name) => `/api/sessions/${this.id}/images/${name}`, final));
+    if (final && text && this.whole) {
+      this.tools?.remove();
+      this.tools = answerTools({ id: this.id, text, first: this.first, acted: this.acted });
+      this.add(this.tools);
+    }
     if (usage?.input && usage.context) {
       const used = usage.input + usage.output;
       this.meter = {
@@ -208,6 +252,7 @@ export class Conversation {
   }
 
   on_code({ id, code, by }) {
+    this.acted ||= by !== "user";
     const what = describe(code);
     const mark = h("span", { className: "mark busy" });
     const time = h("span", { className: "time" });

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..sandbox.sensitive import kind_of
 from . import money, review
+from .film import filming
 from .mailbox import Mailbox
 from .managers import Manager, ManagerError
 from .models import ChatModel
@@ -68,8 +69,9 @@ class Steps:
     def __init__(
         self, session: Session, sandbox: Sandbox, vault: Vault, routines: Routines,
         safety: Safety, mailbox: Mailbox, manager: Manager,
-        connect: Callable[[], Awaitable[ChatModel]], limit: int,
+        connect: Callable[[], Awaitable[ChatModel]], limit: int, pictures: bool = False,
     ) -> None:  # fmt: skip
+        self.pictures = pictures  # whether a film is made of what happens
         self.session = session
         self.sandbox = sandbox
         self.vault = vault
@@ -86,9 +88,20 @@ class Steps:
     async def execute(
         self, code: str, *, timeout: float = 120, observe: bool = True,
         on_output: Callable[[str], Awaitable[None]] | None = None, guard: str = "",
+        step: str = "",
     ) -> CellResult:  # fmt: skip
         """Run code. `guard` holds clicks back: "words" those whose words say that they send, buy
-        or delete something, "all" also those whose words say nothing."""
+        or delete something, "all" also those whose words say nothing. `step` is the id of what
+        this belongs to in the film of the task."""
+        if step and self.pictures:
+            async with filming(self.session, self.sandbox, step):
+                return await self._execute(code, timeout, observe, on_output, guard)
+        return await self._execute(code, timeout, observe, on_output, guard)
+
+    async def _execute(
+        self, code: str, timeout: float, observe: bool,
+        on_output: Callable[[str], Awaitable[None]] | None, guard: str,
+    ) -> CellResult:  # fmt: skip
         while True:
             result = await self.sandbox.execute(
                 self.session.id, code, browser=self.session.browser, timeout=timeout,

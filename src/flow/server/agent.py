@@ -8,11 +8,12 @@ import json
 import logging
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
-from . import finish, money, prompts
+from . import finish, money, plan, prompts
 from .costs import Costs
 from .fleet import Fleet
 from .models import ChatModel, Delta, Message, ModelError, Reply, ToolCall
@@ -82,6 +83,10 @@ def read_parts(value: Any) -> list[tuple[str, str]]:
     return parts
 
 
+class NotWanted(Exception):
+    """The user has seen the plan and does not want this after all."""
+
+
 class Agent:
     """Works on one session until the model gives a final answer."""
 
@@ -140,6 +145,8 @@ class Agent:
         outcome, trouble = "failed", ""
         try:
             await self._meet_the_model()
+            if session.plan and not session.history and not session.lead:
+                text = await self._plan_first(text)
             async with self.fleet.use(session):
                 self._keep_history_valid()
                 session.history.append(Message("user", await self._with_context(text)))
@@ -149,6 +156,9 @@ class Agent:
         except asyncio.CancelledError:
             outcome = "stopped"
             session.emit("notice", level="info", text="Stopped.")
+        except NotWanted:
+            outcome = "stopped"
+            session.emit("notice", level="info", text="Not started.")
         except (ModelError, SandboxError) as error:
             trouble = str(error)
             session.emit("notice", level="error", text=trouble)
@@ -164,6 +174,42 @@ class Agent:
             session.end(outcome, trouble)
             if self.model is not None:
                 await self.model.close()
+
+    async def _plan_first(self, text: str) -> str:
+        """Agree with the user on how to go about it. Returns the task together with the plan."""
+        session = self.session
+        remark, before = "", None
+        while True:
+            session.step = "Making a plan"
+            session.publish_team()
+            made, usage = await plan.make(
+                self.connect, session.user_messages, session.browsers, before, remark
+            )
+            session.count("plan", usage)
+            if before is not None and not made.steps:
+                made = before  # nothing usable came back: better the last one than none
+            id = uuid.uuid4().hex[:8]
+            session.emit("plan", id=id, steps=made.steps, question=made.question)
+            reply = await session.wait_for_user("plan", id)
+            approved = bool(reply.get("approved"))
+            remark = str(reply.get("text") or "").strip()
+            if approved and "steps" in reply:
+                made.steps = plan.clean(reply["steps"])
+            session.emit("planned", id=id, approved=approved, steps=made.steps, text=remark)
+            if approved:
+                break
+            if not remark:
+                raise NotWanted
+            if remark != session.user_messages[-1]:
+                session.user_messages.append(remark)
+            before = made
+        if remark:
+            session.user_messages.append(remark)
+            text = f"{text}\n\n{remark}"
+        if not made.steps:
+            return text
+        session.user_messages.append(f"(agreed to this plan)\n{made}")
+        return plan.AGREED.format(text=text, plan=made)
 
     async def _meet_the_model(self) -> None:
         try:
@@ -530,7 +576,7 @@ class Agent:
             timeout = min(max(float(call.arguments.get("timeout") or 120), 1), 900)
         except (TypeError, ValueError):
             timeout = 120
-        result = await self._execute(code, timeout=timeout, guard="all")
+        result = await self._execute(code, timeout=timeout, guard="all", step=call.id)
         images = self.steps.show_result(call.id, result)
         state = f"<browser_state>\n{result.state}\n</browser_state>" if result.state else ""
         notes = await self.steps.settle_held(result)
@@ -599,9 +645,12 @@ class Agent:
         return self._result(call, text, is_error=not ok)
 
     async def _execute(
-        self, code: str, *, timeout: float = 120, observe: bool = True, guard: str = ""
-    ) -> CellResult:
-        result = await self.steps.execute(code, timeout=timeout, observe=observe, guard=guard)
+        self, code: str, *, timeout: float = 120, observe: bool = True, guard: str = "",
+        step: str = "",
+    ) -> CellResult:  # fmt: skip
+        result = await self.steps.execute(
+            code, timeout=timeout, observe=observe, guard=guard, step=step
+        )
         if result.fresh and self.session.variables:
             self.repl_lost = True
         self.session.variables = result.variables

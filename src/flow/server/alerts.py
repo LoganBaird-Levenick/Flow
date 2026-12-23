@@ -180,7 +180,7 @@ class Alerts:
         pending = task.summary()["pending"] or {}
         text = pending.get("question") or "It wants to run some code."
         question = None
-        if session.pending.kind in ("approve", "hold"):  # yes or no
+        if session.pending.kind in ("approve", "hold", "plan"):  # yes or no
             question = Question(session, session.pending.id, secrets.token_urlsafe(12))
             self.questions[question.code] = question
         self.send(f"Needs you: {task.title}", text, session, urgent=True, question=question)

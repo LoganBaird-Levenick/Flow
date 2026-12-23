@@ -34,6 +34,8 @@ from .config import Settings
 from .costs import Costs, Metered
 from .daily import Daily
 from .devices import Devices
+from .everyday import Everyday
+from .examples import Examples
 from .fleet import MAIN, Fleet
 from .installation import Installation
 from .mailbox import Mailbox
@@ -87,6 +89,8 @@ class Server:
         self.mcp = Mcp(self)
         self.personal = Personal(self)
         self.automation = Automation(self)
+        self.examples = Examples(settings.data_dir / "examples.json")
+        self.everyday = Everyday(self)
         self.installation = Installation(self)
 
     # -- running the agent ----------------------------------------------------------------
@@ -118,6 +122,7 @@ class Server:
             session, self.sandbox, self.vault, self.routines, self.safety, self.mailbox,
             self.manager,
             self.connection(session, "checks"), limit=20_000,
+            pictures=self.settings.results.get("film", True) and session.origin != "check",
         )  # fmt: skip
 
     def agent(self, session: Session) -> Agent:
@@ -144,7 +149,8 @@ class Server:
         session.task.add_done_callback(lambda _: self.fleet.wake())
 
     def new_session(self, options: dict[str, Any], origin: str = "") -> Session:
-        return self.store.create(origin=origin, **chosen(options))
+        plan = options.get("plan") is True and not origin  # nobody is there to agree to one
+        return self.store.create(origin=origin, plan=plan, **chosen(options))
 
     def say(self, session: Session, text: str) -> None:
         """A message from the user, or from whoever gives the task."""
@@ -197,7 +203,7 @@ class Server:
         body = await body_of(request)
         self.settings.set_roles(body.get("roles") or {})
         self.costs.set_limits(body.get("limits") or {})
-        for name in ("final_check", "offers"):
+        for name in ("final_check", "offers", "film"):
             if name in body:
                 self.settings.results[name] = bool(body[name])
                 self.settings.save()
@@ -568,6 +574,7 @@ class Server:
                 *self.devices.routes(),
                 *self.personal.routes(),
                 *self.automation.routes(),
+                *self.everyday.routes(),
                 *self.safety.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),

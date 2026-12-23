@@ -578,7 +578,7 @@ class Routines:
             id = f"script_{len(session.events)}"
             session.emit("code", id=id, code=script, by="routine")
             result = await steps.execute(
-                script, timeout=SCRIPT_TIME_S, observe=False, guard="words"
+                script, timeout=SCRIPT_TIME_S, observe=False, guard="words", step=id
             )  # fmt: skip
             steps.show_result(id, result)
             await steps.settle_held(result, look=False)

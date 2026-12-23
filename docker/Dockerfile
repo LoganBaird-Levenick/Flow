@@ -108,6 +108,7 @@ RUN groupadd --gid 10001 flow \
     && groupadd --gid 1101 visitors \
     && useradd --uid 1001 --groups workspace --no-create-home --home-dir /data/profile browser \
     && useradd --uid 1002 --groups workspace --no-create-home --home-dir /data/browsers/main/home agent \
+    && useradd --uid 1500 --no-create-home --home-dir /nonexistent viewer \
     && for n in $(seq 15); do \
         useradd --uid $((1200 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/profile" "browser$n" \
         && useradd --uid $((1300 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "agent$n" \

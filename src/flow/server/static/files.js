@@ -1,6 +1,7 @@
 // Files in the shared workspace.
 import { actions, blank, sure } from "./controls.js";
 import { $, api, attempt, button, dropZone, h, icon } from "./dom.js";
+import { fileIcon, fileName, fileUrl as url, openFile, save } from "./viewer.js";
 
 const size = (bytes) => {
   const units = ["B", "KB", "MB", "GB"];
@@ -8,10 +9,7 @@ const size = (bytes) => {
   for (; bytes >= 1000 && n < 3; n++) bytes /= 1000;
   return `${n && bytes < 10 ? bytes.toFixed(1) : Math.round(bytes)} ${units[n]}`;
 };
-const url = (path) => `files/${path.split("/").map(encodeURIComponent).join("/")}`;
 
-const KINDS = [[/\.(png|jpe?g|gif|webp|svg|avif)$/i, "image"], [/\.(xlsx?|csv|ods|tsv)$/i, "file-spreadsheet"], [/\.(pdf|docx?|md|txt|odt|rtf)$/i, "file-text"], [/\.(py|js|json|html?|xml|sh|ya?ml)$/i, "file-code"]];
-const kindOf = (path) => KINDS.find(([pattern]) => pattern.test(path))?.[1] || "file";
 
 export const showFiles = attempt(async () => {
   const files = (await api("GET", "files")).sort((a, b) => b.mtime - a.mtime);
@@ -27,16 +25,16 @@ export const showFiles = attempt(async () => {
 });
 
 function row(file) {
-  const address = `/api/${url(file.path)}`, name = file.path.split("/").pop();
+  const download = () => save(`/api/${url(file.path)}`, fileName(file.path));
   const more = actions(button("ellipsis", `More about ${file.path}`, { bare: true }), () => [
-    { icon: "download", label: "Download", run: () => h("a", { href: address, download: name }).click() },
+    { icon: "download", label: "Download", run: download },
     { icon: "trash", label: "Delete", danger: true, run: attempt(async () => {
       if (!await sure("Delete this file?", `${file.path} will be gone for all tasks.`, "Delete")) return;
       await api("DELETE", url(file.path));
       showFiles();
     }) },
   ]);
-  return h("tr", {}, h("td", {}, h("a", { href: address, download: name }, icon(kindOf(file.path)), file.path)),
+  return h("tr", {}, h("td", {}, h("button", { type: "button", className: "name", title: `Open ${file.path}`, onclick: () => openFile(file.path) }, icon(fileIcon(file.path)), h("span", {}, file.path))),
     h("td", { className: "num" }, size(file.size)),
     h("td", { className: "num when" }, new Date(file.mtime * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })),
     h("td", { className: "num" }, more));

@@ -27,7 +27,7 @@ EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 PUBLIC = (
     "created", "updated", "approve", "browsers", "logins", "login_sites", "sites", "use_sites",
     "spend", "spent", "budget", "cost", "tokens", "origin", "routine", "model", "parent",
-    "outcome", "started", "finished",
+    "outcome", "started", "finished", "plan",
 )  # fmt: skip
 SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allowed", "sources")
 
@@ -36,7 +36,7 @@ SAVED = ("title", *PUBLIC, "user_messages", "told", "variables", "notes", "allow
 class Pending:
     """Something the agent waits for the user to answer."""
 
-    kind: str  # "ask" | "approve" | "hold"
+    kind: str  # "ask" | "approve" | "hold" | "plan"
     id: str
     future: asyncio.Future[dict[str, Any]]
 
@@ -65,6 +65,7 @@ class Session:
     origin: str = ""  # who started it: "" for the user, or routine | mcp | check
     routine: str = ""  # the routine it is a run of, or that it was the model for
     model: str = ""  # the id of a model, if not the one in use
+    plan: bool = False  # the user wants to see a plan before it starts
     parent: str = ""  # for a helper: the task it belongs to
     outcome: str = ""  # of the last run: done | failed | stopped
     started: float = 0  # the last run
@@ -89,6 +90,7 @@ class Session:
     pending: Pending | None = None
     inbox: list[str] = field(default_factory=list)  # messages sent while the agent works
     harmless: set[str] = field(default_factory=set)  # buttons that a second look found nothing in
+    looks: str = ""  # of its latest picture, to tell whether the next one shows anything new
     unpaused: asyncio.Event = field(default_factory=asyncio.Event)
     subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     listener: Callable[[Session], None] | None = None  # is told when the status changes
@@ -112,7 +114,7 @@ class Session:
         with (self.folder / "events.jsonl").open("a") as log:
             log.write(json.dumps(event) + "\n")
         self._publish(event)
-        if type in ("code", "ask", "approval", "hold", "sign_in"):
+        if type in ("code", "ask", "approval", "hold", "sign_in", "plan"):
             self.publish_team()
         return event
 
@@ -253,6 +255,19 @@ class Session:
         path.write_bytes(base64.b64decode(data))
         return Image(str(path), mime), name
 
+    def keep_picture(self, jpeg: bytes) -> str:
+        """One of the pictures for the film of the task. Returns its name."""
+        name = f"{uuid.uuid4().hex[:12]}.jpg"
+        path = self.folder / "images" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(jpeg)
+        return name
+
+    def image(self, name: str) -> bytes | None:
+        with contextlib.suppress(OSError):
+            return (self.folder / "images" / name).read_bytes()
+        return None
+
     def save_photo(self, jpeg: bytes) -> None:
         """What its browser looked like at the end."""
         (self.folder / "photo.jpg").write_bytes(jpeg)
@@ -333,6 +348,11 @@ def held_question(event: dict[str, Any]) -> str:
     return question
 
 
+def planned_question(event: dict[str, Any]) -> str:
+    steps = [f"{n}. {step}" for n, step in enumerate(event["steps"], 1)]
+    return "\n".join(["Is this plan right?", *steps, event["question"]]).strip()
+
+
 def _pending(session: Session) -> dict[str, Any] | None:
     """What the user has to answer, wherever in the task it comes up."""
     for one in (session, *session.helpers):
@@ -343,6 +363,8 @@ def _pending(session: Session) -> dict[str, Any] | None:
                 question = last["ask"]["question"]
             elif kind == "hold" and "hold" in last:
                 question = held_question(last["hold"])
+            elif kind == "plan" and "plan" in last:
+                question = planned_question(last["plan"])
             elif "code" in last:
                 code = last["code"]["code"]
             return {

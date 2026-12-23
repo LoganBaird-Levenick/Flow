@@ -117,6 +117,7 @@ def run(options: argparse.Namespace) -> int:
             "use_sites": options.use,
             "spend": options.spend,
             "budget": options.budget,
+            "plan": options.plan,
         }
         session = client.call("POST", "sessions", choices)["id"]
     client.call("POST", f"sessions/{session}/message", {"text": task})
@@ -161,6 +162,15 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 streaming = ""
             case "ask":
                 client.call("POST", path, {"text": terminal.ask(event["question"]) or "Done."})
+            case "plan":
+                steps = [f"{n}. {step}" for n, step in enumerate(event["steps"], 1)]
+                text = "\n".join(
+                    [*(steps or ["The model has written no plan."]), event["question"]]
+                )
+                reply = terminal.ask(
+                    f"{text.strip()}\nStart like this? [Y/n, or say what to change]"
+                )
+                client.call("POST", path, decision(reply or "y"))
             case "approval":
                 reply = terminal.ask("Run this code? [y/N, or say what to do instead]")
                 client.call("POST", path, decision(reply))
@@ -589,6 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     task.add_argument(
         "--budget", default="", metavar="DOLLARS", help="stop when the model has cost this much"
     )
+    task.add_argument("--plan", action="store_true", help="show a plan first, and wait for a yes")
     ask = task.add_mutually_exclusive_group()
     ask.add_argument("--approve", action="store_true", help="ask before running each cell")
     ask.add_argument(

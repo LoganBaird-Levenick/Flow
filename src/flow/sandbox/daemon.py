@@ -33,6 +33,7 @@ from .kernels import KernelConfig, KernelPool
 from .parts import Picker
 from .settings import SEARCH_ENGINES, SettingsError, site_of
 from .signin import Login
+from .viewer import Viewer
 
 log = logging.getLogger("flow.sandbox")
 
@@ -57,6 +58,8 @@ class Api:
         self.spare_passkeys: list[dict[str, Any]] = []  # that the server has not heard of yet
         self.passkeys_asked = 0.0  # when somebody last wanted to know
         self.picking: dict[str, asyncio.Task[Any] | None] = {}  # browser -> who waits for a click
+        config = getattr(browsers, "config", None)
+        self.viewer = Viewer(config.chrome if config else os.environ.get("FLOW_CHROME", "chromium"))
 
     def app(self) -> Starlette:
         async def failed(_: Request, error: Exception) -> JSONResponse:
@@ -89,6 +92,8 @@ class Api:
                 Route("/kernels/{name}/interrupt", self.interrupt, methods=["POST"]),
                 Route("/kernels/{name}", self.remove, methods=["DELETE"]),
                 Route("/files", self.list_files),
+                Route("/preview/{path:path}", self.preview),
+                Route("/pdf", self.pdf, methods=["POST"]),
                 Route("/files/{path:path}", self.get_file, methods=["GET"]),
                 Route("/files/{path:path}", self.put_file, methods=["PUT"]),
                 Route("/files/{path:path}", self.delete_file, methods=["DELETE"]),
@@ -399,6 +404,17 @@ class Api:
         if not path.is_file():
             raise HTTPException(404, "There is no such file.")
         return FileResponse(path, filename=path.name)
+
+    async def preview(self, request: Request) -> JSONResponse:
+        path, _ = self._find(request)
+        if not path.is_file():
+            raise HTTPException(404, "There is no such file.")
+        first = request.query_params.get("first", "0")
+        return JSONResponse(await self.viewer.look(path, int(first) if first.isdecimal() else 0))
+
+    async def pdf(self, request: Request) -> Response:
+        self.viewer.sandboxed = bool(getattr(self.browsers, "sandboxed", False))
+        return Response(await self.viewer.pdf(await request.body()), media_type="application/pdf")
 
     async def put_file(self, request: Request) -> JSONResponse:
         path, base = self._find(request)

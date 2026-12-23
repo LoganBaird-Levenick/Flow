@@ -2,10 +2,10 @@
 import { approvalPicker, loginsPicker, NOTIFY, sitesPicker } from "./choices.js";
 import { field, picker, popover, select } from "./controls.js";
 import { $, api, attempt, autosize, button, dropZone, h, icon, recall, remember, toast } from "./dom.js";
+import { editExample, GAP, ownExample, readExamples } from "./examples.js";
 import { scheduleFields, scheduleWords, zone } from "./schedule.js";
 import { card, reconcile, refreshPhotos } from "./tasks.js";
 
-// What is in square brackets is for the user to fill in.
 const IDEAS = [
   { icon: "tag", title: "Watch a price", text: "Watch the price of [link to a product]. Tell me when it costs less than [amount].", repeat: { time: "08:00" } },
   { icon: "house", title: "Collect new listings", text: "Look on [link to your search] for new flats that fit: [what matters to you]. Give me title, price, size and link of each.", repeat: { time: "07:30" } },
@@ -34,9 +34,10 @@ let wanted = 1; // how many browsers the user chose, even if there is no room fo
 let repeat = null; // a schedule, or null for a task that is done once
 let notify = "changes";
 let fit = () => {};
-let model, logins, approve, sites, again;
+let model, logins, approve, sites, again, plan;
+let own = []; // examples that the user has saved
 
-const keepChoices = () => remember(LAST, { browsers: wanted, logins: logins.all, approve: approve.value });
+const keepChoices = () => remember(LAST, { browsers: wanted, logins: logins.all, approve: approve.value, plan: plan.on });
 
 // -- how many browsers --------------------------------------------------------------------
 
@@ -58,6 +59,7 @@ function setRepeat(schedule) {
   again.lastChild.textContent = repeat ? scheduleWords(repeat) : "Once";
   again.classList.toggle("on", Boolean(repeat));
   again.setAttribute("aria-label", `Repeat: ${again.lastChild.textContent}`);
+  plan.hidden = Boolean(repeat); // a routine starts when nobody is there
   $("start").firstChild.textContent = settings.models.length ? (repeat ? "Start routine" : "Start") : "Set up a model";
 }
 
@@ -75,6 +77,15 @@ function repeatChip() {
         h("button", { type: "button", className: "primary", onclick: () => { notify = tell.value; setRepeat(fields.value); close(); } }, "Repeat")),
     ];
   }, { className: "menu form" });
+}
+
+// -- plan first ---------------------------------------------------------------------------
+
+function planChip(on) {
+  const root = button("list-checks", "Plan first", { className: "chip plan-first", title: "Flow shows you its plan, and starts when you agree", onclick: () => { root.on = !root.on; keepChoices(); } });
+  Object.defineProperty(root, "on", { get: () => root.classList.contains("on"), set: (next) => { root.classList.toggle("on", next); root.setAttribute("aria-pressed", String(next)); } });
+  root.on = on;
+  return root;
 }
 
 // -- files --------------------------------------------------------------------------------
@@ -111,9 +122,8 @@ async function upload() {
 
 /** Select the next thing that is still to be filled in. */
 function nextGap(from = 0) {
-  const area = $("task"), gap = /\[[^\]\n]+\]/g;
-  gap.lastIndex = from;
-  const found = gap.exec(area.value) || (from ? /\[[^\]\n]+\]/.exec(area.value) : null);
+  const area = $("task"), gaps = [...area.value.matchAll(GAP)];
+  const found = gaps.find((gap) => gap.index >= from) || gaps[0];
   if (!found) return false;
   area.focus();
   area.setSelectionRange(found.index, found.index + found[0].length);
@@ -124,7 +134,7 @@ const start = attempt(async () => {
   const text = $("task").value.trim();
   if (!settings.models.length) return void (location.hash = "#/settings/models");
   if (!text) return $("task").focus();
-  if (IDEAS.some((idea) => idea.text.match(/\[[^\]]+\]/g).some((gap) => text.includes(gap))) && nextGap()) return toast(new Error("Fill in the part in brackets first."));
+  if ([...IDEAS, ...own].some((idea) => (idea.text.match(GAP) || []).some((gap) => text.includes(gap))) && nextGap()) return toast(new Error("Fill in the part in brackets first."));
   $("start").disabled = true;
   try {
     const task = text + await upload();
@@ -134,7 +144,7 @@ const start = attempt(async () => {
       const routine = await api("POST", "routines", { ...choices, model: "", task, schedule: repeat, zone: zone(), notify });
       next = `#/routines/${routine.id}`;
     } else {
-      const session = await api("POST", "sessions", choices);
+      const session = await api("POST", "sessions", { ...choices, plan: plan.on });
       await api("POST", `sessions/${session.id}/message`, { text: task });
       next = `#/task/${session.id}`;
     }
@@ -148,6 +158,42 @@ const start = attempt(async () => {
     location.hash = next;
   } finally { $("start").disabled = false; }
 });
+
+// -- examples -----------------------------------------------------------------------------
+
+function use(idea) {
+  $("task").value = idea.text;
+  wanted = idea.browsers || 1;
+  logins.value = Boolean(idea.logins);
+  setRepeat(idea.repeat || null);
+  showFleet();
+  fit();
+  $("page-home").scrollTo({ top: 0, behavior: "smooth" });
+  if (!nextGap()) $("task").focus();
+  if (idea.files) toast("Attach your file with the paper clip.", "paperclip");
+}
+
+const showIdeas = attempt(async () => {
+  own = await api("GET", "examples");
+  $("ideas").replaceChildren(...own.map((example) => ownExample(example, use, showIdeas)),
+    ...IDEAS.map((idea) => h("button", { type: "button", onclick: () => use(idea) }, icon(idea.icon), h("span", {}, h("strong", {}, idea.title), h("small", {}, facts(idea))))));
+});
+
+/** Fill in the form with what another task had, to change it before the start. */
+export function fillIn(task) {
+  location.hash = "#/";
+  $("task").value = task.text;
+  wanted = task.browsers;
+  logins.choices = task;
+  approve.value = task.approve;
+  approve.limit = task.spend;
+  sites.choices = { sites: task.sites, use_sites: task.use_sites };
+  plan.on = Boolean(task.plan);
+  if (task.model && settings.models.some((one) => one.id === task.model)) model.value = task.model;
+  setRepeat(null);
+  showFleet();
+  requestAnimationFrame(() => { fit(); $("page-home").scrollTo({ top: 0 }); $("task").focus(); });
+}
 
 export function homeKnows({ models, active, sandbox }) {
   settings = { models, active };
@@ -185,7 +231,8 @@ export function initHome(activated) {
   approve = approvalPicker(last.approve || "important", keepChoices, "");
   sites = sitesPicker();
   repeatChip();
-  $("options").append(model, logins, approve, sites, again);
+  plan = planChip(Boolean(last.plan));
+  $("options").append(model, logins, approve, sites, again, plan);
 
   $("ask").addEventListener("submit", (event) => { event.preventDefault(); start(); });
   area.addEventListener("keydown", (event) => {
@@ -199,15 +246,12 @@ export function initHome(activated) {
     if (event.clipboardData.files.length) { event.preventDefault(); attach(event.clipboardData.files); }
   });
 
-  $("ideas").replaceChildren(...IDEAS.map((idea) => h("button", { type: "button", onclick: () => {
-    area.value = idea.text;
-    wanted = idea.browsers || 1;
-    logins.value = Boolean(idea.logins);
-    setRepeat(idea.repeat || null);
-    showFleet();
-    fit();
-    $("page-home").scrollTo({ top: 0, behavior: "smooth" });
-    nextGap();
-    if (idea.files) toast("Attach your file with the paper clip.", "paperclip");
-  } }, icon(idea.icon), h("span", {}, h("strong", {}, idea.title), h("small", {}, facts(idea))))));
+  const chooser = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: () => { readExamples(chooser.files[0], showIdeas); chooser.value = ""; } });
+  $("starters-tools").replaceChildren(chooser,
+    button("plus", "Add your own", { className: "quiet", onclick: () => editExample({ text: area.value.trim(), browsers: wanted, logins: Boolean(logins.value) }, showIdeas) }),
+    button("upload", "From a file", { className: "quiet", title: "Add an example that somebody gave you", onclick: () => chooser.click() }));
+  showIdeas();
 }
+
+/** After an example was saved somewhere else. */
+export const examplesChanged = () => showIdeas();
