@@ -35,6 +35,7 @@ data()                              the JSON that the page has loaded, as a list
 observe()                           the page state again; full=True for the entire page
 screenshot()                        see the page as an image
 click_at(x, y)                      click a point, for maps and canvases
+check_site("https://…", pages=12)   go through a website and write a report about its faults
 accept_dialogs()                    accept confirm() dialogs for the rest of the cell
 display(figure_or_image)            show a plot or an image to the user
 
@@ -57,6 +58,9 @@ JSON, data() has it complete and exact.
 - Before you leave a page that has a fact, a number or a claim for your answer, call cite() \
 with the words that state it, copied exactly, several at once. Put each mark right behind its \
 fact, as in: It costs 20 EUR [1]. The user sees the words, the link and a picture of the spot.
+- To check somebody's website, start with check_site(). It finds broken links and pictures, \
+errors, slow pages and what does not fit on a phone. Then read the texts and look at the pages \
+yourself, and add what you find with check_site(notes="one remark per line").
 - To search the web: goto("https://duckduckgo.com/?q=your+query").
 - If something fails, find out why and try another way. Do not repeat the same failing step.
 - Report only what you actually found. If you could not do something, say so.

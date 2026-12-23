@@ -2,6 +2,7 @@
 import { showBring } from "./bring.js";
 import { field, segments, select, toggle } from "./controls.js";
 import { $, api, attempt, h, icon, keep, recall, remember, toast } from "./dom.js";
+import { watchButton } from "./watch.js";
 import { LiveView } from "./windows.js";
 
 const TABS = [["", "Live", "monitor"], ["settings", "Settings", "settings"], ["bring", "Bring over", "puzzle"]];
@@ -53,6 +54,7 @@ function showLive(main) {
   keep($("browser-controls"), [task, session?.title], () => [
     h("span", { className: "hint", id: "browser-hint" }, ...(session ? ["In use by ", h("a", { href: `#/task/${task}` }, session.title)] : ["Sign in to sites here, and tasks can use them."])),
     session ? null : passkeySwitch(),
+    session ? null : watchButton("main", view.root),
     view.pasteButton(),
   ]);
 }

@@ -87,7 +87,8 @@ function roles() {
     return h("div", { className: "item wraps" }, h("span", {}, h("strong", {}, name), h("small", {}, about)), choice);
   });
   return h("div", { className: "panel" }, rows, h("div", { className: "item" },
-    toggle("Compare each answer with the task", state.final_check !== false, (on) => saveRoles({ final_check: on }), "A fresh look before you get the answer. If something is missing, the agent goes on. It costs one more question to the model.")));
+    toggle("Compare each answer with the task", state.final_check !== false, (on) => saveRoles({ final_check: on }), "A fresh look before you get the answer. If something is missing, the agent goes on. It costs one more question to the model.")), h("div", { className: "item" },
+    toggle("Offer to repeat tasks", state.offers !== false, (on) => saveRoles({ offers: on }), "After a task whose answer changes with time, such as a price or a list of new flats.")));
 }
 
 /** What the models have cost this month, and where to stop. */

@@ -6,8 +6,6 @@ import asyncio
 import json
 import urllib.request
 
-import pytest
-
 from flow.sandbox.devtools import DevTools
 from flow.sandbox.parts import Picker
 from flow.server.watch import script_for
@@ -78,13 +76,7 @@ async def read(pool, clues: dict, last=None):  # noqa: F811
     return done["reports"][0]["value"]
 
 
-@pytest.fixture(autouse=True)
-def quickly(monkeypatch):
-    monkeypatch.setenv("FLOW_PART_PATIENCE_S", "2")
-
-
 async def test_a_price_is_found_again(pool, chrome):  # noqa: F811
-    await run(pool, "clicks = 0\npage.on('framenavigated', lambda f: None)")
     await show(pool, BEFORE)
     found = await pick(pool, chrome, "#now")
     text, *others = found["choices"]
@@ -95,6 +87,7 @@ async def test_a_price_is_found_again(pool, chrome):  # noqa: F811
     await show(pool, AFTER)
     assert await read(pool, text["clues"]) == "€389.00"  # and not the €5 in the banner
     await show(pool, GONE)
+    await run(pool, "from flow.sandbox import parts\nparts.PATIENCE_S = 1")
     done = await run(pool, f"read_part({text['clues']!r})")
     assert done["status"] == "error" and "is not there: “€420.00”" in done["output"]
 

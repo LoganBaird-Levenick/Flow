@@ -180,6 +180,10 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 sources.append(event)
             case "final_check" if event["outcome"] == "missing":
                 terminal.line(f"─── the answer is not complete yet:\n{event['missing']}", DIM)
+            case "offer" if event["every"]:
+                where = f"http://127.0.0.1:{client.settings.port}/#/task/{session}"
+                text = f"As a routine, this runs every {event['every']}: {where}"
+                terminal.line(text, DIM)
             case "limit":
                 failed = True
                 terminal.line(event["text"], RED)

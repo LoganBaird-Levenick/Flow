@@ -1,8 +1,9 @@
 // Renders a session's event stream: as a conversation, and as a notebook of what ran.
 import { select } from "./controls.js";
-import { api, attempt, dollars, h, icon, seconds } from "./dom.js";
+import { api, attempt, dollars, h, icon, seconds, toast } from "./dom.js";
 import { citing } from "./sources.js";
 import { markdown } from "./markdown.js";
+import { makeRoutine } from "./routines.js";
 import { describe, plain, stateOf } from "./tasks.js";
 
 const FAILED = { error: "Error", timeout: "Timed out", "timeout-died": "Timed out, REPL restarted", interrupted: "Interrupted", died: "The REPL crashed" };
@@ -14,6 +15,9 @@ const SIGNED_IN = {
 };
 
 const SENSITIVE = { bank: "a bank", money: "a payment or investment service", health: "a health service", state: "a government service", added: "one of the sites that you want to be asked about" };
+const OFTEN = {
+  hour: "It changes within hours.", day: "It changes from day to day.", week: "It changes from week to week.", month: "It changes from month to month.",
+};
 const hostOf = (url) => { try { return new URL(url).hostname || url; } catch { return url; } };
 
 /** Set the small sign in front of a step. */
@@ -144,6 +148,7 @@ export class Conversation {
   on_user({ text }) {
     const limit = this.steps.get("limit");
     if (limit?.row) { limit.row.remove(); limit.node.classList.add("done"); }
+    this.steps.get("offer")?.node.remove();
     this.add(h("div", { className: "user" }, text));
   }
 
@@ -154,6 +159,25 @@ export class Conversation {
     const good = outcome === "done";
     this.add(h("div", { className: `notice ${good ? "info" : "warning"}` }, icon(good ? "circle-check" : "scan-search"),
       good ? h("span", {}, "Compared with the task: nothing is missing.") : h("div", {}, "Compared with the task, this is missing, so the agent goes on:", markdown(missing))));
+  }
+
+  /** Doing this again and again might be useful. */
+  on_offer({ every }) {
+    this.steps.get("offer")?.node.remove();
+    if (!OFTEN[every]) return;
+    const now = new Date(), time = now.toTimeString().slice(0, 5);
+    const schedule = { hour: { every: 60 }, day: { time }, week: { time, days: [(now.getDay() + 6) % 7] }, month: { time, day: now.getDate() } }[every];
+    const node = h("div", { className: "offer" }, icon("repeat"), h("p", {}, `Do this every ${every}? ${OFTEN[every]} Flow tells you when something has changed.`),
+      h("div", { className: "row" },
+        h("button", { type: "button", className: "primary", onclick: attempt(async () => makeRoutine(await api("GET", `sessions/${this.id}`), schedule)) }, `Every ${every}…`),
+        h("button", { type: "button", className: "outline", onclick: attempt(() => api("PATCH", `sessions/${this.id}`, { offer: false })) }, "No, thanks"),
+        h("button", { type: "button", className: "quiet", onclick: attempt(async () => {
+          await api("PUT", "models/roles", { offers: false });
+          await api("PATCH", `sessions/${this.id}`, { offer: false });
+          toast("Flow does not offer this any more. The switch is in the settings, under Models.", "repeat");
+        }) }, "Never offer this")));
+    this.steps.set("offer", { node });
+    this.add(node);
   }
 
   /** The model has cost as much as it may. */

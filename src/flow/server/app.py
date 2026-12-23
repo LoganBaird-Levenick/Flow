@@ -277,6 +277,8 @@ class Server:
                 one.approve = approval(body["approve"])
         if "budget" in body:
             session.budget = clean_budget(body["budget"])
+        if body.get("offer") is False and session.events_of("offer"):
+            session.emit("offer", every="")  # not wanted, on no device
         if title := str(body.get("title") or "").strip():
             session.title = title[:120]
         session.save()

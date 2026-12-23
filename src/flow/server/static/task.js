@@ -5,6 +5,7 @@ import { actions, dialog, field, sure } from "./controls.js";
 import { $, api, attempt, autosize, button, dollars, h, icon, keep, short } from "./dom.js";
 import { makeRoutine } from "./routines.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
+import { watchButton } from "./watch.js";
 import { LiveView, columns } from "./windows.js";
 
 const SHAPE = 1280 / 800;
@@ -213,6 +214,7 @@ class TaskPage {
       const working = shown.status === "running";
       return [
         shown.started ? clock(shown) : null,
+        live && !working && shown.status !== "queued" ? watchButton(own.browser, live.root) : null,
         live && !working && shown.status !== "queued" ? live.pasteButton() : null,
         live && working ? button("hand", "Take over", { className: "outline", disabled: this.pausing, onclick: attempt(async () => {
           this.pausing = true;

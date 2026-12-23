@@ -9,12 +9,14 @@ import { showLogins } from "./logins.js";
 import { initModels } from "./models.js";
 import { openPalette } from "./palette.js";
 import { leaveRoutines, showRoutines } from "./routines.js";
+import { routinesAre } from "./schedule.js";
 import { showSettings } from "./settings.js";
 import { initTask, leaveTask, showTask } from "./task.js";
 import { elapsed, plain, reconcile, refreshPhotos, row, stateOf } from "./tasks.js";
+import { leaveToday, showToday } from "./today.js";
 import { liveViewIs } from "./windows.js";
 
-const PAGES = new Set(["home", "tasks", "routines", "browser", "logins", "files", "settings", "task"]);
+const PAGES = new Set(["home", "tasks", "routines", "today", "browser", "logins", "files", "settings", "task"]);
 
 let state = { active: "", models: [], sandbox: null };
 let tasks = [];
@@ -39,11 +41,12 @@ function navigate() {
   document.body.classList.remove("menu-open");
   for (const page of document.querySelectorAll("main > .page")) page.hidden = page.id !== `page-${next}`;
   for (const link of document.querySelectorAll(".sidebar [data-page]")) {
-    if (link.dataset.page === next) link.setAttribute("aria-current", "page");
+    if (link.dataset.page === (next === "today" ? "routines" : next)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   if (next === "task") showTask(id, part); else leaveTask();
   if (next === "routines") showRoutines(id, routines); else leaveRoutines();
+  if (next === "today") showToday(id); else leaveToday();
   if (next !== "browser") leaveBrowser();
   if (next === "files") showFiles();
   if (next === "logins") showLogins();
@@ -60,12 +63,14 @@ async function refresh() {
   clearTimeout(timer);
   try {
     [tasks, routines] = await Promise.all([api("GET", "sessions"), api("GET", "routines")]);
+    routinesAre(routines);
     const [page, id] = place();
     if (page === "browser") {
       const { main_browser: main } = await api("GET", "status");
       if (shown === "browser") showBrowser(place()[1], main);
     }
     if (page === "routines") showRoutines(id, routines);
+    if (page === "today" && shown === "today") showToday(id);
     showTasks();
   } catch { /* the server restarts, or the network is gone: try again below */ }
   clearTimeout(timer);

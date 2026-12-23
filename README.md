@@ -116,8 +116,33 @@ finished task. The agent does the task once and saves a script that repeats it. 
 - If a site has changed and the script fails or finds nothing, the agent does the task by hand and
   repairs the script.
 - Flow compares the result with the last one and tells you what is new. Choose whether you want to
-  hear about every run, about changes, about a condition such as "below 300 euros", or only about
-  problems.
+  hear about every run, about changes, about a condition such as "below 300 euros", once a day, or
+  only about problems.
+- Every result is kept. The routine shows its numbers as a chart, and has all of them as CSV and Excel.
+
+**Watch one part of a page.** Open the page under **Browser**, press the button *Watch a part of this
+page* and click the price, the table or the picture. This needs no model at all. If the page is
+rebuilt, Flow looks for the part by its label and its neighbours, and if that fails, the agent looks.
+
+**One after the other.** A routine can start when another one has run, or has found something new. It
+gets the result of the first one: one looks for new flats, the next writes to the landlords.
+
+**Start it from outside.** A routine can have a web address of its own. A shortcut on your phone, Home
+Assistant or any other program that can send a request starts it there, and can send data along:
+
+```bash
+curl -X POST 'http://localhost:7860/hooks/…?wait=60' -d 'Lisbon'
+```
+
+**Change the script.** You can read and edit it, try it without consequences, and go back to earlier
+versions. **Today** shows on one page what all routines have found, and can be sent to you once a day.
+
+**Check your own website.** The example *Check my website* on the start page looks for broken links and
+pictures, errors, slow pages and what does not fit on a phone, writes a report with pictures, and tells
+you when something new breaks.
+
+If the answer to a normal task looks like one that changes, Flow offers once to repeat it. You can turn
+that off under **Settings → Models**.
 
 Messages reach you as notifications on every device you use Flow on, through
 [ntfy](https://ntfy.sh), by email or at a webhook. Set that up under **Settings → Alerts**. Routines

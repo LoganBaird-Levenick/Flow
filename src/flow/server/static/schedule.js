@@ -3,6 +3,11 @@ import { h } from "./dom.js";
 import { select } from "./controls.js";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+let routines = []; // those that one can follow
+export const routinesAre = (list) => { routines = list; };
+/** The routines that start after another. */
+export const followers = (id) => routines.filter((one) => one.schedule?.after === id);
+
 export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 const same = (a, b) => a.length === b.length && a.every((day) => b.includes(day));
@@ -16,6 +21,10 @@ export function scheduleWords(schedule, where = zone()) {
 
 function plainWords(schedule) {
   if (!schedule) return "Only when you start it";
+  if (schedule.after) {
+    const name = routines.find((one) => one.id === schedule.after)?.title || "another routine";
+    return `After “${name}”${schedule.when === "always" ? "" : ", when it finds something new"}`;
+  }
   if (schedule.every) {
     const minutes = schedule.every;
     if (minutes % 1440 === 0) return minutes === 1440 ? "Every 24 hours" : `Every ${minutes / 1440} days`;
@@ -51,16 +60,22 @@ export function soon(time) {
 
 const kindOf = (schedule) => {
   if (!schedule) return "never";
+  if (schedule.after) return "after";
   if (schedule.every) return "every";
   if (schedule.day) return "month";
   if (!schedule.days || schedule.days.length === 7) return "day";
   return same(schedule.days, [0, 1, 2, 3, 4]) ? "work" : "days";
 };
 
-/** Fields for a schedule. `root.value` is what the server takes. */
-export function scheduleFields(schedule, onchange = () => {}) {
+/** Fields for a schedule. `root.value` is what the server takes. `self`: the routine it is for. */
+export function scheduleFields(schedule, onchange = () => {}, self = "") {
   const changed = () => { arrange(); onchange(root.value); };
-  const kind = select([["day", "Every day"], ["work", "On weekdays"], ["days", "On certain days"], ["month", "Every month"], ["every", "Every few hours"], ["never", "Only when I start it"]], kindOf(schedule), changed);
+  const others = routines.filter((one) => one.id !== self);
+  const first = select(others.map((one) => [one.id, one.title]), schedule?.after || others[0]?.id, changed);
+  first.setAttribute("aria-label", "The routine before");
+  const news = select([["changes", "when it finds something new"], ["always", "each time"]], schedule?.when || "changes", changed);
+  news.setAttribute("aria-label", "Whether each time");
+  const kind = select([["day", "Every day"], ["work", "On weekdays"], ["days", "On certain days"], ["month", "Every month"], ["every", "Every few hours"], ...(others.length ? [["after", "After another routine"]] : []), ["never", "Only when I start it"]], kindOf(schedule), changed);
   const time = h("input", { type: "time", value: schedule?.time || "08:00", required: true, onchange: changed, "aria-label": "Time" });
   const chosen = new Set(kindOf(schedule) === "days" ? schedule.days : [0]);
   const days = h("div", { className: "days", role: "group", "aria-label": "Days" }, DAYS.map((name, day) => h("label", {},
@@ -77,10 +92,11 @@ export function scheduleFields(schedule, onchange = () => {}) {
   often.setAttribute("aria-label", "Interval");
   kind.setAttribute("aria-label", "How often");
   const at = h("span", { className: "hint" }, "at"), each = h("span", { className: "hint" }, "every");
-  const root = h("div", { className: "schedule" }, kind, each, often, date, at, time, days);
+  const root = h("div", { className: "schedule" }, kind, first, news, each, often, date, at, time, days);
   const arrange = () => {
     const k = kind.value;
-    time.hidden = at.hidden = k === "never" || k === "every";
+    time.hidden = at.hidden = k === "never" || k === "every" || k === "after";
+    first.hidden = news.hidden = k !== "after";
     days.hidden = k !== "days";
     date.hidden = k !== "month";
     often.hidden = each.hidden = k !== "every";
@@ -89,6 +105,7 @@ export function scheduleFields(schedule, onchange = () => {}) {
   Object.defineProperty(root, "value", { get: () => {
     switch (kind.value) {
       case "never": return null;
+      case "after": return { after: first.value, when: news.value };
       case "every": return { every: Number(often.value) };
       case "month": return { time: time.value || "08:00", day: Number(date.value) };
       case "work": return { time: time.value || "08:00", days: [0, 1, 2, 3, 4] };

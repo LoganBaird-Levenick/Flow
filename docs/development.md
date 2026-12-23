@@ -11,6 +11,8 @@ src/flow/
     team.py        splits a task: helpers for its parts, and their reports
     fleet.py       which task works in which browser
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
+    history.py     all results of routines, for charts and files; daily.py: the page of the day
+    watch.py       makes a routine from a part of a page that the user has clicked
     alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
     vault.py       saved passwords and passkeys
     mailbox.py     one-time codes from the user's mail; managers.py: logins from Bitwarden
@@ -35,7 +37,8 @@ src/flow/
       app.js         pages and what they share; home.js, routines.js, logins.js, …: one each
       controls.js    menus, dialogs, fields; icons.js: made by scripts/icons.mjs
       chat.js        a conversation, from its stream of events
-      windows.js     live pictures of browsers
+      windows.js     live pictures of browsers; watch.js: click a part of a page to watch it
+      chart.js       values over time; script.js: the editor for scripts of routines
       sw.js          shows alerts when Flow is not open
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket
@@ -48,6 +51,8 @@ src/flow/
     quotes.py, quote.js    cite(): finds words on a page and takes a picture; traffic.py: data()
     guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
     fence.py       sites that a task may only read; pages.py: what both build on
+    parts.py, part.js      finds a part of a page again, by clues from when it was clicked
+    site_check.py, site.js   goes through a website and writes a report about its faults
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
     passkeys.py    Chrome's virtual security key, with the passkeys that Flow keeps
     settings.py    the user's browser settings, as policies and preferences of Chrome

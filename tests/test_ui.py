@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
+from pathlib import Path
 
 import pytest
 import uvicorn
 from playwright.async_api import async_playwright, expect
 
-from .test_agent import TOKEN, ask, browsers, code, flow, sandbox, say  # noqa: F401
+from .test_agent import TOKEN, Script, ask, browsers, code, flow, sandbox, say  # noqa: F401
 from .test_routines import script as save
 from .test_team import WHERE, Crew, delegate
+from .test_watch import picks  # noqa: F401
 
 expect.set_options(timeout=20_000)  # GitHub's machines are slow, and do several of these at once
 
@@ -587,3 +590,107 @@ async def test_allowing_a_step_from_a_notification(ui):
     }""")
     await ui.flow.finish()
     assert ui.flow.events("decision")[0]["approved"]
+
+
+async def test_what_a_routine_has_found(ui):
+    """Its values as a chart, its script, its address, and the page of the day."""
+    store, now = ui.flow.server.routines.store, time.time()
+    desk = store.edit({"title": "Desk", "task": "Watch", "schedule": {"every": 60}, "zone": "UTC"})
+    desk.set_script("report(1)", "agent")
+    desk.runs = [
+        {"session": "s", "started": now - 2, "finished": now, "outcome": "done", "how": "script",
+         "changed": True, "summary": "price: 380, was 420"},
+    ]  # fmt: skip
+    desk.value = {"price": 380}
+    for at, price in ((now - 7200, 420), (now - 3600, 420), (now - 1, 380)):
+        entry = {"time": at, "session": "s", "outcome": "done", "value": {"price": price}}
+        entry |= {"changed": price == 380, "summary": "price: 380, was 420"}
+        store.history.add(desk.id, entry, None)
+    store.save(desk)
+
+    await ui.goto(f"{ui.url.split('#')[0]}#/routines/{desk.id}")
+    chart = ui.locator(".plot svg")
+    await expect(chart).to_be_visible()
+    await expect(chart.locator(".end")).to_have_text("380")
+    await chart.focus()
+    await expect(ui.locator(".tip strong")).to_have_text("380")
+    await chart.press("ArrowLeft")
+    await expect(ui.locator(".tip strong")).to_have_text("420")
+    await ui.get_by_text("As a table").click()
+    await expect(ui.locator(".chart tbody tr")).to_have_count(3)
+    async with ui.expect_download() as file:
+        await ui.get_by_role("link", name="CSV").click()
+    text = Path(await (await file.value).path()).read_text()
+    assert text.count("420") == 2 and "price" in text
+
+    # The script: change it, try it, save it
+    await ui.get_by_role("button", name="Open the script").click()
+    editor = ui.get_by_label("Script", exact=True)
+    await expect(editor).to_have_value("report(1)")
+    await editor.fill("report({'price': 350}, alert='Cheap')")
+    await ui.get_by_role("button", name="Try it").click()
+    await expect(ui.locator(".tried")).to_contain_text("It works")
+    await expect(ui.locator(".tried")).to_contain_text("It would tell you: Cheap")
+    assert desk.script == "report(1)" and desk.value == {"price": 380}
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.get_by_text("Changed by you.")).to_be_visible()
+    assert desk.script.startswith("report({'price': 350}")
+
+    # Its address
+    await ui.get_by_role("button", name="Make an address").click()
+    address = await ui.locator(".snippet pre").first.inner_text()
+    assert address.endswith(f"/hooks/{desk.id}/{ui.flow.server.routines.key(desk)}")
+    await ui.get_by_role("button", name="Turn off").click()
+    await expect(ui.get_by_role("button", name="Make an address")).to_be_visible()
+
+    # The page of the day
+    await ui.goto(f"{ui.url.split('#')[0]}#/today")
+    await expect(ui.locator(".day h2")).to_have_text("Desk")
+    await expect(ui.locator(".day .news")).to_contain_text("price: 380, was 420")
+    await ui.get_by_role("button", name="Send me this").click()
+    await ui.get_by_role("switch").check()
+    await ui.get_by_label("At", exact=True).fill("19:15")
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.get_by_role("button", name="Sent at 19:15")).to_be_visible()
+
+    # Another one that comes after it
+    ui.flow.model = Script(say("Nothing to do."), say("Nothing to do."))
+    await ui.goto(f"{ui.url.split('#')[0]}#/")
+    await ui.get_by_role("button", name="Repeat:").click()
+    await ui.get_by_label("How often").select_option("after")
+    await ui.get_by_role("button", name="Repeat", exact=True).click()
+    await expect(ui.get_by_role("button", name="Repeat:")).to_contain_text("After “Desk”")
+
+
+async def test_an_offer_to_repeat(ui):
+    ui.flow.model = Script(code("1 + 1"), say("It costs 420 EUR."))
+    ui.flow.model.checks = ["DONE\nREPEAT day"]
+    await ui.get_by_label("Task", exact=True).fill("What does the desk cost?")
+    await ui.get_by_role("button", name="Start").click()
+    await ui.get_by_role("button", name="Every day…").click()
+    await expect(ui.get_by_label("How often")).to_have_value("day")
+    await ui.get_by_role("button", name="Cancel").click()
+    await ui.get_by_role("button", name="Never offer this").click()
+    await expect(ui.locator(".offer")).to_have_count(0)
+    assert ui.flow.server.settings.results["offers"] is False
+    await ui.reload()
+    await expect(ui.locator("#log-slot .md")).to_have_text("It costs 420 EUR.")
+    await expect(ui.locator(".offer")).to_have_count(0)
+
+
+async def test_watching_a_part_of_a_page(ui, picks):  # noqa: F811
+    await ui.get_by_role("link", name="Browser", exact=True).click()
+    await ui.get_by_role("button", name="Watch a part of this page").click()
+    form = ui.get_by_role("dialog", name="Watch this")
+    await expect(form).to_contain_text("€420.00")
+    await expect(form.get_by_label("Name")).to_have_value("Walnut desk on shop.test")
+    await form.locator(".segments label", has_text="Table").click()
+    await expect(form.get_by_label("Tell me")).not_to_contain_text("below")
+    await form.locator(".segments label", has_text="This").click()
+    await form.get_by_label("Tell me").select_option("below")
+    await form.get_by_label("Amount").fill("400")
+    ui.flow.model = Script(say("The page is gone."), say("The page is gone."))
+    await form.get_by_role("button", name="Watch", exact=True).click()
+    await expect(ui.locator("#routines-title")).to_have_text("Walnut desk on shop.test")
+    [routine] = ui.flow.server.routines.store.routines.values()
+    assert "now < 400.0" in routine.script and routine.schedule == {"every": 60}

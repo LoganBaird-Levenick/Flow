@@ -99,7 +99,7 @@ export function loginsPicker(value, onchange = () => {}) {
 
 // -- sites --------------------------------------------------------------------------------
 
-export const NOTIFY = [["changes", "When something has changed"], ["always", "After every run"], ["failures", "Only if it fails"]];
+export const NOTIFY = [["changes", "When something has changed"], ["always", "After every run"], ["daily", "Once a day, on the page of the day"], ["failures", "Only if it fails"]];
 
 export const siteList = (text) => text.split(/[\s,;]+/).map((site) => site.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "")).filter(Boolean);
 export const siteWords = (sites) => (sites.length > 1 ? `${sites[0]} and ${sites.length - 1} more` : sites[0]);

@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
-import os
 import re
 import time
 from pathlib import Path
@@ -23,7 +22,7 @@ if TYPE_CHECKING:
     from .tools import BrowserSession
 
 PART_JS = (Path(__file__).parent / "part.js").read_text()
-PATIENCE_S = float(os.environ.get("FLOW_PART_PATIENCE_S") or 20)  # for a page to show it
+PATIENCE_S = 20  # for a page to show the part
 ALIKE = 6  # of 64: two pictures that differ in fewer places look the same
 LARGEST = 2_000  # pixels of a picture that is shown to the user
 FOLDER = "Watched pictures"

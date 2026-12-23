@@ -5,14 +5,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const NAMES = `
-app-window arrow-left arrow-up bell bell-ring book-open bookmark briefcase-business check chevron-down
+app-window arrow-left arrow-up bell bell-ring book-open bookmark briefcase-business check chevron-down chevron-left
 chevron-right circle-check coins external-link text-quote circle-exclamation-point circle-question-mark circle-x clipboard-paste clock
 cloud cookie copy cpu download ellipsis eye eye-off file file-code file-spreadsheet file-text folder
 gauge globe hand house image inbox key-round landmark layout-grid list-checks loader-circle lock log-out mail menu
 message-square monitor moon mouse-pointer-click newspaper palette panel-left paperclip pause pencil play plug plus puzzle
 qr-code receipt refresh-cw repeat rotate-ccw scale scan-search search server settings shield shield-check shield-off smartphone
 square sun table-2 tag
-terminal trash upload user-key user-round users vault wallet webhook x
+terminal trash upload user-key user-round users vault wallet webhook flask-conical x
 `.trim().split(/\s+/);
 
 const folder = process.argv[2];

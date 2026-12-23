@@ -127,7 +127,13 @@ request to a model and not a guarantee. These things do not depend on it:
   it opens like any other.
 - **At each step.** Nothing runs before you have seen the code. This is the guarantee.
 
-The scripts of routines run without asking for their code, but are held back in the same way.
+The scripts of routines run without asking for their code, but are held back in the same way. So are
+scripts that you have edited. When you only try one, all clicks that matter are refused.
+
+**The address of a routine.** Whoever knows the address that starts a routine from outside can start it
+and send text along, without any other key. They cannot read or change anything else. The agent is told
+that what comes this way is data and not a wish of yours, but a model can fall for it. So give the
+address only to programs that you trust, and make a new one if it got around.
 
 **Data the agent has seen.** Whatever it can read, it can send to any site on the internet, unless you
 name the sites of a task. **Open only these sites** decides which pages Chrome opens. A page that is
