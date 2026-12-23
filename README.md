@@ -23,6 +23,9 @@ watch and take over at any time.
   comes back only to repair it. You hear about it when something has changed.
 - **It asks before it matters.** Clicks that buy, send, publish or delete wait for you, no matter
   what the model thinks. You can also have it ask at each step, or limit a task to certain sites.
+- **Answers you can check.** Behind each fact is a mark. It leads to the words on the page, with a
+  link and a picture of the spot. Before you get the answer, a fresh look compares it with your task
+  and sends the agent back if something is missing.
 - **A Python REPL instead of a list of tools.** The agent works by writing Python in a persistent,
   sandboxed session. Variables survive between steps, so it can loop over pages, clean up data with
   pandas, plot it and save files, in one go rather than click by click.
@@ -169,6 +172,20 @@ so far with the first ten, on four CPU cores without a graphics card:
 |---|---|---|
 | Qwen3.5 4B | 8 of 10, twice | Not always the same ones. Of four misses, three ran out of time (7 minutes) |
 | Qwen3 1.7B | 1 of the first 6 | Then stopped. Too small for this |
+
+**Several models.** Under **Settings → Models → Who does what**, a cheaper model can do the parts of a
+task that helpers get, another one can look at clicks and answers, and a second one can take over in
+the middle of a task when the first one fails.
+
+**What it costs.** Flow counts tokens for each task and adds up the price. It knows what Claude costs
+and asks OpenRouter for its list; for others, enter the price with the model. You can set a limit for
+one task and one for the month. A task stops there, and you decide whether it goes on. The numbers
+are an estimate: the bill of the provider is what counts.
+
+**Made for browsing.** [Holo4](https://huggingface.co/Hcompany/Holo4-35B-A3B) is open and can click,
+write code and call tools, so it works like any other model on a server such as vLLM.
+[Fara1.5](https://huggingface.co/microsoft/Fara1.5-9B) sees only pictures and answers with places to
+click. Flow turns those into its own steps. Neither has been measured with Flow yet.
 
 ## Several browsers
 

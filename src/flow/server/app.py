@@ -27,6 +27,7 @@ from .access import IMPORT_PATH, Guard
 from .agent import Agent
 from .alerts import Alerts
 from .automation import Automation
+from .bench import Bench
 from .check import Checks
 from .choices import approval, chosen, clean_budget
 from .config import Settings
@@ -78,6 +79,7 @@ class Server:
         self.store.listener = self.alerts.watch
         self.routines = Routines(self, self.alerts)
         self.checks = Checks(self)
+        self.bench = Bench(self)
         self.mcp = Mcp(self)
         self.personal = Personal(self)
         self.automation = Automation(self)
@@ -510,6 +512,7 @@ class Server:
             for clock in clocks:
                 clock.cancel()
             await self.checks.stop()
+            await self.bench.stop()
             await self.installation.downloads.stop()
             for running in list(self.store.sessions.values()):
                 await self.stop_session(running)
@@ -527,6 +530,7 @@ class Server:
                 Route("/api/models/roles", self.put_roles, methods=["PUT"]),
                 Route("/api/costs", self.get_costs),
                 *self.installation.routes(),
+                *self.bench.routes(),
                 Route("/api/models/{id}", self.delete_model, methods=delete),
                 Route("/api/models/{id}/activate", self.activate_model, methods=post),
                 Route("/api/models/{id}/test", self.test_model, methods=post),

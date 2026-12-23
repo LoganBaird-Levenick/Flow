@@ -22,12 +22,15 @@ src/flow/
     check.py       small tasks that show what a model can do
     attacks.py     those whose pages try to trick it
     review.py      the second look at a step, money.py what it costs, safety.py what you allowed
+    finish.py      the look at an answer before the user gets it; sources.py: where its facts are from
+    costs.py       tokens and prices of models, and the limits; bench.py: lists of tasks from outside
     personal.py, automation.py   the API for logins and settings, and for routines and alerts
     prompts.py     everything the model is told
     sessions.py    conversations and how they are stored
     sandbox.py     client for the sandbox's socket
     models/        one adapter per protocol: ollama, openai_compat, anthropic
       text_tools.py  tool calls as plain text, for models that do not support them
+      clicks.py      pictures and places to click, for models that work only like that
     static/        the interface: plain JavaScript modules, no build step
       app.js         pages and what they share; home.js, routines.js, logins.js, …: one each
       controls.js    menus, dialogs, fields; icons.js: made by scripts/icons.mjs
@@ -42,6 +45,7 @@ src/flow/
     lockdown.py    system call filter for the REPL
     tools.py       goto(), click(), read() and the other functions in the REPL
     page.js        turns a page into text with numbered controls
+    quotes.py, quote.js    cite(): finds words on a page and takes a picture; traffic.py: data()
     guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
     fence.py       sites that a task may only read; pages.py: what both build on
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
@@ -68,6 +72,11 @@ Some decisions that are not obvious:
   replaced by a summary; the REPL keeps its variables.
 - **The page state comes by itself.** After a cell that used the browser, the model gets the new
   state without asking. That saves a step each time.
+- **A mark is only given for words that are on the page.** `cite()` compares letters, digits and what
+  belongs to numbers, so a wrong price is refused, and a different quotation mark is not. The agent
+  cannot make up a source, but it can put a mark behind the wrong sentence.
+- **The look at the answer does not see the pages.** It finds gaps, not errors. What it finds goes back
+  to the agent at most twice, so the two cannot argue for ever.
 - **Element ids are stable** as long as an element exists, so a model that uses an id from two
   steps ago usually still hits the right one.
 - **The REPL talks to Chrome directly** over the DevTools protocol. The server only says which
@@ -133,6 +142,25 @@ servers. A test makes sure that they agree.
 
 Both start the server as root, because they create its data folder as root. It takes the folder over
 and gives up root before it does anything else, see `take_over()` in `cli.py`.
+
+### A public benchmark
+
+`flow bench` reads a list of tasks in JSON, has a model do them, and judges the answers. It works on
+the open web, takes hours, and costs money with a cloud model, so start small. Tasks need a `task`, and
+can have an `id` and an `answer`. Results are kept in the data folder after each task, without the
+texts, and the same list goes on where it stopped.
+
+For the [Browser Use benchmark](https://github.com/browser-use/benchmark), clone it, set it up as its
+README says, and pass its tasks on. They are encrypted so that no model learns them; this way they are
+never written to the disk:
+
+```bash
+uv run python -c "import json; from evaluation import load_tasks; print(json.dumps(load_tasks('BU_Bench_V1')))" | ../Flow/flow bench --limit 5 --budget 1
+```
+
+The judge is the model that you chose for checks, with a verdict of right or wrong. The published
+tables use judges of their own, so compare your models with each other rather than with those tables.
+Nothing is ever paid for, and Flow does not get past CAPTCHAs, so some tasks cannot be passed.
 
 ## Working on it
 

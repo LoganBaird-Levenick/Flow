@@ -101,7 +101,7 @@ case $command in
     ;;
   down) compose --profile '*' down "$@" ;;
   logs) compose --profile '*' logs --follow --tail 200 "$@" ;;
-  run|url|status|routines|check|connect) in_server "$command" "$@" ;;
+  run|url|status|routines|check|bench|connect) in_server "$command" "$@" ;;
   mcp) compose exec -T server flow mcp ;;
   phone)
     if [[ $# -eq 0 ]]; then

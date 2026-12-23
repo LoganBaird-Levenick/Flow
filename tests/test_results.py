@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
+from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from flow.server import finish
+from flow.server.bench import read_tasks
 from flow.server.config import Settings
 from flow.server.costs import cost_of, dollars, is_local
 from flow.server.models import Message, ModelConfig, ModelError, Reply, ToolCall, Usage
@@ -334,3 +337,53 @@ def test_prices_survive_a_restart(tmp_path, monkeypatch):
     again = Settings.load()
     assert again.models[0].price_input == 0.5 and again.models[0].price_output is None
     assert again.public()["limits"] == {"task": 0, "month": 20}
+
+
+# -- benchmarks ---------------------------------------------------------------------------------
+
+
+def test_lists_of_tasks_from_elsewhere():
+    found = read_tasks([{"task_id": 7, "confirmed_task": "a", "answer": "b"}, "c", {"x": 1}])
+    assert found == [
+        {"id": "7", "task": "a", "answer": "b"},
+        {"id": "2", "task": "c", "answer": ""},
+    ]
+    assert (
+        read_tasks({"tasks": [{"id": "x", "task": "y", "rubric": ["z"]}]})[0]["answer"] == '["z"]'
+    )
+    assert read_tasks("nothing") == []
+
+
+async def test_a_benchmark_is_judged_and_goes_on(flow):  # noqa: F811
+    class Judged(Script):
+        async def stream(self, system, messages, tools):
+            text = messages[0].text
+            if system.startswith("You judge"):
+                right = "<answer>\n4\n" in text and "<expected>\n4\n" in text
+                yield say("PASS\nIt is 4." if right else "FAIL\nIt is 6.")
+            elif "broken" in text:
+                raise ModelError("The server is down.")
+            else:
+                yield say("4") if tools else say("")
+
+    flow.model = Judged()
+    tasks = [
+        {"task_id": "a", "confirmed_task": "2 + 2?", "answer": "4"},
+        {"task_id": "b", "confirmed_task": "3 + 3?", "answer": "6"},
+        {"task_id": "c", "confirmed_task": "broken", "answer": "6"},
+    ]
+    for before in (0, 2):  # what did not run is tried again, and nothing else
+        body = {"tasks": tasks, "parallel": 2}
+        state = (await flow.http.post("/api/bench", json=body)).json()
+        assert state["before"] == before
+        await asyncio.wait_for(asyncio.shield(flow.server.bench.running), 20)
+    state = (await flow.http.get("/api/bench")).json()
+    assert {k: r["passed"] for k, r in state["results"].items()} == {"a": 1, "b": 0, "c": 0}
+    assert state["results"]["b"]["reason"] == "It is 6."
+    assert state["results"]["c"]["trouble"] == "The server is down."
+    assert state["summary"] | {"seconds": 0} == {
+        "passed": 1, "judged": 2, "troubled": 1, "cost": 0, "seconds": 0,
+    }  # fmt: skip
+    kept = Path(state["file"]).read_text()
+    assert "2 + 2" not in kept and not flow.server.store.sessions
+    assert (await flow.http.post("/api/bench", json={"tasks": []})).status_code == 400

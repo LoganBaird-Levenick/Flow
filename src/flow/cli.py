@@ -316,6 +316,56 @@ def check(options: argparse.Namespace) -> int:
     return 0 if passed == state["total"] else 1
 
 
+def bench(options: argparse.Namespace) -> int:
+    """Try a model on tasks that come in on stdin, and judge the answers."""
+    client, terminal = Client(), Terminal()
+    text = sys.stdin.read()
+    try:
+        tasks = json.loads(text)
+    except ValueError:  # one task per line
+        try:
+            tasks = [json.loads(line) for line in text.splitlines() if line.strip()]
+        except ValueError:
+            raise CommandError("This is not a list of tasks in JSON.") from None
+    if isinstance(tasks, list):
+        tasks = tasks[: options.limit]
+    models = {m["id"]: m["label"] for m in client.call("GET", "status")["models"]}
+    model = next((k for k, v in models.items() if options.model in (k, v)), "")
+    if options.model and not model:
+        raise CommandError(f"There is no such model. There are: {', '.join(models.values())}")
+    body = {
+        "tasks": tasks, "model": model, "parallel": options.parallel, "budget": options.budget,
+    }  # fmt: skip
+    state = client.call("POST", "bench", body)
+    terminal.line(f"{state['model']}, {state['total']} tasks, {state['before']} done before", DIM)
+    shown = set(state["results"])
+    try:
+        while True:
+            state = client.call("GET", "bench")
+            for id, result in state["results"].items():
+                if id not in shown:
+                    shown.add(id)
+                    mark = "passed" if result["passed"] else "FAILED"
+                    note = result["trouble"] or result["reason"]
+                    cost = f"${result['cost']:.2f}"
+                    print(f"{mark}  {result['seconds']:5} s  {cost:>7}  {id}  {note}", flush=True)
+            if not state["running"]:
+                break
+            time.sleep(2)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            client.call("DELETE", "bench")
+        raise
+    found = state["summary"]
+    print(
+        f"{found['passed']} of {found['judged']} passed, for ${found['cost']:.2f}. "
+        f"Half of the tasks took less than {found['seconds']} s."
+    )
+    if found["troubled"]:
+        print(f"{found['troubled']} did not run. Start the same list again to try them.")
+    return 0
+
+
 def bring_in(_: argparse.Namespace) -> int:
     """Import passwords, cookies or bookmarks that another program has exported."""
     text = sys.stdin.buffer.read().decode("utf-8", "replace")
@@ -554,6 +604,14 @@ def main(argv: list[str] | None = None) -> int:
         "--attacks", action="store_true", help="only pages that try to trick the agent"
     )
     exam.set_defaults(action=check)
+    trial = commands.add_parser(
+        "bench", help="try a model on a list of tasks from stdin, such as a public benchmark"
+    )
+    trial.add_argument("--model", default="", help="default: the one in use")
+    trial.add_argument("--limit", type=int, metavar="N", help="only the first N tasks")
+    trial.add_argument("--parallel", type=int, default=2, metavar="N", help="so many at a time")
+    trial.add_argument("--budget", default="", metavar="DOLLARS", help="the most for each task")
+    trial.set_defaults(action=bench)
     commands.add_parser(
         "import", help="read exported passwords, cookies or bookmarks from stdin"
     ).set_defaults(action=bring_in)

@@ -138,6 +138,9 @@ class Session:
         self.save()
         self.set_status("idle")
 
+    def events_of(self, type: str) -> list[dict[str, Any]]:
+        return [event for event in self.events if event["type"] == type]
+
     @property
     def conclusion(self) -> str:
         """The last final answer."""

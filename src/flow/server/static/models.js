@@ -63,7 +63,7 @@ export function showModels(data) {
     h("section", { className: "block" }, h("h2", {}, "Found on this computer"), found),
     h("section", { className: "block" }, h("h2", {}, "Made for browsing"),
       h("p", {}, "These open models were trained to use a browser. They need a graphics card and a server such as vLLM."),
-      h("div", { className: "panel" }, BROWSING.map((one) => h("div", { className: "item" }, icon("mouse-pointer-click"),
+      h("div", { className: "panel" }, BROWSING.map((one) => h("div", { className: "item wraps" }, icon("mouse-pointer-click"),
         h("span", {}, h("strong", {}, one.name), h("small", {}, one.about)),
         h("button", { type: "button", className: "outline", onclick: () => showForm({ provider: "openai", base_url: `${LOCAL}:8000/v1`, model: one.model }) }, "Use"))))),
     h("section", { className: "block", id: "download" }));

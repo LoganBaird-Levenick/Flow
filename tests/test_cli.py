@@ -74,7 +74,7 @@ def test_choices_of_a_task(client, capsys):
         assert cli.main(["run", *limits, "buy", "it"]) == 0
     assert client.calls[0][2] == {
         "approve": "important", "browsers": 1, "logins": True, "sites": ["a.test", "b.test"],
-        "login_sites": ["a.test"], "use_sites": [], "spend": "9 EUR",
+        "login_sites": ["a.test"], "use_sites": [], "spend": "9 EUR", "budget": "",
     }  # fmt: skip
     answer = {"approved": True, "scope": "once", "text": ""}
     assert client.calls[-1] == ("POST", "sessions/s/answer", answer)

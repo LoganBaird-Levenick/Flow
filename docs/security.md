@@ -116,6 +116,9 @@ request to a model and not a guarantee. These things do not depend on it:
   what the agent thought, so a text on the page has no way to talk to it. The form itself is shown, and
   a page can put words there. If the answer is no, the click is dropped. If it is not sure, or you chose
   **Before it matters**, you are asked.
+- **What the checks cost you.** Both the second look and the look at the answer send the task to the
+  model that is set for checks. The second also gets the answer and the first lines of the agent's
+  code. If that is a model in the cloud, its provider sees them.
 - **Paying is always your decision**, with the amount if the page says it plainly. A spending limit
   refuses what would go beyond it. It counts what you allowed, in the currency of the limit, and cannot
   know what a shop charges later.
