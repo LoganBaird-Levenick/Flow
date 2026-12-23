@@ -176,8 +176,9 @@ def follow(client: Client, terminal: Terminal, session: str, after: int) -> int:
                 reply = terminal.ask("Run this code? [y/N, or say what to do instead]")
                 client.call("POST", path, decision(reply))
             case "hold":
-                for name, value in event["fields"] if event["kind"] != "tool" else ():
-                    about = "your " if event["kind"] == "details" else ""
+                kind = event.get("kind")
+                for name, value in event["fields"] if kind != "tool" else ():
+                    about = "your " if kind == "details" else ""
                     terminal.line(f"  {name}: {about}{value}")
                 scopes = event["scopes"]
                 reply = terminal.ask(f"{held_question(event)} [{yes_or_no(scopes)}]")

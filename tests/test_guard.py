@@ -132,15 +132,21 @@ async def leaks(page, site, base: str, expected: int = 0) -> list[str]:  # noqa:
     site.log.clear()
     await page.goto(f"{base}/leaks")
     ways = await page.evaluate("Object.keys(ways)")
+
+    async def arrived(count: int) -> None:
+        for _ in range(50):  # a Mac takes longer to find localhost, others to start a worker
+            if len(site.log) >= count:
+                return
+            await page.wait_for_timeout(100)
+
     for way in ways:
+        if way == "form":  # it leaves the page, and that ends what is still on its way
+            await arrived(expected - 1)
         with contextlib.suppress(PageError):  # what it needs for that has been taken away
             await page.evaluate("(way) => { ways[way](); }", way)
         await page.wait_for_timeout(150)
     await page.wait_for_timeout(700)
-    for _ in range(50):  # a Mac takes longer to find localhost
-        if len(site.log) >= expected:
-            break
-        await page.wait_for_timeout(100)
+    await arrived(expected)
     return sorted(site.log)
 
 

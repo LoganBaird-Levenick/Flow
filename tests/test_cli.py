@@ -75,7 +75,7 @@ def test_choices_of_a_task(client, capsys):
     assert client.calls[0][2] == {
         "approve": "important", "browsers": 1, "logins": True, "sites": ["a.test", "b.test"],
         "login_sites": ["a.test"], "use_sites": [], "spend": "9 EUR", "budget": "",
-        "plan": False,
+        "plan": False, "services": [],
     }  # fmt: skip
     answer = {"approved": True, "scope": "once", "text": ""}
     assert client.calls[-1] == ("POST", "sessions/s/answer", answer)
@@ -85,6 +85,35 @@ def test_choices_of_a_task(client, capsys):
     client.log, client.calls[:] = client.log[1:], []
     assert cli.main(["run", "--trust", "x"]) == 0
     assert client.calls[0][2]["approve"] == "never"
+
+
+def test_a_task_with_a_calendar(client, capsys):
+    client.answers = {
+        "services": [{"services": [{"id": "c1", "name": "Calendar"}]}] * 2,
+        "sessions": [{"id": "s"}], "sessions/s/message": [{}], "sessions/s/answer": [{}],
+    }  # fmt: skip
+    fields = [["title", "Dentist"]]
+    about = {"service": "Calendar", "fields": fields}
+    client.log = [
+        {"type": "tool", "id": "t", "title": "Create event", **about},
+        {
+            "type": "hold", "id": "t", "kind": "tool", "label": "Create event", "url": "",
+            "cost": "", "sure": False, "doubt": "", "scopes": ["once", "task"], **about,
+        },
+        {"type": "tool_result", "id": "t", "status": "ok", "text": "Saved."},
+        {"type": "reply", "final": True, "text": "Booked."},
+        {"type": "status", "status": "idle"},
+    ]  # fmt: skip
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.stdin", Terminal("t\n"))
+        assert cli.main(["run", "--service", "calendar", "book", "it"]) == 0
+    assert client.calls[1][2]["services"] == ["c1"]
+    assert client.calls[-1][2] == {"approved": True, "scope": "task", "text": ""}
+    err = capsys.readouterr().err
+    assert "Calendar: Create event\n  title: Dentist" in err and "Saved." in err
+    assert "May Flow use “Create event” of Calendar? With title: Dentist. [y/N, t:" in err
+    assert cli.main(["run", "--service", "mail", "x"]) == 1
+    assert "not connected. Connected services: calendar" in capsys.readouterr().err
 
 
 def test_how_long_a_yes_applies():
