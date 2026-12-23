@@ -50,6 +50,8 @@ $("connect").addEventListener("submit", async (event) => {
   } finally { $("connect-button").disabled = false; }
 });
 
+$("connect-button").disabled = false; // before, the browser itself would send the form nowhere
+
 $("disconnect").addEventListener("click", async () => {
   for (const site of Object.keys((await recall()).kept)) await stop(site);
   await chrome.storage.local.remove("flow");

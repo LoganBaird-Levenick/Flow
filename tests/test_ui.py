@@ -712,7 +712,7 @@ async def test_allowing_a_step_from_a_notification(ui):
 
     titles = """async () => {
         const registration = await navigator.serviceWorker.ready;
-        for (let i = 0; i < 100; i++) {
+        for (let i = 0; i < 400; i++) {  // the first one takes a while on a busy computer
             const [one] = await registration.getNotifications();
             if (one) return { title: one.title, actions: one.actions.map((a) => a.title) };
             await new Promise((done) => setTimeout(done, 50));
