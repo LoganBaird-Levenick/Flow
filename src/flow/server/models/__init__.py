@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from dataclasses import replace
 from typing import Any
 
 from .anthropic import Anthropic
@@ -26,7 +27,8 @@ from .text_tools import TextTools
 
 __all__ = [
     "PROVIDERS", "Capabilities", "ChatModel", "Delta", "Image", "Message", "ModelConfig",
-    "ModelError", "Reply", "Tool", "ToolCall", "Usage", "connect", "discover", "list_models",
+    "ModelError", "Reply", "Tool", "ToolCall", "Usage", "connect", "discover",
+    "for_short_answers", "list_models",
 ]  # fmt: skip
 
 PROVIDERS: dict[str, Any] = {
@@ -53,6 +55,12 @@ def _adapter(config: ModelConfig) -> Any:
         return PROVIDERS[config.provider](config)
     except KeyError:
         raise ModelError(f"There is no provider called {config.provider!r}.") from None
+
+
+def for_short_answers(config: ModelConfig) -> ModelConfig:
+    """The same model for a question that takes no long thoughts. A click waits for the answer."""
+    effort = {"ollama": "none", "anthropic": "low"}.get(config.provider)
+    return replace(config, effort=effort) if effort else config
 
 
 async def connect(config: ModelConfig) -> ChatModel:

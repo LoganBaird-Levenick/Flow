@@ -34,7 +34,7 @@ from .devices import Devices
 from .fleet import MAIN, Fleet
 from .installation import Installation
 from .mcp import Mcp
-from .models import ChatModel, Message, ModelConfig, ModelError
+from .models import ChatModel, Message, ModelConfig, ModelError, for_short_answers
 from .personal import Personal, body_of
 from .problems import Problem
 from .push import Push
@@ -79,21 +79,23 @@ class Server:
 
     # -- running the agent ----------------------------------------------------------------
 
-    def connection(self, session: Session) -> Callable[[], Awaitable[ChatModel]]:
-        """A way to the model of a task."""
+    def connection(
+        self, session: Session, brief: bool = False
+    ) -> Callable[[], Awaitable[ChatModel]]:
+        """A way to the model of a task, or to one that does not think for long."""
 
         async def connect() -> ChatModel:
             config = self.settings.model_for(session.model)
             if config is None:
                 raise ModelError("No model is set up yet. Add one in the settings.")
-            return await self.connect(config)
+            return await self.connect(for_short_answers(config) if brief else config)
 
         return connect
 
     def steps(self, session: Session) -> Steps:
         return Steps(
             session, self.sandbox, self.vault, self.routines, self.safety,
-            self.connection(session), limit=20_000,
+            self.connection(session, brief=True), limit=20_000,
         )  # fmt: skip
 
     def agent(self, session: Session) -> Agent:
