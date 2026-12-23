@@ -2,6 +2,7 @@
 import { actions, blank, dialog, field, select, sure, toggle } from "./controls.js";
 import { budgetField } from "./choices.js";
 import { $, api, attempt, button, bytes, dollars, h, icon, seconds, short, toast } from "./dom.js";
+import { voiceSettings } from "./voice.js";
 
 const LOCAL = "http://host.docker.internal";
 const PRESETS = [
@@ -66,7 +67,8 @@ export function showModels(data) {
       h("div", { className: "panel" }, BROWSING.map((one) => h("div", { className: "item wraps" }, icon("mouse-pointer-click"),
         h("span", {}, h("strong", {}, one.name), h("small", {}, one.about)),
         h("button", { type: "button", className: "outline", onclick: () => showForm({ provider: "openai", base_url: `${LOCAL}:8000/v1`, model: one.model }) }, "Use"))))),
-    h("section", { className: "block", id: "download" }));
+    h("section", { className: "block", id: "download" }),
+    voiceSettings());
   showCosts();
   api("GET", "models/discover").then((servers) => found.replaceChildren(...(servers.length ? servers.map(server) : [h("p", { className: "empty" },
     "None. Start Ollama, LM Studio, llama.cpp or vLLM so that it accepts connections from Docker, or run Flow with its own Ollama: ", h("code", {}, "./flow up --ollama"))])))

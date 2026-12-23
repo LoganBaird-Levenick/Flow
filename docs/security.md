@@ -39,6 +39,11 @@ the model nor the browser of a task sees them, because the server calls the tool
 address you have entered, never along with a redirect, and not over plain `http` to the internet. Signing
 in follows OAuth with PKCE, and an answer from anywhere else is thrown away.
 
+**What you say.** The microphone is on only between your two clicks. The sound goes to Flow and to a
+process next to it, which writes down the words and keeps nothing. No other computer is involved. The
+model for it comes from Hugging Face, once, and is used only if it is exactly the file that this version
+of Flow expects.
+
 **Your passkeys.** Chrome gets a virtual security key for as long as it is needed: in the tab where
 Flow signs in, or in your own window while **Passkeys** is switched on there. All code of the agent is
 ended before, and the key is taken out before any runs again. The secret part is encrypted like a

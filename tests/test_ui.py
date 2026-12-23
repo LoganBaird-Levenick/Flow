@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx2 as httpx
 import pytest
 import uvicorn
 from playwright.async_api import async_playwright, expect
@@ -20,6 +22,7 @@ from .test_rows import DOUBLE, Clerks
 from .test_rows import save as save_row
 from .test_show import STEPS, shown  # noqa: F401
 from .test_team import WHERE, Crew, delegate
+from .test_voice import listening  # noqa: F401
 from .test_watch import picks  # noqa: F401
 
 expect.set_options(timeout=20_000)  # GitHub's machines are slow, and do several of these at once
@@ -440,8 +443,6 @@ async def test_alerts_and_connections(ui):
 
 
 async def test_a_bot_in_telegram(ui):
-    import httpx2 as httpx
-
     from .test_telegram import TOKEN, Service
 
     service, bot = Service(), ui.flow.server.telegram
@@ -463,6 +464,51 @@ async def test_a_bot_in_telegram(ui):
     service.write("What is it?")
     await service.says("<b>42</b>")
     await bot.close()
+
+
+MICROPHONE = """navigator.mediaDevices.getUserMedia = async () => {
+  if (window.noMicrophone) throw new DOMException("", "NotFoundError");
+  const context = new AudioContext(), tone = context.createOscillator();
+  const out = context.createMediaStreamDestination();
+  tone.connect(out); tone.start(); await context.resume();
+  return out.stream;
+}"""
+
+
+async def test_speaking_instead_of_typing(ui, listening):  # noqa: F811
+    from .test_voice import WEIGHTS, Shelf
+
+    voice = listening(ui.flow.server.voice, here=False)
+    voice.transport = httpx.MockTransport(Shelf())
+    # Tells what kind of sound it was, instead of what was said.
+    voice.command[-1] = voice.command[-1].replace(
+        "data.decode()", "data[:4].decode()+str(len(data))"
+    )
+    await ui.evaluate(MICROPHONE)
+    await ui.locator("#ask").get_by_role("button", name="Speak").click()
+    await ui.get_by_role("dialog").get_by_role("button", name="Download").click()
+    await expect(ui.locator(".toast")).to_contain_text("Flow can listen now")
+    assert (voice.folder / "small.bin").read_bytes() == WEIGHTS
+    await ui.locator("#task").fill("Please")
+    await ui.locator("#ask").get_by_role("button", name="Speak").click()
+    await expect(ui.locator("#ask").get_by_role("timer")).to_have_text("0:01")
+    await ui.get_by_role("button", name="Stop and write it down").click()
+    await expect(ui.locator("#task")).to_have_value(re.compile(r"^Please RIFF\d{5} 1$"))
+    size = int((await ui.locator("#task").input_value())[11:-2])
+    assert 28_000 < size < 90_000  # a second or two, at 16 kHz and two bytes
+    await ui.locator("#ask").get_by_role("button", name="Speak").click()
+    await ui.get_by_role("button", name="Do not use it").click()
+    await expect(ui.locator("#ask").get_by_role("timer")).to_be_hidden()
+    await ui.evaluate("window.noMicrophone = true")
+    await ui.locator("#ask").get_by_role("button", name="Speak").click()
+    await expect(ui.locator(".toast").last).to_contain_text("has no microphone")
+    await ui.goto(ui.url.split("#")[0] + "#/settings/models")
+    row = ui.locator("#voice .item", has_text="Balanced")
+    await expect(row).to_contain_text("In use")
+    await ui.get_by_label("Your language").select_option("de")
+    await row.get_by_role("button", name="Remove Balanced").click()
+    await expect(row.get_by_role("button", name="Download")).to_be_visible()
+    assert ui.flow.server.settings.voice["language"] == "de"
 
 
 async def test_a_task_that_uses_a_calendar(ui):

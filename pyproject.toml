@@ -22,6 +22,11 @@ server = [
     "segno>=1.6", # the code that a phone scans
     "tzdata", # the image has no time zones of its own
 ]
+# Speak instead of typing. Not in `server`, as there is no build for every computer.
+voice = [
+    "pywhispercpp>=1.5",
+    "soundfile>=0.13", # reads the voice messages of Telegram
+]
 # What runs next to Chrome. Holds no secrets.
 sandbox = [
     "playwright>=1.60",

@@ -21,7 +21,7 @@ CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
 KEPT = (
     "active", "address", "alerts", "checks", "daily", "fresh", "keep_days", "limits", "mailbox",
-    "manager", "results", "roles", "safety", "telegram",
+    "manager", "results", "roles", "safety", "telegram", "voice",
 )  # fmt: skip
 ROLES = ("helpers", "fallback", "checks")
 
@@ -48,6 +48,7 @@ class Settings:
     mailbox: dict[str, Any] = field(default_factory=dict)  # see mailbox.py
     manager: dict[str, Any] = field(default_factory=dict)  # see managers.py
     telegram: dict[str, Any] = field(default_factory=dict)  # see telegram.py
+    voice: dict[str, str] = field(default_factory=dict)  # model, language; see voice.py
     public_port: int = 7860  # where the user reaches it
 
     @property

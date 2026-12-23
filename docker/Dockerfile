@@ -43,10 +43,10 @@ LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Fl
     org.opencontainers.image.licenses="MIT" \
     io.modelcontextprotocol.server.name="io.github.LoganBaird-Levenick/flow"
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
-    uv sync --locked --no-dev --inexact --extra server --no-install-project
+    uv sync --locked --no-dev --inexact --extra server --extra voice --no-install-project
 COPY src src
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
-    uv sync --locked --no-dev --inexact --extra server --no-editable
+    uv sync --locked --no-dev --inexact --extra server --extra voice --no-editable
 COPY --from=novnc /novnc /usr/local/lib/python3.13/site-packages/flow/server/static/vendor/novnc
 
 RUN groupadd --gid 10001 flow \

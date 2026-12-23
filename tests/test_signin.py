@@ -102,7 +102,7 @@ async def test_the_password_stays_away_from_other_sites(browser, site):
     for name in ("example.com", "0.0.1"):
         result = await sign_in(address(browser.chrome), [], Login(name, USER, PASSWORD, url))
         if name == "example.com":
-            assert result["status"] == "elsewhere"
+            assert result["status"] == "elsewhere", result
     # A form elsewhere, reached through a redirect from the right site
     other = Login("localhost", USER, PASSWORD, url.replace("127.0.0.1", "localhost"))
     result = await sign_in(address(browser.chrome), [], other)
@@ -224,8 +224,8 @@ async def test_a_passkey_is_made_and_used(browser, site):
 async def test_a_code_is_typed_in_afterwards(browser, site):
     base = f"http://127.0.0.1:{site.server_port}"
     result = await login(browser.chrome, f"{base}/steps")
-    assert result["status"] == "needs_code"
+    assert result["status"] == "needs_code", result
     for code, status in (("999999", "wrong_code"), (CODE, "signed_in")):
         result = await enter_code(address(browser.chrome), tabs(browser.chrome), "127.0.0.1", code)
-        assert result["status"] == status
+        assert result["status"] == status, result
     assert site.log == ["steps wrong", "steps right"]

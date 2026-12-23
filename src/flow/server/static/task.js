@@ -11,6 +11,7 @@ import { makeRoutine } from "./routines.js";
 import { RowsView } from "./rows.js";
 import { serviceNames } from "./services.js";
 import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
+import { microphone } from "./voice.js";
 import { watchButton } from "./watch.js";
 import { LiveView, columns } from "./windows.js";
 
@@ -339,7 +340,7 @@ export function initTask() {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
   });
   approve = approvalPicker("important", attempt((value) => api("PATCH", `sessions/${page.id}`, { approve: value })));
-  $("composer-row").prepend(approve);
+  $("composer-row").prepend(...microphone(message), approve);
 
   const input = $("repl-input"), fitInput = autosize(input);
   const run = attempt(async () => {

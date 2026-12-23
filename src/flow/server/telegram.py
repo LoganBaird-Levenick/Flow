@@ -310,6 +310,10 @@ class Telegram:
             await self.send("Flow was off when you wrote this.", id, reply_markup=again)
             return
         names = await self._fetch(letters)
+        if (spoken := first.get("voice")) and not text:
+            text = await self._listen_to(spoken, id)
+            if not text:
+                return
         if not text:
             if names:
                 self.brought += names
@@ -372,6 +376,17 @@ class Telegram:
             taken.add(name)
             names.append(name)
         return names
+
+    async def _listen_to(self, spoken: dict[str, Any], id: int) -> str:
+        """What was said in a voice message. The user gets to see what was understood."""
+        try:
+            text = await self.server.voice.hear(await self.download(str(spoken["file_id"])))
+        except Problem as error:
+            await self.send(escape(str(error)), id)
+            return ""
+        heard = f"“{escape(text, quote=False)}”" if text else "I could not hear any words."
+        await self.send(heard, id)
+        return text
 
     async def _sorry(self, text: str) -> Problem:
         await self.send(escape(text))

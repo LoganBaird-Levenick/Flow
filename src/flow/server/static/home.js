@@ -7,6 +7,7 @@ import { scheduleFields, scheduleWords, zone } from "./schedule.js";
 import { isTable } from "./rows.js";
 import { servicesPicker } from "./services.js";
 import { card, reconcile, refreshPhotos } from "./tasks.js";
+import { microphone } from "./voice.js";
 
 const IDEAS = [
   { icon: "tag", title: "Watch a price", text: "Watch the price of [link to a product]. Tell me when it costs less than [amount].", repeat: { time: "08:00" } },
@@ -307,6 +308,7 @@ export function initHome(activated) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); start(); }
     if (event.key === "Tab" && !event.shiftKey && nextGap(area.selectionEnd)) event.preventDefault();
   });
+  $("attach").after(...microphone($("task")));
   $("attach").addEventListener("click", () => $("attach-input").click());
   $("attach-input").addEventListener("change", (event) => { attach(event.target.files); event.target.value = ""; });
   dropZone($("ask"), attach);

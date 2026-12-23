@@ -13,7 +13,7 @@ message-square monitor moon mouse-pointer-click newspaper palette panel-left pap
 qr-code receipt refresh-cw repeat rotate-ccw scale scan-search search server settings shield shield-check shield-off smartphone
 square sun table-2 tag
 terminal trash upload user-key user-round users vault wallet webhook flask-conical x
-film step-back step-forward file-down notebook-pen rows-3 circle-dot undo-2 send skip-forward list-plus
+film step-back step-forward file-down notebook-pen rows-3 circle-dot undo-2 send mic skip-forward list-plus
 `.trim().split(/\s+/);
 
 const folder = process.argv[2];

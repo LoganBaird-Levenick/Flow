@@ -59,6 +59,7 @@ from .steps import Steps
 from .team import Team
 from .telegram import Telegram
 from .vault import Vault
+from .voice import Voice
 from .watch import Watch
 
 log = logging.getLogger("flow.server")
@@ -89,6 +90,7 @@ class Server:
         self.devices = Devices(settings)
         self.push = Push(settings, self.devices)
         self.alerts = Alerts(settings, self.push)
+        self.voice = Voice(settings)
         self.telegram = self.alerts.telegram = Telegram(self)
         self.store.listener = self.alerts.watch
         self.scripts = Scripts(self)
@@ -552,6 +554,7 @@ class Server:
             for clock in clocks:
                 clock.cancel()
             await self.telegram.close()
+            await self.voice.close()
             self.rows.closing = True
             await self.checks.stop()
             await self.bench.stop()
@@ -612,6 +615,7 @@ class Server:
                 *self.details.routes(),
                 *self.services.routes(),
                 *self.telegram.routes(),
+                *self.voice.routes(),
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],

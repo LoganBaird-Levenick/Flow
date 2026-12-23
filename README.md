@@ -82,6 +82,10 @@ also under **Settings → System**, where you can have old tasks deleted after a
 - **Below each answer** are the files it mentions, which open right there: PDFs, pictures, tables and
   texts. **Save** makes one file of the answer and its sources, as PDF or web page. **Watch** shows
   what the browsers looked like at each step. **Again** repeats the task, as it was or with changes.
+- **Speak instead of typing.** Press the microphone next to the text box and say the task. The words
+  appear there, so you can correct them before you start. What you say is understood on your computer,
+  by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the ordinary processor. The first time,
+  Flow offers to fetch a model for it, of about 490 MB.
 - **A task for every row.** Attach a CSV or Excel file and say what to do for one row, such as "Look up
   the phone number of this company". Flow does it for all of them, in several browsers at once, and
   adds the new columns to the table. The agent does the first row and writes a script for the others,
