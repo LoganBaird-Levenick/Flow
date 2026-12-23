@@ -2,21 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
+import hmac
+import json
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl
 
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from .access import HOOKS
 from .choices import choices_of
+from .history import as_csv, as_rows, as_xlsx, series
 from .mcp import configurations
 from .personal import body_of
 from .routines import LEARN, Routine, next_time
 
 if TYPE_CHECKING:
     from .app import Server
+
+
+SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+SENT_SIZE = 200_000
+WAIT_S = 600
 
 
 class Automation:
@@ -32,6 +43,10 @@ class Automation:
             Route("/api/routines/{id}", self.change_routine, methods=["PATCH"]),
             Route("/api/routines/{id}", self.delete_routine, methods=delete),
             Route("/api/routines/{id}/run", self.run_routine, methods=post),
+            Route("/api/routines/{id}/try", self.try_script, methods=post),
+            Route("/api/routines/{id}/history", self.history),
+            Route("/api/routines/{id}/history.{kind:str}", self.download_history),
+            Route(HOOKS + "{id}/{key}", self.start_from_outside, methods=post),
             Route("/api/alerts", self.get_alerts),
             Route("/api/alerts", self.put_alerts, methods=put),
             Route("/api/alerts/{kind}", self.delete_alert, methods=delete),
@@ -83,7 +98,11 @@ class Automation:
 
     async def get_routine(self, request: Request) -> JSONResponse:
         routine = self._routine(request)
-        return JSONResponse({**self._public(routine), "value": routine.value})
+        key = self.server.routines.key(routine)
+        return JSONResponse({
+            **self._public(routine), "value": routine.value, "versions": routine.versions,
+            "hook": f"{self.server.alerts.link(None)}{HOOKS}{routine.id}/{key}" if key else "",
+        })  # fmt: skip
 
     async def change_routine(self, request: Request) -> JSONResponse:
         routine, body = self._routine(request), await body_of(request)
@@ -101,6 +120,70 @@ class Automation:
             routine.next_run = next_time(routine.schedule, routine.zone, time.time())
             self.server.routines.store.save(routine)
         return JSONResponse(self._public(routine))
+
+    async def try_script(self, request: Request) -> JSONResponse:
+        routine, body = self._routine(request), await body_of(request)
+        script = str(body.get("script") or "").strip()
+        if not script:
+            raise HTTPException(400, "There is no script to try.")
+        return JSONResponse(await self.server.routines.try_out(routine, script))
+
+    async def history(self, request: Request) -> JSONResponse:
+        """What can be drawn over time."""
+        store = self.server.routines.store
+        entries = list(store.history.read(self._routine(request).id))
+        found = [e for e in entries if e.get("value") is not None or e.get("text")]
+        return JSONResponse({
+            "results": len(found), "since": found[0]["time"] if found else 0,
+            "charts": await asyncio.to_thread(series, entries),
+        })  # fmt: skip
+
+    async def download_history(self, request: Request) -> Response:
+        routine, kind = self._routine(request), request.path_params["kind"]
+        if kind not in ("csv", "xlsx"):
+            raise HTTPException(404, "There is only csv and xlsx.")
+        entries = [
+            e for e in self.server.routines.store.history.read(routine.id)
+            if e.get("value") is not None or e.get("text")
+        ]  # fmt: skip
+        write = as_csv if kind == "csv" else as_xlsx
+        body = await asyncio.to_thread(lambda: write(as_rows(entries, routine.zone)))
+        name = "".join(c if c.isascii() and c.isalnum() else "-" for c in routine.title)
+        name = "-".join(filter(None, name.split("-")))[:60] or "results"
+        return Response(
+            body, media_type="text/csv; charset=utf-8" if kind == "csv" else SHEET,
+            headers={"Content-Disposition": f'attachment; filename="{name}.{kind}"'},
+        )  # fmt: skip
+
+    async def start_from_outside(self, request: Request) -> JSONResponse:
+        """Another program or device starts a routine. The key in the address is all it needs."""
+        routines = self.server.routines
+        routine = routines.store.routines.get(request.path_params["id"])
+        key = routines.key(routine) if routine else ""
+        if not key or not hmac.compare_digest(key.encode(), request.path_params["key"].encode()):
+            raise HTTPException(404, "There is no routine at this address.")
+        assert routine is not None
+        if not routine.enabled:
+            raise HTTPException(409, "This routine is paused.")
+        if routine.id in routines.running:
+            raise HTTPException(409, "This routine is running already.")
+        session = routines.run(routine, await _sent(request))
+        try:
+            wait = min(float(request.query_params.get("wait") or 0), WAIT_S)
+        except ValueError:
+            wait = 0
+        if not wait or session.task is None:
+            return JSONResponse({"started": True}, 202)
+        await asyncio.wait([session.task], timeout=wait)
+        if not session.task.done():
+            return JSONResponse({"started": True, "finished": False}, 202)
+        await asyncio.sleep(0)  # until what it found has been noted
+        run = next((r for r in routine.runs if r["session"] == session.id), {})
+        return JSONResponse({
+            "started": True, "finished": True, "outcome": run.get("outcome", ""),
+            "changed": run.get("changed", False), "summary": run.get("summary", ""),
+            "result": routine.value if routine.value is not None else session.conclusion,
+        })  # fmt: skip
 
     # -- alerts ---------------------------------------------------------------------------
 
@@ -150,3 +233,21 @@ class Automation:
             "mcp": configurations(address, settings.token_for("mcp")),
             "import_token": settings.token_for("import"),
         })  # fmt: skip
+
+
+async def _sent(request: Request) -> Any:
+    """What came with a request that starts a routine: JSON, a form or a text."""
+    body = b""
+    async for part in request.stream():
+        body += part
+        if len(body) > SENT_SIZE:
+            raise HTTPException(413, "This is too much data.")
+    text = body.decode(errors="replace").strip()
+    if not text:
+        return None
+    if request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded"):
+        return dict(parse_qsl(text))
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text

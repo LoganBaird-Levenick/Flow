@@ -30,6 +30,7 @@ from .desktop import MAIN, Browser, BrowserError, Browsers, DesktopConfig, ident
 from .devtools import FAILURES
 from .guard import Rules
 from .kernels import KernelConfig, KernelPool
+from .parts import Picker
 from .settings import SEARCH_ENGINES, SettingsError, site_of
 from .signin import Login
 
@@ -38,6 +39,7 @@ log = logging.getLogger("flow.sandbox")
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_LISTED = 2_000
 PASSKEYS_S = 60  # they stay in the user's window for as long as it is open, and a little longer
+PICKING_S = 180  # for the user to click what they want to watch
 # In lists of files, the folder of tasks without logins looks like one inside the other folder.
 VISITORS = "without-logins"
 
@@ -54,6 +56,7 @@ class Api:
         self.running: set[asyncio.Task[None]] = set()
         self.spare_passkeys: list[dict[str, Any]] = []  # that the server has not heard of yet
         self.passkeys_asked = 0.0  # when somebody last wanted to know
+        self.picking: dict[str, asyncio.Task[Any] | None] = {}  # browser -> who waits for a click
 
     def app(self) -> Starlette:
         async def failed(_: Request, error: Exception) -> JSONResponse:
@@ -70,6 +73,8 @@ class Api:
                 Route("/browsers/{id}/screenshot", self.screenshot),
                 Route("/browsers/{id}/sign_in", self.sign_in, methods=["POST"]),
                 Route("/browsers/{id}/code", self.enter_code, methods=["POST"]),
+                Route("/browsers/{id}/pick", self.pick, methods=["POST"]),
+                Route("/browsers/{id}/pick", self.stop_picking, methods=["DELETE"]),
                 Route("/passkeys", self.get_passkeys),
                 Route("/passkeys", self.put_passkeys, methods=["PUT"]),
                 Route("/passkeys", self.delete_passkeys, methods=["DELETE"]),
@@ -150,6 +155,38 @@ class Api:
             return JSONResponse(await browser.sign_in(login))
         finally:
             browser.free.set()
+
+    async def pick(self, request: Request) -> JSONResponse:
+        """Wait until the user clicks a part of a page, and say what it is."""
+        browser = self._browsers().get(request.path_params["id"])
+        self._stop_picking(browser.id)
+        self.picking[browser.id] = task = asyncio.current_task()
+        picker = Picker(await browser.address())
+        try:
+            await picker.open()
+            async with asyncio.timeout(PICKING_S):
+                return JSONResponse(await picker.describe())
+        except asyncio.CancelledError:
+            return JSONResponse({"stopped": True})
+        except (*FAILURES, ValueError) as error:
+            raise BrowserError(str(error) or "Nothing was clicked.") from None
+        finally:
+            if self.picking.get(browser.id) is task:
+                del self.picking[browser.id]
+            await asyncio.shield(self._put_away(picker))
+
+    @staticmethod
+    async def _put_away(picker: Picker) -> None:
+        await picker.leave()
+        await picker.close()
+
+    def _stop_picking(self, id: str) -> None:
+        if task := self.picking.pop(id, None):
+            task.cancel()
+
+    async def stop_picking(self, request: Request) -> Response:
+        self._stop_picking(request.path_params["id"])
+        return Response(status_code=204)
 
     async def enter_code(self, request: Request) -> JSONResponse:
         """Finish signing in with a one-time code. The agent's code is still out."""

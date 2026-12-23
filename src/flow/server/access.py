@@ -21,6 +21,7 @@ IMPORT_PATH = "/api/import"
 YEAR_S = 365 * 86400
 # The source of the interface is no secret, and phones fetch an app's icons without a cookie.
 OPEN = ("/healthz", "/sw.js", "/manifest.webmanifest")
+HOOKS = "/hooks/"  # these addresses have their own keys in them, see automation.py
 SECURITY_HEADERS = {
     # Model output can be steered by web pages, so the UI must not load anything it names.
     "Content-Security-Policy": (
@@ -106,7 +107,7 @@ class Guard:
         elif path == "/" and admitted is True and COOKIE in request.cookies:
             # Let in by an older version, which gave the same key to everybody.
             response = self._let_in(request, "/")
-        elif not (admitted or path in OPEN or path.startswith("/static/")):
+        elif not (admitted or path in OPEN or path.startswith(("/static/", HOOKS))):
             # A person sees the page with the code, a program a sentence.
             wants_page = path == "/" and "text/html" in request.headers.get("accept", "")
             response = self._page(request, 401) if wants_page else PlainTextResponse(HELP, 401)

@@ -196,9 +196,10 @@ class Alerts:
 
     def send(
         self, title: str, text: str, session: Session | None, urgent: bool = False,
-        question: Question | None = None,
+        question: Question | None = None, path: str = "",
     ) -> None:  # fmt: skip
-        task = asyncio.create_task(self.deliver(title, text, session, urgent, question))
+        """`path` is the page that the alert leads to, if it is not the one of the task."""
+        task = asyncio.create_task(self.deliver(title, text, session, urgent, question, path))
         self._sending.add(task)
         task.add_done_callback(self._sending.discard)
 
@@ -215,20 +216,22 @@ class Alerts:
 
     async def deliver(
         self, title: str, text: str, session: Session | None, urgent: bool = False,
-        question: Question | None = None,
+        question: Question | None = None, path: str = "",
     ) -> None:  # fmt: skip
+        link = self.link(None) + path if path else self.link(session)
         text, title = text.strip(), title[:200]
         text = text if len(text) <= 1500 else text[:1499] + "…"
         failures = []
         for channel in [c for c in self.channels if c["on"]]:
             try:
-                await self._send_to(channel, title, text, self.link(session), urgent, question)
+                await self._send_to(channel, title, text, link, urgent, question)
             except (AlertError, OSError, httpx.HTTPError, smtplib.SMTPException) as error:
                 failures.append(f"{channel['kind']}: {error}")
                 log.warning("could not send an alert by %s: %s", channel["kind"], error)
         if self.push:
             answer = {"session": question.session.id, "id": question.id} if question else None
-            failures.append(await self.push.send(title, text, self.path(session), urgent, answer))
+            where = path or self.path(session)
+            failures.append(await self.push.send(title, text, where, urgent, answer))
         self.failure = " ".join(filter(None, failures))
 
     async def test(self, kind: str) -> None:

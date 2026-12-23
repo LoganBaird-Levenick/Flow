@@ -20,8 +20,8 @@ KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
 KEPT = (
-    "active", "address", "alerts", "checks", "fresh", "keep_days", "limits", "mailbox", "manager",
-    "results", "roles", "safety",
+    "active", "address", "alerts", "checks", "daily", "fresh", "keep_days", "limits", "mailbox",
+    "manager", "results", "roles", "safety",
 )  # fmt: skip
 ROLES = ("helpers", "fallback", "checks")
 
@@ -41,7 +41,8 @@ class Settings:
     fresh: dict[str, float] = field(default_factory=dict)  # when the extension last sent a session
     keep_days: int = 0  # finished tasks are deleted after this time. 0: never
     limits: dict[str, float] = field(default_factory=dict)  # see costs.py
-    results: dict[str, Any] = field(default_factory=dict)  # final_check: see finish.py
+    results: dict[str, Any] = field(default_factory=dict)  # final_check, offers: see finish.py
+    daily: dict[str, Any] = field(default_factory=dict)  # when to send the page of the day
     roles: dict[str, str] = field(default_factory=dict)  # which model does what, see role()
     safety: dict[str, Any] = field(default_factory=dict)  # see safety.py
     mailbox: dict[str, Any] = field(default_factory=dict)  # see mailbox.py
@@ -235,6 +236,7 @@ class Settings:
         return {
             "active": self.active, "models": models, "roles": roles, "limits": limits,
             "final_check": self.results.get("final_check", True),
+            "offers": self.results.get("offers", True),
         }  # fmt: skip
 
     def token(self) -> str:

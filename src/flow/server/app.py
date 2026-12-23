@@ -32,6 +32,7 @@ from .check import Checks
 from .choices import approval, chosen, clean_budget
 from .config import Settings
 from .costs import Costs, Metered
+from .daily import Daily
 from .devices import Devices
 from .fleet import MAIN, Fleet
 from .installation import Installation
@@ -49,6 +50,7 @@ from .sessions import Session, SessionStore
 from .steps import Steps
 from .team import Team
 from .vault import Vault
+from .watch import Watch
 
 log = logging.getLogger("flow.server")
 
@@ -80,6 +82,8 @@ class Server:
         self.routines = Routines(self, self.alerts)
         self.checks = Checks(self)
         self.bench = Bench(self)
+        self.daily = Daily(self)
+        self.watch = Watch(self)
         self.mcp = Mcp(self)
         self.personal = Personal(self)
         self.automation = Automation(self)
@@ -122,6 +126,7 @@ class Server:
             session, self.sandbox, self.connection(session, "helpers" if session.lead else ""),
             self.fleet, self.team, self.steps(session), self.routines, self.costs,
             self.second_model(session), checks, self.settings.max_steps,
+            offer=self.settings.results.get("offers", True) and not session.origin,
         )  # fmt: skip
 
     def start(self, session: Session, text: str) -> None:
@@ -192,9 +197,10 @@ class Server:
         body = await body_of(request)
         self.settings.set_roles(body.get("roles") or {})
         self.costs.set_limits(body.get("limits") or {})
-        if "final_check" in body:
-            self.settings.results["final_check"] = bool(body["final_check"])
-            self.settings.save()
+        for name in ("final_check", "offers"):
+            if name in body:
+                self.settings.results[name] = bool(body[name])
+                self.settings.save()
         return JSONResponse(self.settings.public())
 
     async def get_costs(self, _: Request) -> JSONResponse:
@@ -531,6 +537,8 @@ class Server:
                 Route("/api/costs", self.get_costs),
                 *self.installation.routes(),
                 *self.bench.routes(),
+                *self.daily.routes(),
+                *self.watch.routes(),
                 Route("/api/models/{id}", self.delete_model, methods=delete),
                 Route("/api/models/{id}/activate", self.activate_model, methods=post),
                 Route("/api/models/{id}/test", self.test_model, methods=post),

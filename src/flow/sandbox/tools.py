@@ -17,7 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import quotes, traffic
+from ..server.money import number
+from . import parts, quotes, traffic
 from .bridge import Bridge, LazyProxy, Proxy
 
 SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
@@ -663,6 +664,15 @@ def build_namespace(
         """
         emit(type="report", value=plain_data(value), alert=str(alert) if alert else "")
 
+    def read_part(clues: dict[str, Any], last: Any = None) -> Any:
+        """The part of a page that the user has clicked, for a routine that watches it."""
+        return call(parts.read, session, clues, last)
+
+    def amount(text: Any) -> float | None:
+        """The number in a price or a size, such as "€1,299.00". None if there is not just one."""
+        found = number(text)
+        return found[0] if found else None
+
     def el(element_id: int) -> Proxy:
         """The Playwright ElementHandle behind an id."""
         return Proxy(bridge, call(session.element, element_id))
@@ -694,7 +704,8 @@ def build_namespace(
 
     helpers = [
         goto, click, fill, select, hover, upload, press, type_text, click_at, scroll, back, observe,
-        read, cite, data, links, screenshot, display, report, el, tabs, switch_tab, close_tab,
+        read, cite, data, links, screenshot, display, report, read_part, amount, el, tabs,
+        switch_tab, close_tab,
         accept_dialogs, wait,
     ]  # fmt: skip
     return {

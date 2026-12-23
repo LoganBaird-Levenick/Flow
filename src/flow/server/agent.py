@@ -98,6 +98,7 @@ class Agent:
         fallback: Callable[[], Awaitable[ChatModel]] | None = None,
         final_check: bool = False,
         max_steps: int = 150,
+        offer: bool = False,
     ) -> None:
         self.session = session
         self.sandbox = sandbox
@@ -116,6 +117,7 @@ class Agent:
         self.costs = costs
         self.final_check = final_check and not session.lead  # the lead looks at reports itself
         self.max_steps = max_steps
+        self.offer = offer  # to repeat a task that fits
         self.model: ChatModel | None = None
         self.context_window = 0
         self.vision = False
@@ -290,6 +292,8 @@ class Agent:
                 self._emit_reply(reply, final=final)
                 if check.word:
                     session.emit("final_check", outcome=check.word, missing=check.missing)
+                if final and check.again:
+                    session.emit("offer", every=check.again)
                 if check.word == "missing":
                     session.history.append(
                         Message("user", finish.BACK.format(missing=check.missing))
@@ -321,8 +325,9 @@ class Agent:
         session.step = "checking the answer"
         session.publish_team()
         check = await finish.final_look(
-            self.steps.connect, session.user_messages, answer, finish.steps_of(session.events)
-        )
+            self.steps.connect, session.user_messages, answer, finish.steps_of(session.events),
+            offer=self.offer and not session.routine and not session.events_of("offer"),
+        )  # fmt: skip
         session.count("final check", check.usage)
         return check
 

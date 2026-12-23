@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 SIGNS = {
     "€": "EUR", "$": "USD", "US$": "USD", "£": "GBP", "¥": "JPY", "₹": "INR", "₩": "KRW",
@@ -26,6 +27,7 @@ AMOUNT = re.compile(
     rf"(?<![\w$])(?P<before>{UNIT})[ \u00a0\u202f]?(?P<first>{NUMBER})(?![\d])"
     rf"|(?<![\d.,])(?P<second>{NUMBER})(?:[.,]?[–—-]+)?[ \u00a0\u202f]?(?P<after>{UNIT})(?!\w)"
 )
+PLAIN = re.compile(rf"[~≈<>]?\s*([-−+]?)\s*({NUMBER})\s*(%|°?[A-Za-zµ]{{0,4}}[²³]?)")
 # Next to one of these words stands what has to be paid in the end.
 TOTAL = re.compile(
     r"\b(total|amount due|to pay|you pay|balance due|due today|sum"
@@ -51,7 +53,7 @@ class Money:
         return f"{self.amount.normalize():f} {self.currency}"
 
 
-def _number(text: str) -> Decimal:
+def to_number(text: str) -> Decimal:
     """1,299.00 and 1.299,00 are the same. What is after the last sign tells which it is."""
     text = re.sub(r"[ \u00a0\u202f'’]", "", text)
     if match := re.fullmatch(r"([\d.,]*\d)[.,](\d{1,2})", text):
@@ -64,8 +66,26 @@ def find(text: str) -> list[Money]:
     found = []
     for match in AMOUNT.finditer(text):
         unit = match["before"] or match["after"]
-        found.append(Money(_number(match["first"] or match["second"]), SIGNS.get(unit, unit)))
+        found.append(Money(to_number(match["first"] or match["second"]), SIGNS.get(unit, unit)))
     return found
+
+
+def number(value: Any) -> tuple[float, str] | None:
+    """The number that a value is, with its unit: "€420.00", "160 cm", 12, "4,5 %"."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value), ""
+    if not isinstance(value, str) or len(value) > 60:
+        return None
+    text = value.strip()
+    found = find(text)
+    if len(found) == 1 and len(re.sub(r"[\W\d_]", "", text)) <= 16:
+        return float(found[0].amount), SHOWN.get(found[0].currency, found[0].currency)
+    if match := PLAIN.fullmatch(text):
+        amount = float(to_number(match[2]))
+        return -amount if match[1] in ("-", "−") else amount, match[3]
+    return None
 
 
 def largest(amounts: Iterable[Money]) -> Money | None:

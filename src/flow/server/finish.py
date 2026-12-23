@@ -42,6 +42,13 @@ DONE      nothing important is missing
 MISSING   something is. Then name it in the next lines: one short line each, in the language of \
 the task, so that the agent knows what to do."""
 
+REPEAT = """
+
+After that, on the last line, write REPEAT and one of these words: hour, day, week or month if \
+the user would probably like to have exactly this done again and again, because what it finds \
+changes with time, such as prices, offers, news or messages. Write REPEAT never if once is enough, \
+or if you are not sure."""
+
 BACK = """\
 <check>
 A fresh look at your answer compared it with the task and found this:
@@ -53,6 +60,8 @@ If the check is wrong, or if it cannot be done, give your answer again and say s
 </check>"""
 
 WORD = re.compile(r"\b(DONE|MISSING)\b")
+AGAIN = re.compile(r"\n?[^\n]*\bREPEAT\b\W*(\w*)[^\n]*")
+OFTEN = ("hour", "day", "week", "month")
 
 
 @dataclass(frozen=True)
@@ -60,6 +69,7 @@ class Check:
     word: str  # done | missing, or nothing if there was no usable answer
     missing: str = ""
     usage: Usage = field(default_factory=Usage)
+    again: str = ""  # hour | day | week | month, if the task is worth repeating
 
 
 def steps_of(events: Sequence[dict[str, Any]]) -> str:
@@ -89,17 +99,24 @@ def steps_of(events: Sequence[dict[str, Any]]) -> str:
 
 
 async def final_look(
-    connect: Callable[[], Awaitable[ChatModel]], asked: Sequence[str], answer: str, steps: str
-) -> Check:
+    connect: Callable[[], Awaitable[ChatModel]], asked: Sequence[str], answer: str, steps: str,
+    offer: bool = False,
+) -> Check:  # fmt: skip
+    """`offer`: also find out whether the user might want this again and again."""
     question = (
         f"<task>\n{shortened(asked)}\n</task>\n\n<steps>\n{steps or '(none)'}\n</steps>\n\n"
         f"<answer>\n{answer[:ANSWER_SIZE]}\n</answer>"
     )
-    text, usage = await ask(connect, SYSTEM, question)
+    text, usage = await ask(connect, SYSTEM + REPEAT if offer else SYSTEM, question)
+    often = AGAIN.search(text) if offer else None
+    again = often[1].lower() if often and often[1].lower() in OFTEN else ""
+    text = AGAIN.sub("", text) if offer else text
     match = WORD.search(text) or WORD.search(text.upper())
     if match is None:
         return Check("", usage=usage)
     missing = text[match.end() :].lstrip(" \n:.,–—").rstrip()
     if match[1] == "MISSING" and not missing:
         return Check("", usage=usage)  # nothing that anybody could act on
-    return Check(match[1].lower(), missing[:2_000] if match[1] == "MISSING" else "", usage)
+    if match[1] == "MISSING":
+        return Check("missing", missing[:2_000], usage)
+    return Check("done", "", usage, again)

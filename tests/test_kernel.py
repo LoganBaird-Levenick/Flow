@@ -22,6 +22,7 @@ async def run(pool: KernelPool, code: str, name: str = "s", **options):
     assert done["type"] == "done"
     done["output"] = "".join(e["text"] for e in events if e["type"] == "output")
     done["images"] = [e for e in events if e["type"] == "image"]
+    done["reports"] = [e for e in events if e["type"] == "report"]
     done["fresh"] = events[0].get("fresh")
     return done
 
