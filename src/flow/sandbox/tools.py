@@ -95,13 +95,21 @@ class BrowserSession:
 
         if self._playwright is None:
             self._playwright = await async_playwright().start()
-        try:
-            self._browser = await self._playwright.chromium.connect_over_cdp(
-                self.cdp_url, is_local=True, no_defaults=True, timeout=20_000
-            )
-        except Exception as error:
-            first = str(error).splitlines()[0]
-            raise ToolError(f"Chrome is not reachable (it may be restarting): {first}") from None
+        for attempt in (
+            1,
+            2,
+        ):  # it may take long on a slow computer. If Chrome is gone, it does not.
+            try:
+                self._browser = await self._playwright.chromium.connect_over_cdp(
+                    self.cdp_url, is_local=True, no_defaults=True, timeout=20_000 * attempt
+                )
+                break
+            except Exception as error:
+                first = str(error).splitlines()[0]
+                if attempt == 2 or "Timeout" not in first:
+                    raise ToolError(
+                        f"Chrome is not reachable (it may be restarting): {first}"
+                    ) from None
         self._context = self._browser.contexts[0]
         self._context.set_default_timeout(ACTION_TIMEOUT_MS)
         self._context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)

@@ -1,4 +1,4 @@
-"""How much memory there is."""
+"""How much memory there is, and what the computer is short of."""
 
 from __future__ import annotations
 
@@ -14,3 +14,13 @@ def available() -> int:
         with contextlib.suppress(OSError, ValueError):  # "max" means no limit
             limit = min(limit, int((Path("/sys/fs/cgroup") / name).read_text()))
     return limit
+
+
+def shortage() -> str:
+    """How much of the last ten seconds some program had to wait, and for what."""
+    waits = []
+    for name, file in (("processor", "cpu"), ("disk", "io"), ("memory", "memory")):
+        with contextlib.suppress(OSError, IndexError):  # not every system keeps count
+            share = Path(f"/proc/pressure/{file}").read_text().split("avg10=")[1].split()[0]
+            waits.append(f"{name} {float(share):.0f} %")
+    return f"Time spent waiting for: {', '.join(waits)}" if waits else ""

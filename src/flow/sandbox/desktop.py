@@ -22,6 +22,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import time
 import urllib.request
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
@@ -34,7 +35,7 @@ from .devtools import FAILURES, devtools
 from .fence import Fence
 from .guard import Guard, Rules, visit
 from .kernels import KernelConfig
-from .memory import available
+from .memory import available, shortage
 from .pages import host_of
 from .passkeys import Keyring, Passkey
 from .settings import DEFAULTS, belongs, site_of
@@ -50,6 +51,7 @@ MAX_PEOPLE = 8  # the main browsers of those after the first have the numbers fr
 MAIN = "main"
 MEMORY_PER_BROWSER = 600 * 2**20  # with its REPL, on ordinary pages
 MEMORY_RESERVED = 1024 * 2**20
+SLOW_S = 1.5  # Chrome usually answers within milliseconds
 
 
 @dataclass(frozen=True)
@@ -543,8 +545,9 @@ class Browser:
 
     # -- DevTools -------------------------------------------------------------------------
 
-    async def _get(self, path: str, patience: float = 15) -> Any:
-        """A slow computer may stand still for a few seconds. That Chrome is gone shows at once."""
+    async def _get(self, path: str, patience: float = 30) -> Any:
+        """A slow computer may stand still for some seconds. That Chrome is gone shows at once."""
+        began = time.monotonic()
 
         def get() -> Any:
             # An agent could wait for Chrome to stop and then answer on its port.
@@ -554,7 +557,12 @@ class Browser:
             with urllib.request.urlopen(address, timeout=patience) as reply:
                 return json.load(reply)
 
-        return await asyncio.to_thread(get)
+        try:
+            return await asyncio.to_thread(get)
+        finally:
+            took = time.monotonic() - began
+            if took > SLOW_S:
+                log.warning("Chrome needed %.1f s for an answer. %s", took, shortage())
 
     async def version(self) -> str | None:
         try:

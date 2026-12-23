@@ -20,6 +20,7 @@ from flow.sandbox.desktop import (
     responding,
     xauthority,
 )
+from flow.sandbox.memory import shortage
 from flow.sandbox.settings import (
     DEFAULTS,
     SettingsError,
@@ -246,7 +247,7 @@ async def test_ads_are_left_out(tmp_path):
         await context.close()
 
 
-async def test_a_browser_that_takes_its_time(tmp_path):
+async def test_a_browser_that_takes_its_time(tmp_path, caplog):
     """A slow computer may stand still for a few seconds. That is not the end of a task."""
 
     async def late(reader, writer):
@@ -265,6 +266,7 @@ async def test_a_browser_that_takes_its_time(tmp_path):
         waiting = asyncio.create_task(browser.address())
         assert await browser.version() is None  # what the status shows does not wait
         assert await waiting == "ws://x"
+    assert "Chrome needed 2." in caplog.text
     with pytest.raises(BrowserError, match="does not respond"), responding():
         await browser.address()  # gone: this shows at once
 
@@ -320,3 +322,17 @@ def test_xauthority_format():
     assert xauthority("2", b"s" * 16) == (
         b"\xff\xff\0\0\0\x012\0\x12MIT-MAGIC-COOKIE-1\0\x10" + b"s" * 16
     )
+
+
+def test_what_the_computer_is_short_of(monkeypatch):
+    kept = {"cpu": "some avg10=12.60 avg60=3.00", "io": "some avg10=80.00 avg60=9.00"}
+
+    def read(path):
+        if path.name not in kept:
+            raise FileNotFoundError(path)
+        return kept[path.name]
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert shortage() == "Time spent waiting for: processor 13 %, disk 80 %"
+    kept.clear()  # as on a Mac
+    assert shortage() == ""
