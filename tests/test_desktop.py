@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from flow.sandbox import desktop, settings
+from flow.sandbox import desktop, memory, settings
 from flow.sandbox.desktop import (
     Browser,
     BrowserError,
@@ -239,8 +239,8 @@ def test_logins_keep_their_scope_when_copied():
 
 
 def test_the_number_of_browsers_follows_the_memory(monkeypatch, tmp_path):
-    monkeypatch.setattr(desktop.os, "sysconf", lambda name: 2**20 if "SIZE" in name else 4096)
-    monkeypatch.setattr(desktop, "Path", lambda path: tmp_path)
+    monkeypatch.setattr(memory.os, "sysconf", lambda name: 2**20 if "SIZE" in name else 4096)
+    monkeypatch.setattr(memory, "Path", lambda path: tmp_path)
     assert desktop.browsers_that_fit() == 5  # 4 GB
     (tmp_path / "memory.max").write_text("max\n")
     assert desktop.browsers_that_fit() == 5

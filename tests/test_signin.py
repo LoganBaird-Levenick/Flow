@@ -131,6 +131,24 @@ async def test_the_password_stays_away_from_other_sites(browser, site):
     assert all(entry == "login right" for entry in site.log)
 
 
+async def test_a_tab_that_does_not_answer_is_replaced(browser, site, monkeypatch):
+    send, sessions = DevTools.send, []
+
+    async def stuck(self, method, params=None, *, session="", timeout=10):
+        if session and session not in sessions:
+            sessions.append(session)
+        if method == "Page.getFrameTree" and session == sessions[0]:
+            raise TimeoutError("Chrome did not answer in time")
+        return await send(self, method, params, session=session, timeout=timeout)
+
+    monkeypatch.setattr(DevTools, "send", stuck)
+    before = len(tabs(browser.chrome))
+    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/login")
+    assert result["status"] == "signed_in", result
+    assert len(sessions) == 2 and len(tabs(browser.chrome)) == before + 1
+    assert site.log == ["login right"]
+
+
 def test_which_hosts_belong_to_a_site():
     assert belongs("accounts.example.com", "example.com")
     assert belongs("example.com", "example.com")

@@ -377,6 +377,9 @@ and do in its Chrome, a hostile page may be able to make it do. So:
   **At each step** for anything delicate.
 - With a cloud model, the content of the pages goes to that provider.
 
+On Linux, `./flow up --vm` puts the browsers into a small virtual machine with a system of its own. That
+is a stronger wall than a container, for when you let Flow loose on sites that nobody knows.
+
 [docs/security.md](docs/security.md) explains what is protected, how, and what is not.
 
 ## Settings

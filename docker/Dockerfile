@@ -95,6 +95,7 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv \
 COPY src src
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --inexact --extra sandbox --no-editable
+COPY docker/firewall.sh /usr/local/lib/flow/
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/flow-sandbox
 
 # browser: a display and Chrome. agent: the REPLs. They share files through `workspace`. There
@@ -127,3 +128,62 @@ VOLUME /data/profile /data/browsers /without-logins /people
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=1s CMD \
     ["python", "-Im", "flow.sandbox.health"]
 ENTRYPOINT ["tini", "--", "flow-sandbox"]
+
+
+# -- ./flow up --vm ------------------------------------------------------------------------
+# The same sandbox as the disk of a small virtual machine, and an image with QEMU that runs it.
+
+FROM base AS kernel
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends initramfs-tools zstd \
+    && sed -i 's/^MODULES=.*/MODULES=list/' /etc/initramfs-tools/initramfs.conf \
+    && printf '%s\n' virtio_blk erofs >> /etc/initramfs-tools/modules \
+    && apt-get install -y --no-install-recommends "linux-image-cloud-$TARGETARCH" \
+    && mkdir /machine && mv /boot/vmlinuz-* /machine/kernel && mv /boot/initrd.img-* /machine/initrd
+
+
+FROM sandbox AS guest
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends iproute2 kmod && rm -rf /var/lib/apt/lists/* \
+    && printenv | grep -E '^(FLOW_|PATH=|LANG=|PYTHON)' > /usr/local/lib/flow/environment
+COPY --from=kernel /usr/lib/modules /usr/lib/modules
+COPY --chmod=0755 docker/guest.sh /usr/local/bin/flow-guest
+
+
+FROM base AS guest-disk
+RUN apt-get update && apt-get install -y --no-install-recommends erofs-utils
+# These files are Docker's while something runs in an image, and may be missing afterwards.
+RUN --mount=from=guest,target=/guest,rw \
+    mkdir /machine && cd /guest && mkdir -p proc sys dev run tmp data/profile data/browsers \
+    && touch etc/hosts etc/resolv.conf \
+    && mkfs.erofs --quiet -zlz4hc,9 -C65536 /machine/root.erofs /guest
+
+
+FROM base AS sandbox-vm
+LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Flow" \
+    org.opencontainers.image.description="Flow, an agentic browser: the sandbox in a virtual machine" \
+    org.opencontainers.image.licenses="MIT"
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        e2fsprogs nftables tini "qemu-system-$([ "$TARGETARCH" = arm64 ] && echo arm || echo x86)" \
+    && rm -rf /var/lib/apt/lists/*
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --no-install-project
+COPY src src
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --no-editable
+RUN groupadd --gid 10001 flow \
+    && useradd --uid 10002 --groups flow --no-create-home --home-dir /nonexistent machine \
+    && install -d -o machine -g machine -m 0700 /machine
+COPY --from=kernel /machine /usr/local/share/flow-machine
+COPY --from=guest-disk /machine /usr/local/share/flow-machine
+COPY docker/firewall.sh /usr/local/lib/flow/
+COPY --chmod=0755 docker/machine.sh /usr/local/bin/flow-machine
+ENV FLOW_CONTROL_DIR=/run/flow/control
+WORKDIR /
+VOLUME /machine
+HEALTHCHECK --interval=30s --timeout=10s --start-period=600s --start-interval=1s CMD \
+    ["python", "-Im", "flow.sandbox.health"]
+ENTRYPOINT ["flow-machine"]

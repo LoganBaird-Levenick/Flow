@@ -8,6 +8,7 @@ usage() {
 Usage: ./flow <command>
 
   up [--ollama] [--gpu]   start Flow (--ollama: with its own model server)
+     [--vm]               with the browsers in a small virtual machine: a stronger wall, on Linux
      [--pull]             with the ready-made images, even if the source is here to build them
   update                  get the newest Flow and the newest Chromium, and restart
   down                    stop it; logins, files and conversations are kept
@@ -58,6 +59,7 @@ ask_password() { # new, if it has to be typed twice
   export FLOW_BACKUP_PASSWORD
 }
 
+main() { # read completely before anything runs, so nothing goes wrong if this file changes meanwhile
 command=${1:-help}
 shift || true
 case $command in
@@ -69,6 +71,12 @@ case $command in
       case $option in
         --ollama) profile=(--profile ollama) ;;
         --gpu) files+=(-f docker-compose.gpu.yml) ;;
+        --vm)
+          files+=(-f docker-compose.vm.yml)
+          # Docker may run elsewhere, on a Mac for example, so this can only be known on Linux.
+          [[ $(uname) != Linux || -n ${FLOW_KVM:-} || -e /dev/kvm ]] || die "this computer has no /dev/kvm. A virtual machine needs a processor with
+      virtualization that is switched on in the BIOS, and if this is a virtual machine itself, one that
+      hands it on. Everything else works without --vm." ;;
         --pull) images=(--no-build --pull always) ;;
         *) die "unknown option: $option" ;;
       esac
@@ -142,8 +150,14 @@ case $command in
   reset)
     read -r -p "Delete all logins, files, conversations and settings of Flow? [y/N] " reply
     [[ $reply == [yY]* ]] || die "nothing was deleted"
-    compose --profile '*' down --volumes
+    files=(-f docker-compose.yml)
+    # The disk of the virtual machine is only mentioned there.
+    [[ -f docker-compose.vm.yml ]] && files+=(-f docker-compose.vm.yml)
+    compose "${files[@]}" --profile '*' down --volumes
     ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
+}
+
+main "$@"; exit

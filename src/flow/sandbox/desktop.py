@@ -34,6 +34,7 @@ from .devtools import FAILURES, devtools
 from .fence import Fence
 from .guard import Guard, Rules, visit
 from .kernels import KernelConfig
+from .memory import available
 from .pages import host_of
 from .passkeys import Keyring, Passkey
 from .settings import DEFAULTS, belongs, site_of
@@ -754,12 +755,8 @@ def built(chrome: str) -> int | None:
 
 
 def browsers_that_fit() -> int:
-    """How many browsers the container's memory is good for."""
-    limit = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    for name in ("memory.max", "memory/memory.limit_in_bytes"):  # cgroups v2 and v1
-        with contextlib.suppress(OSError, ValueError):  # "max" means no limit
-            limit = min(limit, int((Path("/sys/fs/cgroup") / name).read_text()))
-    return max(1, min(MAX_BROWSERS, (limit - MEMORY_RESERVED) // MEMORY_PER_BROWSER))
+    """How many browsers the memory is good for."""
+    return max(1, min(MAX_BROWSERS, (available() - MEMORY_RESERVED) // MEMORY_PER_BROWSER))
 
 
 def main_number(person: int) -> int:

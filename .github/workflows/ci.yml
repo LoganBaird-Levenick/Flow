@@ -70,5 +70,16 @@ jobs:
       - run: uv run --locked --extra server pytest tests/test_docker.py
         env:
           FLOW_TEST_DOCKER: "1"
+      - name: Again, in a virtual machine
+        run: |
+          # The ARM computers of GitHub cannot do that, so the processor is imitated there. That is
+          # slow, and enough to see that the machine starts and opens a page.
+          if [[ -e /dev/kvm ]]; then sudo chmod 666 /dev/kvm; else export FLOW_KVM=/dev/null; fi
+          ./flow up --vm
+          only=()
+          if [[ -n ${FLOW_KVM:-} ]]; then only=(-k "virtual_machine or everything_is_up or live_view"); fi
+          uv run --locked --extra server pytest tests/test_docker.py "${only[@]}"
+        env:
+          FLOW_TEST_DOCKER: vm
       - if: failure()
         run: docker compose logs

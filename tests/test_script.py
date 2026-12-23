@@ -53,8 +53,9 @@ def script(tmp_path):
     folder, tools, log = tmp_path / "Flow here", tmp_path / "bin", tmp_path / "docker.log"
     folder.mkdir()
     tools.mkdir()
-    for name in ("flow", "docker-compose.yml", "docker-compose.gpu.yml", "install.sh"):
-        shutil.copy(ROOT / name, folder)
+    for name in ("flow", "install.sh", *(path.name for path in ROOT.glob("docker-compose.*yml"))):
+        if name != "docker-compose.override.yml":
+            shutil.copy(ROOT / name, folder)
     (tools / "docker").write_text(DOCKER)
     (tools / "docker").chmod(0o755)
     environment = {
@@ -63,7 +64,7 @@ def script(tmp_path):
         "LOG": str(log),
     }
 
-    def run(*arguments, ok=True, source=True, command="./flow", **variables):
+    def run(*arguments, ok=True, source=True, command="./flow", input="", **variables):
         (folder / "docker").mkdir(exist_ok=True)
         (folder / "docker" / "Dockerfile").unlink(missing_ok=True)
         if source:
@@ -71,7 +72,7 @@ def script(tmp_path):
         log.write_text("")
         done = subprocess.run(
             [BASH, command, *arguments],
-            cwd=folder, env={**environment, **variables}, stdin=subprocess.DEVNULL,
+            cwd=folder, env={**environment, **variables}, input=input,
             capture_output=True, text=True, timeout=60,
         )  # fmt: skip
         assert (done.returncode == 0) == ok, done.stdout + done.stderr
@@ -93,6 +94,15 @@ def test_up_builds_or_fetches(script):
     assert "-f docker-compose.gpu.yml --profile ollama up" in script.calls[1]
     assert "--no-build --pull always" in script.calls[1] and "memory=6553m" in script.calls[1]
     assert "unknown option" in script("up", "--fast", ok=False)
+
+
+def test_a_virtual_machine_around_the_browsers(script):
+    script("up", "--vm", FLOW_KVM="/dev/null")
+    assert "-f docker-compose.vm.yml up" in script.calls[1]
+    if sys.platform == "linux" and not os.path.exists("/dev/kvm"):
+        assert "no /dev/kvm" in script("up", "--vm", ok=False)
+    script("reset", input="y\n")
+    assert "docker-compose.vm.yml --profile * down --volumes" in script.calls[0]  # and its disk
 
 
 def test_backups_by_the_script(script):
@@ -154,6 +164,7 @@ def test_installing_and_updating_without_the_source(script, tmp_path):
     with tarfile.open(archive, "w:gz") as tar:
         for name in (
             "flow", "install.sh", "docker-compose.yml", "docker-compose.gpu.yml",
+            "docker-compose.vm.yml",
             "docker/seccomp.json", ".env.example", "extension", "LICENSE", "README.md",
             "docker/Dockerfile",
         ):  # fmt: skip

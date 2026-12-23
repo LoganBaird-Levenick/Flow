@@ -452,11 +452,19 @@ class Telegram:
 
     def _follow(self, task: Session) -> None:
         if task.id not in self._following:
-            work = self._following[task.id] = asyncio.create_task(self._report(task))
-            work.add_done_callback(lambda _: self._following.pop(task.id, None))
+            self._following[task.id] = asyncio.create_task(self._report(task))
 
     async def _report(self, task: Session) -> None:
+        told = None
+        try:
+            while task.task is not told:  # the user may write while the last answer is on its way
+                told = await self._report_run(task)
+        finally:
+            del self._following[task.id]
+
+    async def _report_run(self, task: Session) -> asyncio.Task[None] | None:
         """Show what a task is doing, ask what it asks, and send its answer."""
+        run = task.task
         shown = "On it."
         stop = {"inline_keyboard": [[_button("Stop", f"stop {task.id}")]]}
         try:
@@ -478,9 +486,15 @@ class Telegram:
                             "editMessageText", chat_id=self.chat, message_id=progress, text=now,
                             parse_mode="HTML", reply_markup=stop,
                         )  # fmt: skip
+            # All at once: with the next message, the task begins again.
+            run, parts, conclusion = task.task, _result(task), task.conclusion
+            done = task.outcome == "done"
             with contextlib.suppress(TelegramError):
                 await self.ask("deleteMessage", chat_id=self.chat, message_id=progress)
-            await self._send_result(task)
+            for part in parts:
+                self._note(await self.send_surely(part, task.chat), task)
+            if done:
+                await self._send_files(task, conclusion)
         except TelegramError as error:
             self.failure = str(error)
         # Not after a cancel, which means that Flow ends. See _tell_of_restart.
@@ -488,6 +502,7 @@ class Telegram:
         for one in (task, *task.helpers):
             self._asking.pop(one.id, None)
         self._save()
+        return run
 
     async def _ask_user(self, session: Session, title: str = "") -> bool:
         """Send what a task or one of its helpers wants to know, once."""
@@ -519,26 +534,13 @@ class Telegram:
             del self.asked[old]
         return True
 
-    async def _send_result(self, task: Session) -> None:
-        match task.outcome:
-            case "done":
-                parts = messages(task.conclusion_with_sources) or ["Done."]
-            case "stopped":
-                parts = ["Stopped."]
-            case _:
-                parts = [f"That did not work. {escape(task.trouble, quote=False)}"]
-        for part in parts:
-            self._note(await self.send_surely(part, task.chat), task)
-        if task.outcome == "done":
-            await self._send_files(task)
-
-    async def _send_files(self, task: Session) -> None:
+    async def _send_files(self, task: Session, conclusion: str) -> None:
         """Files that it has made and speaks of."""
         with contextlib.suppress(SandboxError):
             made = [
                 file for file in await self.server.sandbox.list_files()
                 if file["mtime"] >= task.started and file["size"] <= MAX_SENT
-                and Path(file["path"]).name in task.conclusion
+                and Path(file["path"]).name in conclusion
             ]  # fmt: skip
             for file in made[:MAX_FILES]:
                 _, body = await self.server.sandbox.open_file(file["path"])
@@ -707,6 +709,16 @@ def _choices(kind: str, scopes: list[str]) -> list[list[dict[str, str]]]:
     if first == "once" and "task" in scopes:
         rows.append([_button("Allow for this whole task", "task")])
     return rows
+
+
+def _result(task: Session) -> list[str]:
+    match task.outcome:
+        case "done":
+            return messages(task.conclusion_with_sources) or ["Done."]
+        case "stopped":
+            return ["Stopped."]
+        case _:
+            return [f"That did not work. {escape(task.trouble, quote=False)}"]
 
 
 def _progress(task: Session) -> str:

@@ -30,8 +30,8 @@ main() {
   mkdir -p "$folder/docker"
   rm -rf "$folder/extension"
   # Moved, not written over: one of these is running if this is an update.
-  for name in flow install.sh docker-compose.yml docker-compose.gpu.yml docker/seccomp.json \
-    .env.example extension LICENSE README.md; do
+  for name in flow install.sh docker-compose.yml docker-compose.gpu.yml docker-compose.vm.yml \
+    docker/seccomp.json .env.example extension LICENSE README.md; do
     mv -f "$temporary/$name" "$folder/$name"
   done
   chmod +x "$folder/flow"

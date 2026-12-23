@@ -1,6 +1,8 @@
 """Checks of a running Flow from the inside. Start it with ./flow up, then:
 
 FLOW_TEST_DOCKER=1 uv run pytest tests/test_docker.py
+
+After ./flow up --vm, it is FLOW_TEST_DOCKER=vm.
 """
 
 from __future__ import annotations
@@ -21,6 +23,12 @@ from websockets.sync.client import connect
 ROOT = Path(__file__).parent.parent
 pytestmark = pytest.mark.skipif(
     not os.environ.get("FLOW_TEST_DOCKER"), reason="needs a running Flow and FLOW_TEST_DOCKER=1"
+)
+
+
+MACHINE = os.environ.get("FLOW_TEST_DOCKER") == "vm"
+looks_into_the_container = pytest.mark.skipif(
+    MACHINE, reason="there is no way into the virtual machine to look around in it"
 )
 
 
@@ -141,6 +149,7 @@ def test_logins_are_copied_only_if_the_task_may_have_them(api, repl, other):
     repl("context.clear_cookies(name='login')")
 
 
+@looks_into_the_container
 def test_nothing_is_left_of_a_closed_browser(api, repl):
     users = "ps -eo uid= | sort -u; ls /data/browsers /run/flow/control/vnc; find /tmp -uid +1100"
     before = compose("exec", "-T", "sandbox", "sh", "-c", users)
@@ -273,6 +282,30 @@ def test_the_repl_has_no_privileges(repl):
     assert repl("print(subprocess.run(['unshare', '--user', 'true']).returncode)") != 0
 
 
+@pytest.mark.skipif(not MACHINE, reason="needs ./flow up --vm")
+def test_a_virtual_machine_of_its_own(api, repl):
+    assert api.get("status").json()["sandbox"]["machine"] is True
+    outside = compose("exec", "-T", "sandbox", "uname", "-r")
+    inside = repl("print(json.dumps(os.uname().release))")
+    assert "cloud" in inside and inside != outside
+    # The way in is for the server, and the disk has everybody's logins.
+    for host in ("10.0.2.15", "10.0.2.2", "127.0.0.1"):
+        assert repl(f"print(json.dumps(blocked({host!r}, 7861)))")
+    key = "/sys/firmware/qemu_fw_cfg/by_name/opt/flow/key/raw"
+    for path in (key, "/dev/vdb", "/run/disk/all/profile", "/proc/kcore"):
+        assert repl(f"print(json.dumps(denied(lambda: open({path!r}, 'rb').read(1))))") == 13, path
+    # Whoever breaks out of it is in a program without any rights.
+    look = "for p in /proc/[0-9]*; do grep -q ^qemu $p/comm && cat $p/status; done"
+    status = dict(
+        line.split(":\t", 1)
+        for line in compose("exec", "-T", "sandbox", "bash", "-c", look, check=False).splitlines()
+        if ":\t" in line
+    )
+    assert status["Uid"].split() == ["10002"] * 4 and status["NoNewPrivs"] == "1"
+    assert all(int(status[f"Cap{of}"], 16) == 0 for of in ("Eff", "Prm", "Bnd", "Inh", "Amb"))
+
+
+@looks_into_the_container
 def test_nobody_can_change_the_firewall():
     status = compose("exec", "-T", "sandbox", "sh", "-c", "cat /proc/$(pgrep -of daemon)/status")
     fields = dict(line.split(":\t", 1) for line in status.splitlines() if ":\t" in line)
@@ -476,9 +509,9 @@ def anna(api, url):
             yield client
     finally:
         assert api.delete(f"people/{id}").status_code == 204
-        assert compose(*IN_THE_SANDBOX, "ls /people; ps -eo uid= | grep -c '1[234]16'", check=False)
-        left = compose(*IN_THE_SANDBOX, "ls /people /run/flow/control/people")
-        assert left.split() == ["/people:", "/run/flow/control/people:"]
+        if not MACHINE:
+            left = compose(*IN_THE_SANDBOX, "ls /people /run/flow/control/people")
+            assert left.split() == ["/people:", "/run/flow/control/people:"]
 
 
 def test_other_people_cannot_be_reached(api, anna, repl, other):
@@ -538,7 +571,7 @@ def test_the_window_of_another_person(url, anna):
         additional_headers={"Cookie": cookies, "Origin": f"http://127.0.0.1:{port}"},
     ) as socket_:  # fmt: skip
         assert socket_.recv(timeout=10) == b"RFB 003.008\n"
-    sockets = compose(*IN_THE_SANDBOX, "ls /run/flow/control/people/1/vnc")
+    sockets = compose(*IN_THE_SANDBOX, "ls /run/flow/control/people/*/vnc")
     assert "main" in sockets.split()
 
 
@@ -601,6 +634,7 @@ with sync_playwright() as playwright:
 """
 
 
+@looks_into_the_container  # to be the user, it needs a program in there
 def test_what_the_user_clicks_is_understood(api):
     """Choosing a part of a page to watch, and noting what the user does."""
     command = ["docker", "compose", "exec", "-T", "sandbox", "python", "-c", USER_AT_WORK]

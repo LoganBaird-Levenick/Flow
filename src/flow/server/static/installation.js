@@ -15,6 +15,7 @@ export const showInstallation = attempt(async (render, { sandbox, version }) => 
     ["Flow", `Version ${version}`],
     ["Browser", [sandbox.chrome?.replace("Chrome/", "Chromium ") || "Starting", days === null ? "" : `, ${age(days)}`].join("")],
     ["Browsers at the same time", `Up to ${sandbox.max_browsers}`, "Depends on the memory of the sandbox. Set FLOW_SANDBOX_MEMORY or FLOW_MAX_BROWSERS to change it."],
+    ["Around the browsers", sandbox.machine ? "A virtual machine" : "A container", sandbox.machine ? "With a system of its own, apart from that of this computer." : "On Linux, ./flow up --vm puts them into a small virtual machine, which is a stronger wall."],
     ["Browser's own sandbox", sandbox.chrome_sandbox ? "On" : "Not available", sandbox.chrome_sandbox ? "" : "This host does not allow it, so only the container separates web pages from the system. See docs/security.md."],
     ["Your local network", sandbox.firewall === "on" ? "Out of reach for browsers and Python" : "Reachable"],
     ["Internet access of Python", sandbox.repl_network === "on" ? "On" : "Off"],

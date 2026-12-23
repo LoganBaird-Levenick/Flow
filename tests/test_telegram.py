@@ -169,6 +169,27 @@ async def test_a_task_and_what_comes_after(flow, service, browsers):  # noqa: F8
     await service.says("I do not know /dance")
 
 
+async def test_a_question_while_the_answer_is_on_its_way(flow, service, monkeypatch):  # noqa: F811
+    listed, go_on = asyncio.Event(), asyncio.Event()
+
+    async def list_files():
+        listed.set()
+        await go_on.wait()
+        return []
+
+    monkeypatch.setattr(flow.server.sandbox, "list_files", list_files)
+    flow.model = Script(say("It is 42."), say("Because it is."))
+    service.write("What is the answer?")
+    told = await service.says("It is 42.")
+    await listed.wait()
+    service.write("Why?", answer=told)
+    [task] = flow.server.store.sessions.values()
+    while task.conclusion != "Because it is.":
+        await asyncio.sleep(0.01)
+    go_on.set()
+    await service.says("Because it is.")
+
+
 async def test_only_its_owner_is_heard(flow, service):  # noqa: F811
     count = len(service.sent)
     service.write("Do something", who=BOB)

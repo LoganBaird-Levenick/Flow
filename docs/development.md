@@ -79,7 +79,8 @@ src/flow/
     settings.py    the user's browser settings, as policies and preferences of Chrome
     bridge.py      makes Playwright's async API synchronous and interruptible
   cli.py           the `flow` command
-docker/            Dockerfile, entrypoint with the firewall, seccomp profile
+docker/            Dockerfile, entrypoint and firewall of the sandbox, seccomp profile;
+                   machine.sh and guest.sh for the sandbox in a virtual machine
 extension/         hands over the open page, and copies logins, bookmarks and settings from the user's browser into Flow;
                    fresh.js sends picked logins again when they change
 scripts/icons.mjs  picks the icons that the interface uses from Lucide

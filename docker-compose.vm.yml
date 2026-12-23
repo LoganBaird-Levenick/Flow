@@ -1,0 +1,36 @@
+# The sandbox in a small virtual machine, with a kernel of its own: ./flow up --vm
+# This needs a computer that offers virtualization to containers: Linux with KVM, on the computer
+# itself or in a virtual machine that allows it.
+services:
+  sandbox:
+    build: { target: sandbox-vm }
+    image: ${FLOW_IMAGES:-ghcr.io/loganbaird-levenick}/flow-sandbox-vm:${FLOW_VERSION:-latest}
+    devices: !override
+      - ${FLOW_KVM:-/dev/kvm}:/dev/kvm
+    environment:
+      FLOW_VM_DISK:
+      FLOW_VM_CPUS:
+    volumes: !override
+      - control:/run/flow/control
+      - machine:/machine
+      # What was there before goes onto the disk of the virtual machine when that is made.
+      - profile:/before/profile:ro
+      - browsers:/before/browsers:ro
+      - ${FLOW_WORKSPACE:-workspace}:/before/workspace:ro
+      - ${FLOW_WORKSPACE_WITHOUT_LOGINS:-without-logins}:/before/without-logins:ro
+      - people:/before/people:ro
+    tmpfs: !override [/tmp]
+    pids_limit: 256
+    cap_add: !override
+      - NET_ADMIN # the firewall. All of them are given up before QEMU starts.
+      - SETPCAP
+      - SETUID
+      - SETGID
+      - CHOWN # the disk and the folder of the sockets
+      - FOWNER
+      - FSETID
+      - DAC_OVERRIDE # read the files that go onto the disk
+    security_opt: !override [no-new-privileges]
+
+volumes:
+  machine: # the disk of the virtual machine

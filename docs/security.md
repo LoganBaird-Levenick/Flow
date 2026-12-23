@@ -12,11 +12,12 @@ differ from each other. The container has a read-only file system, a seccomp pro
 memory and processes, and `no-new-privileges`. The code in the REPL also loses the system calls that
 kernel exploits like most (user namespaces, `ptrace`, `io_uring`, `bpf`, …), and cannot get them
 back. A container shares the kernel with its host, so this is weaker than a virtual machine. On
-macOS and Windows, Docker runs in a virtual machine anyway.
+macOS and Windows, Docker runs in a virtual machine anyway. On Linux, `./flow up --vm` adds one, see
+[below](#the-sandbox-in-a-virtual-machine).
 
 **Your network.** The sandbox can open connections to the internet, but not to private, link-local
 or other non-public addresses. That covers your computer, your router, other containers and the
-metadata services of cloud machines. The rules are in `docker/entrypoint.sh`. They are set before
+metadata services of cloud machines. The rules are in `docker/firewall.sh`. They are set before
 anything else starts, and the right to change them is then given up. If they cannot be set, the
 sandbox does not start.
 
@@ -265,6 +266,29 @@ them.
 Some hosts do not allow user namespaces at all, or restrict them with AppArmor
 (`kernel.apparmor_restrict_unprivileged_userns=1`). Then Flow starts Chrome without its sandbox and
 says so in the interface.
+
+## The sandbox in a virtual machine
+
+With `./flow up --vm`, everything in the sandbox runs in a small virtual machine: the browsers, the
+REPLs, and all users that keep them apart. Whoever breaks out of Chrome's sandbox and then finds a
+hole in the kernel has the kernel of that machine, not that of your computer. The next wall is QEMU,
+which provides the machine. It runs in the container that otherwise is the sandbox, as a user
+without any rights, behind the same firewall once more, and with a seccomp filter of its own.
+
+- It needs `/dev/kvm`, so Linux on a processor with virtualization. That is common on PCs and rare on
+  rented servers, which are virtual machines themselves. On macOS and Windows it is not needed.
+- The machine has its own disk, a file in the volume `machine`. The first time, your logins and files
+  are copied to it. After that, the two ways of running Flow each keep their own, so what you do in
+  one does not show up in the other. `./flow backup` and `restore` carry logins over.
+- `FLOW_WORKSPACE`, a folder of your computer for the agent's files, is only read when the disk is made.
+  The two do not share files after that. Download them in the interface.
+- The disk grows with what is on it, up to `FLOW_VM_DISK`, 64 GB unless you set something else before
+  the first start. `FLOW_VM_CPUS` limits how many processors it uses.
+- It takes about 400 MB more memory, and starts some seconds later.
+- The server gets in through a relay in the container, with a new key at each start. The relay does
+  not trust the machine: it only offers sockets that have the names Flow uses.
+
+The kernel is Debian's for cloud machines. It gets its updates with the image, like Chromium.
 
 ## Using Flow from another device
 

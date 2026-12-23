@@ -37,12 +37,19 @@ jobs:
       - run: uv run --locked --extra server pytest tests/test_docker.py
         env:
           FLOW_TEST_DOCKER: "1"
+      - name: The sandbox in a virtual machine
+        run: |
+          if [[ -e /dev/kvm ]]; then sudo chmod 666 /dev/kvm; else export FLOW_KVM=/dev/null; fi
+          ./flow up --vm
+          uv run --locked --extra server pytest tests/test_docker.py -k "virtual_machine or is_up"
+        env:
+          FLOW_TEST_DOCKER: vm
       - if: failure()
         run: docker compose logs
       - name: Hand them out under a name of their own
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for name in flow-server flow-sandbox; do
+          for name in flow-server flow-sandbox flow-sandbox-vm; do
             docker tag "$REGISTRY/$name:latest" "$REGISTRY/$name:build-${{ matrix.architecture }}"
             docker push "$REGISTRY/$name:build-${{ matrix.architecture }}"
           done
@@ -57,7 +64,7 @@ jobs:
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
-          for name in flow-server flow-sandbox; do
+          for name in flow-server flow-sandbox flow-sandbox-vm; do
             docker buildx imagetools create \
               --tag "$REGISTRY/$name:latest" --tag "$REGISTRY/$name:$version" \
               "$REGISTRY/$name:build-amd64" "$REGISTRY/$name:build-arm64"

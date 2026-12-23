@@ -46,10 +46,11 @@ def _is_page_of(url: str, site: str) -> bool:
 class Form:
     """A tab with a sign-in form."""
 
-    def __init__(self, chrome: DevTools, session: str, site: str) -> None:
+    def __init__(self, chrome: DevTools, session: str, site: str, target: str = "") -> None:
         self.chrome = chrome
         self.session = session
         self.site = site
+        self.target = target
         self.used: dict[str, Passkey] = {}  # passkeys that the page has asked for
         self.waiting_for = ""  # why it has not gone on yet
         chrome.on_event = self._on_event
@@ -59,11 +60,25 @@ class Form:
             passkey = clean(params["credential"])
             self.used[passkey["credentialId"]] = passkey
 
-    async def plug_in(self, passkeys: list[Passkey]) -> None:
+    async def move(self, target: str, passkeys: list[Passkey]) -> None:
+        """To another tab."""
+        attached = await self.chrome.send(
+            "Target.attachToTarget", {"targetId": target, "flatten": True}
+        )
+        self.target, self.session = target, attached["sessionId"]
+
         async def send(method: str, **params: Any) -> dict[str, Any]:
             return await self.chrome.send(method, params, session=self.session)
 
-        await plug_in(send, passkeys)
+        if passkeys:
+            await plug_in(send, passkeys)
+
+    async def answers(self, timeout: float) -> bool:
+        for _ in range(2):
+            with contextlib.suppress(*FAILURES):
+                await self.do("look", timeout=timeout)
+                return True
+        return False
 
     async def do(self, action: str, value: str = "", timeout: float = 10) -> Any:
         frame = await self.chrome.send(
@@ -219,6 +234,28 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
             return {"status": "already" if state["out"] else "no_form", **answer}
 
 
+async def _new_tab(chrome: DevTools) -> str:
+    return (await chrome.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+
+
+async def _open(form: Form, place: str, login: Login) -> str:
+    """Open the page with the form. Returns what went wrong.
+
+    Now and then, Chrome gets stuck on the way to the first page of a new tab, and nothing in this
+    tab answers any more. Another one works then. Nothing has been typed in so far.
+    """
+    for patience in (3, 6):
+        error = await form.open(place)
+        if error or await form.answers(patience):
+            return error
+        log.warning("a tab does not answer, so another one takes its place")
+        stuck = form.target
+        await form.move(await _new_tab(form.chrome), login.passkeys)
+        with contextlib.suppress(*FAILURES):
+            await form.chrome.send("Target.closeTarget", {"targetId": stuck}, timeout=3)
+    return await form.open(place)
+
+
 async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[str, Any]:
     """Sign in, given a browser's DevTools address and its tabs, the active one first."""
     current = pages[0]["url"] if pages else ""
@@ -229,20 +266,18 @@ async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[s
     if _is_page_of(current, login.site) and current != start:
         places.insert(0, current)  # the agent may have looked for the form already
     async with DevTools(url) as chrome:
-        target = (await chrome.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        target = await _new_tab(chrome)
         for page in pages:
             if _is_page_of(page["url"], login.site) or page["url"] == "about:blank":
                 with contextlib.suppress(*FAILURES):
                     await chrome.send("Target.closeTarget", {"targetId": page["id"]})
-        attached = await chrome.send("Target.attachToTarget", {"targetId": target, "flatten": True})
-        form = Form(chrome, attached["sessionId"], login.site)
+        form = Form(chrome, "", login.site)
         result: dict[str, Any] = {"status": "failed", "url": start, "detail": ""}
         try:
             async with asyncio.timeout(TIME_LIMIT_S):
-                if login.passkeys:
-                    await form.plug_in(login.passkeys)
+                await form.move(target, login.passkeys)
                 for place in places:
-                    if error := await form.open(place):
+                    if error := await _open(form, place, login):
                         result["detail"] = f"The page did not open: {error}"
                         continue
                     result = await fill(form, login)

@@ -119,6 +119,7 @@ class Api:
                 "browsers": [browser.describe() for browser in running.values()],
                 "max_browsers": browsers.maximum if browsers else 1,
                 "own_folder": self.visitors is not None,  # for tasks without logins
+                "machine": bool(os.environ.get("FLOW_VM")),  # a virtual one of its own
                 "firewall": os.environ.get("FLOW_FIREWALL_STATE", "unknown"),
                 "repl_network": os.environ.get("FLOW_REPL_NETWORK_STATE", "unknown"),
             }
