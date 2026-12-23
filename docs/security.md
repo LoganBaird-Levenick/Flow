@@ -146,7 +146,18 @@ off in the middle is not repeated until you say so, because it may have sent som
 
 **Ads.** They are the easiest way for a stranger to put text on a page that the agent reads. So the
 browsers leave out what comes from the largest networks for ads and tracking, on all pages but their
-own. The list is short (`src/flow/sandbox/lighter/networks.json`), and other networks get through.
+own. The list is short (`src/flow/sandbox/lighter/networks.json`), and other networks get through. With
+uBlock Origin Lite instead, an extension from the Chrome Web Store runs in all browsers. It gets updates
+from there, and can see no more of a page than you allow it.
+
+**CAPTCHAs.** What a site gives a browser after a CAPTCHA is a cookie. Flow copies the cookies that such
+services are known for to its other browsers, and not the others, as you may be signed in with those.
+Between tasks without logins it copies all that the site has set by then. Under **Browser → Settings** you can make it forget them. A task that may only
+open or use certain sites can also reach the services behind CAPTCHAs, and while Cloudflare checks a
+browser, its own form may be sent.
+
+**Regular Chrome.** Flow gets it from `dl.google.com` over an encrypted connection and only takes the
+files out of the package, without running its scripts. It never runs as root.
 
 **The user interface.** It listens on `127.0.0.1` only. Each browser that you let in gets a key of
 its own, in a `SameSite=Strict` cookie, so other websites you visit cannot use it. Flow keeps only a

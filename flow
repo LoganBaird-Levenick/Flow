@@ -10,7 +10,7 @@ Usage: ./flow <command>
   up [--ollama] [--gpu]   start Flow (--ollama: with its own model server)
      [--vm]               with the browsers in a small virtual machine: a stronger wall, on Linux
      [--pull]             with the ready-made images, even if the source is here to build them
-  update                  get the newest Flow and the newest Chromium, and restart
+  update                  get the newest Flow and the newest browser, and restart
   down                    stop it; logins, files and conversations are kept
   run "task"              give the agent a task in the terminal (run --help for options)
   routines [NAME]         list your routines, or run one now

@@ -4,8 +4,8 @@
 #   sandbox   Chrome and the agent's Python REPL. Knows no secrets, cannot reach your network.
 #
 # ./flow up starts them. Settings go into .env, see .env.example. GitHub builds the images after
-# every change, and once a week for the newest Chromium. With the source at hand, ./flow up builds
-# them here.
+# every change, and once a week for the newest Chromium, which works until regular Chrome is there.
+# With the source at hand, ./flow up builds them here.
 name: flow
 
 services:

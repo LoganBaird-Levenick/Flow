@@ -148,7 +148,7 @@ const showSettings = attempt(async () => {
     showSettings();
   }) }, t("Forget them"));
   const collect = () => ({
-    pace: pace.value,
+    pace: pace.value, matched: true,
     languages: languages.value.split(/[\s,;]+/).filter(Boolean), timezone: timezone.value.trim(), theme: theme.value, zoom: Number(zoom.value),
     search: search.value, start_page: start.value.trim(), bookmark_bar: bar.input.checked, block_third_party_cookies: third.input.checked, block_ads: ads.value !== "", ad_blocker: ads.value || now.ad_blocker,
   });

@@ -10,6 +10,7 @@ src/flow/
     agent.py       the agent loop
     team.py        splits a task: helpers for its parts, and their reports
     fleet.py       which task works in which browser
+    walls.py       what to do when a site wants a pause or a person; search.py: a service for searches
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
     people.py      several people: one server each, with own folders, that share models and limits
     history.py     all results of routines, for charts and files; daily.py: the page of the day
@@ -67,10 +68,15 @@ src/flow/
     kernel.py      the REPL process itself
     lockdown.py    system call filter for the REPL
     tools.py       goto(), click(), read() and the other functions in the REPL
+    chrome.py      gets regular Chrome from Google, and looks for a newer one
+    manners.py     one pace for each site, and pauses that sites ask for; courtesy.py: the same for
+                   requests without a browser; wall.js: tells a block, a check or a CAPTCHA from a page
+    passes.py      which sites have seen that there is a person
     page.js        turns a page into text with numbered controls
     quotes.py, quote.js    cite(): finds words on a page and takes a picture; traffic.py: data()
     guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
-    fence.py       sites that a task may only read; pages.py: what both build on
+    fence.py       sites that a task may only read; pages.py: what these build on
+    worlds.py      where Flow's scripts run in a page, so that the page does not notice them
     details.py     fills in forms with what the user has saved about themselves
     parts.py, part.js      finds a part of a page again, by clues from when it was clicked
     recorder.py, recorder.js   writes down what the user does, as locators that find the same again
@@ -81,10 +87,11 @@ src/flow/
     preview.py     looks into PDFs, pictures and tables; viewer.py: runs it, and prints pages as PDF
     settings.py    the user's browser settings, as policies and preferences of Chrome
     lighter/       an extension without code: the networks for ads that the browsers leave out
-    bridge.py      makes Playwright's async API synchronous and interruptible
+    bridge.py      makes Playwright's async API synchronous and interruptible. It is Patchright's here
   cli.py           the `flow` command
 docker/            Dockerfile, entrypoint and firewall of the sandbox, seccomp profile;
-                   machine.sh and guest.sh for the sandbox in a virtual machine
+                   machine.sh and guest.sh for the sandbox in a virtual machine;
+                   extension.py packs the ad blocker, as regular Chrome installs it by policy only
 extension/         hands over the open page, and copies logins, bookmarks and settings from the user's browser into Flow;
                    fresh.js sends picked logins again when they change
 scripts/words.py   lists the texts of the interface, and what a language is missing
@@ -118,6 +125,14 @@ Some decisions that are not obvious:
   so a task never uses more browsers than you chose.
 - **A finished task keeps its browsers for ten minutes**, for a look or a follow-up. They are closed
   earlier when another task needs the room.
+- **Nobody switches on `Runtime.enable`.** A page can tell that somebody listens to its console. So
+  the browser is driven by Patchright, and what watches a page (clicks held back, the recorder) lives
+  in worlds of its own. `tests/gate.py` is a website that notices such things, counts visits and wants
+  to see CAPTCHAs. Try changes on that one, never on somebody's real site.
+- **Pauses are waited for in the REPL**, not in the agent loop. Flow answers for the site with a page of
+  its own until it may be asked again, so a script needs no code for this and a loop simply takes longer.
+- **Chrome is not in the images**, as only Google may pass it on. `chrome.py` unpacks the package
+  beside the one that runs, tries it, and switches over when the main browser has nothing open.
 - **Browsers are numbered slots.** Number 3 always has the users `browser3` and `agent3`, the display
   `:4` and port 9225. So the firewall rules and users can be fixed when the container starts.
 
@@ -156,7 +171,7 @@ Docker part on macOS. On Windows it tries the script only.
 ## The images
 
 `.github/workflows/images.yml` builds the images for both kinds of processors after each change of
-`main`, and once a week for the newest Chromium. It starts and tests them before it publishes them
+`main`, and once a week for the newest Chromium, which works until Chrome is there. It starts and tests them before it publishes them
 as `ghcr.io/loganbaird-levenick/flow-server` and `flow-sandbox`. Chromium is the last layer that
 apt installs. It is fetched again when the build argument `FLOW_FRESH` changes, which is what
 `./flow update` does.
@@ -192,7 +207,7 @@ uv run python -c "import json; from evaluation import load_tasks; print(json.dum
 
 The judge is the model that you chose for checks, with a verdict of right or wrong. The published
 tables use judges of their own, so compare your models with each other rather than with those tables.
-Nothing is ever paid for, and Flow does not get past CAPTCHAs, so some tasks cannot be passed.
+Nothing is ever paid for, and nobody is there to solve CAPTCHAs, so some tasks cannot be passed.
 
 ## Working on it
 

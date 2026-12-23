@@ -420,7 +420,7 @@ async def test_the_settings_of_the_browser(ui, browsers):  # noqa: F811
         "[[...navigator.languages], Intl.DateTimeFormat().resolvedOptions().timeZone]"
     )  # which are taken over without asking for them
     for _ in range(50):
-        if not browsers.untouched:
+        if browsers.settings["matched"]:
             break
         await asyncio.sleep(0.1)
     assert [browsers.settings["languages"], browsers.settings["timezone"]] == own

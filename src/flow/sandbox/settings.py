@@ -40,6 +40,7 @@ DEFAULTS: dict[str, Any] = {
     "block_ads": True,
     "ad_blocker": "flow",  # or ublock. See blocker()
     "pace": "normal",  # careful, normal or off. See manners.py
+    "matched": False,  # language and time zone have been taken from the user's own browser
 }
 # These are read when Chrome starts. The others are policy, which it picks up while it runs.
 NEED_RESTART = ("timezone", "zoom", "theme")
@@ -116,7 +117,7 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
                 if not 50 <= percent <= 300:
                     raise SettingsError("The zoom is between 50 and 300 %.")
                 result[name] = round(percent)
-            case "bookmark_bar" | "block_third_party_cookies" | "block_ads":
+            case "bookmark_bar" | "block_third_party_cookies" | "block_ads" | "matched":
                 result[name] = bool(value)
     return result
 

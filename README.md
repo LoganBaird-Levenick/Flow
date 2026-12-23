@@ -13,8 +13,11 @@ watch and take over at any time.
 - **One browser or a whole team.** With several browsers, the agent splits the task into parts,
   helpers work on them at the same time, and the results are put together into one answer. You can
   also run several tasks next to each other.
-- **Real Chrome, in a container.** Chromium, to be exact, the open-source build. It is not headless:
-  you see what the agent sees, live, and can click and type in the same window.
+- **Regular Chrome, in a container.** The same as on your computer; Flow gets it from Google at the
+  first start. It is not headless: you see what the agent sees, live, and can click and type in the
+  same window.
+- **A guest that behaves.** Flow keeps a pace that websites put up with, waits when one asks for it,
+  and shows you a CAPTCHA once instead of running into it again and again.
 - **Your browser, brought over.** An extension copies the logins, bookmarks and settings that you
   choose from your Chrome, Edge or Brave. Or save passwords in Flow: it signs in for the agent,
   which never gets to see them. You choose for each task whether it may use your logins.
@@ -52,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/LoganBaird-Levenick/Flow/main/insta
 ```
 
 This puts a few files into the folder `flow` in your home folder, downloads two ready-made images
-(about 700 MB) and starts them. Then open the link it prints and choose a model. If you have none,
+(about 700 MB) and starts them. At the first start, Flow also gets Chrome from Google (150 MB). Then open the link it prints and choose a model. If you have none,
 Flow suggests one that fits your computer and fetches it. The link contains an access token;
 `./flow url` prints it again.
 
@@ -63,7 +66,7 @@ git clone https://github.com/LoganBaird-Levenick/Flow.git && cd Flow && ./flow u
 ```
 
 **Keep it up to date.** An old browser has known holes, so do this at least once a month. It brings
-the newest Flow and the newest Chromium:
+the newest Flow and Chromium. For a newer Chrome, Flow looks by itself every day:
 
 ```bash
 ./flow update
@@ -135,11 +138,39 @@ More that helps, all optional:
   new session when you sign in to one of these sites again in your everyday browser.
 
 Some sites tie a login to one device, or ask for a new one when the address changes. There, sign in
-yourself. Flow does not solve CAPTCHAs; it stops and asks you.
+yourself.
 
 **Browser → Settings** holds languages, time zone, zoom, theme, search engine and more. They apply to
-every browser that Flow opens. Ads and trackers of the largest networks are left out, so there is
-less for the model to read. That is a short list, not a complete ad blocker, and you can switch it off.
+every browser that Flow opens. Language and time zone are those of your own browser from the start. Ads
+and trackers of the largest networks are left out, so there is less for the model to read. That is a
+short list; for a complete ad blocker, choose uBlock Origin Lite there.
+
+## Fewer blocks and CAPTCHAs
+
+Websites slow down or lock out visitors who open too many pages in a short time or look like a program.
+This is what Flow does about it:
+
+- **One pace for each website**, over all browsers and scripts together. The first pages come at once,
+  the next ones every few seconds. Choose under **Browser → Settings** whether that is careful, normal or
+  without a limit. If a website asks for a pause, everything that wants to go there waits, and goes on
+  by itself afterwards.
+- **Nothing that gives it away without need.** Regular Chrome, visible, with the language and time zone
+  that are yours, driven in a way that pages do not notice. Flow does not pretend to be another browser
+  or another person.
+- **A CAPTCHA is yours to solve, once.** Checks that pass by themselves get the time to do so. For the
+  others, the task stops and asks you, also on your phone. Solve it in the window, and Flow notices and
+  goes on. All browsers can use that for up to a month. Flow does not solve CAPTCHAs itself and does not
+  work with services that do.
+- **A block is not an answer.** Flow never takes the page of a block for a result, and does not try to
+  get round one that means no.
+- **Searches without a search page.** Under **Settings → Services → Searching the web**, connect the
+  search of Brave (with a key of your own) or a SearXNG that you run. Search pages are made for people
+  and ask for a CAPTCHA soon.
+
+What helps most is the connection. Websites trust an address at home far more than one in a data centre.
+If Flow runs on a rented server, move it to a computer at home, or send its traffic through your own
+connection with `FLOW_PROXY`. Some sites let no program in, whatever it does. For those, look whether
+they have an API or a feed, or hand over the page that you have open with the extension.
 
 ## Your calendar and other services
 
@@ -358,7 +389,8 @@ len(stories)
 ```
 
 There are helpers for the common things (`click`, `fill`, `read`, `links`, `screenshot`, …), and
-`page` is a [Playwright](https://playwright.dev/python/) page for everything else. The **Python**
+`page` is a [Playwright](https://playwright.dev/python/) page for everything else (Flow uses
+[Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python), a variant of it). The **Python**
 tab of a task shows what ran, and you can type into the same session. An agent with several browsers
 has one more tool, which hands parts of the task to helpers.
 
@@ -404,5 +436,6 @@ Your data is in Docker volumes and survives updates. `./flow reset` deletes ever
 
 [MIT](LICENSE). The interface uses the typeface
 [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) (SIL Open Font License) and the
-icons of [Lucide](https://lucide.dev) (ISC). The images also contain Chromium, noVNC (MPL-2.0), TigerVNC, Openbox and other software under their own
-licenses.
+icons of [Lucide](https://lucide.dev) (ISC). The images also contain Chromium, Patchright (Apache-2.0), noVNC (MPL-2.0), TigerVNC, Openbox and other software under their own
+licenses. Chrome is not part of them: each installation gets it from Google, whose
+[terms](https://www.google.com/chrome/terms/) apply. `FLOW_BROWSER=chromium` does without it.

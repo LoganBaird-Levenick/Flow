@@ -316,7 +316,6 @@ class Api:
         browsers = self._browsers()
         more = {
             "search_engines": list(SEARCH_ENGINES), "passes": sorted(browsers.passes.sites),
-            "untouched": browsers.untouched,
         }  # fmt: skip
         return JSONResponse({**browsers.settings, **more})
 

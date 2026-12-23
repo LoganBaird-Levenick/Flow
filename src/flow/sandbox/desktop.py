@@ -963,11 +963,6 @@ class Browsers:
     def _settings_file(self) -> Path:
         return self.config.browsers_dir / MAIN / "settings.json"  # only root writes there
 
-    @property
-    def untouched(self) -> bool:
-        """Whether nobody has chosen any settings yet."""
-        return not self._settings_file.exists()
-
     async def change_settings(
         self, values: dict[str, Any], bookmarks: dict[str, Any] | None = None
     ) -> int:

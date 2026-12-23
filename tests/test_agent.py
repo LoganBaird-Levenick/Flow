@@ -123,7 +123,7 @@ class FakeBrowsers:
         self.walls: list[list[dict]] = []  # what is in the way, each time that somebody looks
         self.new_passkeys: list[dict] = []  # that the user makes next
         self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
-        self.settings, self.untouched = dict(DEFAULTS), True
+        self.settings = dict(DEFAULTS)
         self.bookmarks: dict = {}
         self.cookies: list[dict] = []
         self._add("main")
@@ -221,7 +221,6 @@ class FakeBrowsers:
 
     async def change_settings(self, values, bookmarks=None) -> int:
         self.settings |= clean(values)
-        self.untouched = False
         self.bookmarks = bookmarks or self.bookmarks
         return len((bookmarks or {}).get("bar", []))
 

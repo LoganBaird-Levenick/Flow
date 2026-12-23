@@ -198,8 +198,9 @@ const learn = attempt(async () => {
 async function matchBrowser() {
   if (!who.first || !state.sandbox) return;
   try {
-    const { untouched } = await api("GET", "browser/settings");
-    if (untouched) await api("PUT", "browser/settings", { languages: [...navigator.languages], timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const { matched, languages, timezone } = await api("GET", "browser/settings");
+    if (matched || languages.length || timezone) return;
+    await api("PUT", "browser/settings", { matched: true, languages: [...navigator.languages], timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   } catch { /* the settings can still be chosen by hand */ }
 }
 
