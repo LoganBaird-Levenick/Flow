@@ -62,6 +62,7 @@ class Gate(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.pages, self.window, self.pause = pages, window, pause  # allowed in a window; seconds
         self.check_ms = 700
+        self.forgives: set[str] = set()  # signs of a robot that it does not mind
         self.log: list[tuple[float, str, int]] = []  # when, what, answer
         self.visits: dict[str, deque[float]] = defaultdict(deque)
         self.banned: dict[str, float] = {}
@@ -170,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         forever = "Max-Age=86400; Path=/; HttpOnly"
         if self.path == "/passed":
-            signs = json.loads(body)
+            signs = [sign for sign in json.loads(body) if sign not in self.server.forgives]
             self.server.signs.append(signs)
             self.answer(200, "", Set_Cookie=f"passed={int(not signs)}; {forever}")
         elif self.path == "/solved" and body == "yes":

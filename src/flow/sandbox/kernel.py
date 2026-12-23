@@ -29,6 +29,7 @@ from typing import Any
 
 from . import lockdown
 from .bridge import Bridge, Proxy
+from .courtesy import Courtesy
 from .tools import BrowserSession, Text, ToolError, build_namespace, encode_image
 
 MAX_IMAGES_PER_CELL = 6
@@ -94,6 +95,8 @@ class Kernel:
         self.events_lock = threading.Lock()
         self.bridge = Bridge()
         self.session = BrowserSession(self.bridge, cdp_url)
+        self.session.emit = self.send
+        self.courtesy = Courtesy(self.send)
         self.busy = False
         self.cell = 0
         self.limit = 12_000
@@ -271,6 +274,7 @@ class Kernel:
         self.images = 0
         self.session.cited = int(request.get("cited", self.session.cited))
         self.session.details = request.get("details") or {}
+        self.courtesy.begin_cell(request.get("pace") or "normal", request.get("pauses") or {})
         status, state = "interrupted", None
         self.busy = True
         try:
@@ -289,6 +293,7 @@ class Kernel:
         sys.stderr.flush()
         # The marker tells the parent that all output of this cell has gone through the pipe.
         os.write(1, f"\x1e{request['marker']}\x1e".encode())
+        self.courtesy.end_cell()
         self.send(type="done", status=status, state=state, variables=self.variables())
 
     def serve(self) -> None:
@@ -361,7 +366,9 @@ def main() -> None:
     sys.argv = [""]
     sys.meta_path.insert(0, Playwright())
     sys.path.append(os.getcwd())  # modules the agent writes, after all installed ones
-    Kernel(request_fd, event_fd, os.environ.get("FLOW_CDP_URL", "http://127.0.0.1:9222")).serve()
+    kernel = Kernel(request_fd, event_fd, os.environ.get("FLOW_CDP_URL", "http://127.0.0.1:9222"))
+    sys.meta_path.insert(0, kernel.courtesy.attend())
+    kernel.serve()
 
 
 if __name__ == "__main__":

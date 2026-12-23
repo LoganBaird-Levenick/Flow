@@ -114,6 +114,8 @@ def chrome(tmp_path_factory: pytest.TempPathFactory) -> str:
             "--no-first-run",
             "--disable-background-networking",
             "--disable-back-forward-cache",  # as in Flow's own browsers
+            "--host-resolver-rules=MAP *.test 127.0.0.1",  # see gate.py
+            "--no-proxy-server",
             "--window-size=1280,900",
             f"--user-data-dir={tmp_path_factory.mktemp('chrome')}",
             f"--remote-debugging-port={port}",

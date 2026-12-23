@@ -35,8 +35,10 @@ from .devtools import FAILURES, devtools
 from .fence import Fence
 from .guard import Guard, Rules, visit
 from .kernels import KernelConfig
+from .manners import Manners, Pace
 from .memory import available, shortage
 from .pages import host_of
+from .passes import Passes, known
 from .passkeys import Keyring, Passkey
 from .settings import DEFAULTS, belongs, site_of
 from .signin import Login, enter_code, sign_in
@@ -263,6 +265,7 @@ class Browser:
         self, config: DesktopConfig, number: int, sandboxed: bool,
         settings: dict[str, Any] | None = None, sites: Sequence[str] = (),
         use_sites: Sequence[str] = (), logins: bool = True, person: int = 0,
+        pace: Pace | None = None,
     ) -> None:  # fmt: skip
         self.config = config
         self.number = number
@@ -307,6 +310,12 @@ class Browser:
         self.guard: Guard | None = None
         self.fence: Fence | None = None
         self.keyring: Keyring | None = None  # while the user works with passkeys
+        self.logins = logins
+        self.pace = pace or Pace()
+        self.manners: Manners | None = None
+        self.cells = 0  # that run in this browser at the moment
+        self.walled: set[str] = set()  # sites whose check has not been passed yet
+        self._watching: asyncio.Task[None] | None = None
         self._fencing: asyncio.Task[None] | None = None
         self.fenced = asyncio.Event()  # nothing is sent from pages that are only to be read
         if not self.use_sites:
@@ -362,10 +371,63 @@ class Browser:
         service("Chrome", self._chrome_command, self._prepare_profile)
 
         await self._chrome_is_up()
+        minded = asyncio.Event()
+        self._watching = asyncio.create_task(self._keep_minded(minded), name=f"pace-{self.number}")
+        with contextlib.suppress(TimeoutError):  # cells can do without
+            async with asyncio.timeout(10):
+                await minded.wait()
         if self.use_sites:
             self._fencing = asyncio.create_task(self._keep_fenced(), name=f"fence-{self.number}")
             async with asyncio.timeout(20):
                 await self.fenced.wait()
+
+    async def _keep_minded(self, minded: asyncio.Event) -> None:
+        """Mind the manners, again after each restart of Chrome."""
+        while True:
+            manners = None
+            with contextlib.suppress(*FAILURES):
+                manners = Manners(
+                    await self.address(), self.pace, lambda: self.cells > 0,
+                    speed=lambda: self.settings["pace"],
+                )  # fmt: skip
+                await manners.open()
+                self.manners = manners
+                minded.set()
+                await manners.closed()
+            self.manners = None
+            if manners:
+                await manners.close()
+            await asyncio.sleep(0.5)
+
+    async def walls(self) -> list[dict[str, Any]]:
+        """What stands in the way in the tabs, the active one first."""
+        if self.manners is None:
+            return []
+        self.walled |= self.manners.checked
+        self.manners.checked.clear()
+        found = await self.manners.walls()
+        with contextlib.suppress(*FAILURES):
+            tabs = await self.pages()
+            for tab in tabs:
+                if (wall := found.get(tab["id"])) and wall["kind"] in ("check", "captcha"):
+                    self.walled |= {site_of(host_of(tab["url"]))} if wall["whole"] else set()
+            return [
+                {**found[tab["id"]], "url": tab["url"], "active": tab is tabs[0]}
+                for tab in tabs if tab["id"] in found
+            ]  # fmt: skip
+        return []
+
+    async def passed(self, walls: list[dict[str, Any]]) -> set[str]:
+        """Sites that have let this browser in after a check. Each is named once."""
+        if not self.walled:
+            return set()
+        closed = {site_of(host_of(wall["url"])) for wall in walls if wall["whole"]}
+        with contextlib.suppress(*FAILURES):
+            here = {site_of(host_of(tab["url"])) for tab in await self.pages()}
+            through = (self.walled & here) - closed
+            self.walled -= through
+            return through
+        return set()
 
     async def _keep_fenced(self) -> None:
         """Put the fence up again whenever Chrome has been restarted."""
@@ -399,10 +461,11 @@ class Browser:
         await self._chrome_is_up()
 
     async def stop(self) -> None:
-        if self._fencing:
-            self._fencing.cancel()
-            await asyncio.gather(self._fencing, return_exceptions=True)
-        for watcher in (self.guard, self.fence, self.keyring):
+        for task in (self._fencing, self._watching):
+            if task:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        for watcher in (self.guard, self.fence, self.keyring, self.manners):
             if watcher:
                 await watcher.close()
         for service in reversed(self.services):
@@ -797,8 +860,9 @@ class Browsers:
     """All browsers of one person. `numbers` are those in use, by anybody."""
 
     def __init__(
-        self, config: DesktopConfig, person: int = 0, numbers: set[int] | None = None
-    ) -> None:
+        self, config: DesktopConfig, person: int = 0, numbers: set[int] | None = None,
+        pace: Pace | None = None,
+    ) -> None:  # fmt: skip
         self.config = config
         self.person = person
         self.main_number = main_number(person)
@@ -808,6 +872,8 @@ class Browsers:
         self.browsers: dict[str, Browser] = {}
         self.settings = dict(DEFAULTS)
         self.built = built(config.chrome)
+        self.pace = pace or Pace()  # shared by everybody who comes from this address
+        self.passes = Passes(config.browsers_dir / MAIN / "passes.json")
         self._changing = asyncio.Lock()
 
     async def start(self) -> None:
@@ -824,7 +890,10 @@ class Browsers:
                     shutil.rmtree(path) if path.is_dir() else path.unlink()
         with contextlib.suppress(OSError):
             self.settings |= browser_settings.read_json(self._settings_file.read_text())
-        main = Browser(config, self.main_number, self.sandboxed, self.settings, person=self.person)
+        main = Browser(
+            config, self.main_number, self.sandboxed, self.settings, person=self.person,
+            pace=self.pace,
+        )  # fmt: skip
         self.browsers[MAIN] = main
         self.numbers.add(self.main_number)
         try:
@@ -904,10 +973,15 @@ class Browsers:
         self.numbers.add(number)
         browser = Browser(
             self.config, number, self.sandboxed, self.settings, sites, use_sites, logins,
-            self.person,
+            self.person, self.pace,
         )  # fmt: skip
         try:
             await browser.start()
+            with contextlib.suppress(*FAILURES):
+                await browser.add_cookies(
+                    cookie for cookie in self.passes.cookies(all=not logins)
+                    if not sites or any(belongs(cookie["domain"], site) for site in sites)
+                )  # fmt: skip
             if logins:
                 try:
                     await browser.copy_logins(self.browsers[MAIN], login_sites)
@@ -929,6 +1003,18 @@ class Browsers:
             await browser.stop()
         finally:
             self.numbers.discard(browser.number)
+
+    async def look(self, browser: Browser) -> list[dict[str, Any]]:
+        """What stands in the way in a browser. If a site has let it in, the others get in too."""
+        walls = await browser.walls()
+        for site in await browser.passed(walls):
+            with contextlib.suppress(*FAILURES):
+                kept = self.passes.keep(site, await browser.cookies(), all=not browser.logins)
+                for other in list(self.browsers.values()):
+                    if other is not browser:
+                        wanted = known(kept) if other.logins else kept
+                        await other.add_cookies(wanted)
+        return walls
 
     async def _choose_sandbox(self) -> bool:
         """Chrome's own sandbox needs user namespaces, which some hosts forbid."""

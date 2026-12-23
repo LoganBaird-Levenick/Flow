@@ -85,6 +85,7 @@ class Api:
                 Route("/browsers", self.create_browser, methods=["POST"]),
                 Route("/browsers/{id}", self.remove_browser, methods=["DELETE"]),
                 Route("/browsers/{id}/screenshot", self.screenshot),
+                Route("/browsers/{id}/walls", self.walls),
                 Route("/browsers/{id}/sign_in", self.sign_in, methods=["POST"]),
                 Route("/browsers/{id}/code", self.enter_code, methods=["POST"]),
                 Route("/browsers/{id}/pick", self.pick, methods=["POST"]),
@@ -157,6 +158,11 @@ class Api:
     async def screenshot(self, request: Request) -> Response:
         browser = self._browsers().get(request.path_params["id"])
         return Response(await browser.screenshot(), media_type="image/jpeg")
+
+    async def walls(self, request: Request) -> JSONResponse:
+        """What sites show instead of their pages. Whoever waits for the user asks again."""
+        browser = self._browsers().get(request.path_params["id"])
+        return JSONResponse({"walls": await self._browsers().look(browser)})
 
     async def sign_in(self, request: Request) -> JSONResponse:
         """Type a saved password into a page, with none of the agent's code around."""
@@ -349,8 +355,13 @@ class Api:
         async def pump() -> None:
             # Runs to the end even if the client goes away, which keeps the pipes in step.
             guard = None
+            pace = {}
             try:
                 if browser is not None:
+                    browser.cells += 1
+                    if browser.manners:
+                        browser.manners.take_missed()
+                    pace = {"pace": browser.settings["pace"], "pauses": browser.pace.pauses()}
                     self.spare_passkeys += await browser.put_passkeys_away()
                     await browser.ready()
                     rules = Rules.from_json(body.get("guard") or {})
@@ -370,19 +381,35 @@ class Api:
                     config=browser.kernel_config if browser else None,
                     cited=int(body.get("cited", 0)),
                     details=body.get("details"),
+                    **pace,
                 ):
+                    if browser and event["type"] == "asked":  # without a browser
+                        for site, times in event["sites"].items():
+                            browser.pace.count(str(site), int(times))
+                        continue
+                    if browser and event["type"] == "limited":
+                        seconds = min(float(event["seconds"]), 900)  # it may not be true
+                        browser.pace.limited(str(event["host"]), seconds)
+                        continue
                     if event["type"] == "done":
                         if guard:
                             await guard.disarm()
                             guard = None
                         if browser and browser.fence and (sites := browser.fence.take_stopped()):
                             queue.put_nowait({"type": "stopped", "sites": sites})
+                        if browser and (walls := await self._browsers().look(browser)):
+                            queue.put_nowait({"type": "walls", "walls": walls})
+                        if browser and browser.manners:
+                            if missed := browser.manners.take_missed():
+                                queue.put_nowait({"type": "missed", "pages": missed})
                     queue.put_nowait(event)
             except Exception as error:
                 log.exception("cell failed")
                 queue.put_nowait({"type": "output", "text": f"Sandbox error: {error}"})
                 queue.put_nowait({"type": "done", "status": "died", "state": None, "duration": 0})
             finally:
+                if browser is not None:
+                    browser.cells -= 1
                 if guard:
                     await guard.disarm()
                 queue.put_nowait(None)

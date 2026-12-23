@@ -25,6 +25,8 @@ class Bridge:
         self.loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._serve, name="flow-bridge", daemon=True)
         self._thread.start()
+        # Looks at a page that has just been opened. See BrowserSession.arrive().
+        self.arrived: Callable[[Any, Any], Any] | None = None
 
     def _serve(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -50,6 +52,7 @@ class Bridge:
 
 
 EVALUATE = ("evaluate", "evaluate_all", "evaluate_handle")
+OPEN = ("goto", "reload", "go_back", "go_forward")
 
 
 def _is_playwright(value: Any) -> bool:
@@ -133,7 +136,11 @@ def wrap(bridge: Bridge, value: Any) -> Any:
             args = tuple(unwrap(bridge, a) for a in args)
             kwargs = {k: unwrap(bridge, v) for k, v in kwargs.items()}
             kwargs = _in_the_page(value.__name__, kwargs)
-            return wrap(bridge, bridge.call(value, *args, **kwargs))
+            result = bridge.call(value, *args, **kwargs)
+            opens = value.__name__ in OPEN and type(value.__self__).__name__ == "Page"
+            if opens and bridge.arrived and threading.current_thread() is not bridge._thread:
+                result = bridge.call(bridge.arrived, value.__self__, result)
+            return wrap(bridge, result)
 
         method.__name__ = value.__name__
         method.__doc__ = value.__doc__

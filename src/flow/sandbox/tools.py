@@ -17,12 +17,14 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..server.money import number
 from . import details, parts, quotes, site_check, traffic
 from .bridge import Bridge, LazyProxy, Proxy, unwrap
 from .devtools import FAILURES
 from .frozen import close_frozen
+from .manners import WALL_JS
 
 SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
 ACTION_TIMEOUT_MS = 6_000
@@ -30,6 +32,8 @@ NAVIGATION_TIMEOUT_MS = 30_000
 SETTLE_MAX_S = 2.5
 DOWNLOADS = Path("downloads")  # where Chrome puts them. See settings.py
 MAX_FRAMES = 6
+PATIENCE_S = 600  # that a cell may spend on waiting for sites which have asked for a pause
+CHECK_S = 25  # a site that looks at the browser is done by then, or wants to see a person
 
 # Resolves once the DOM has been quiet for 250 ms, or after two seconds.
 SETTLE_JS = """() => new Promise((resolve) => {
@@ -83,6 +87,10 @@ class BrowserSession:
         self.asked_details = 0
         self.site_check: site_check.Check | None = None  # the latest one
         self.marks: dict[tuple[str, str], int] = {}  # (address, words) -> number
+        self.emit: Callable[..., None] = lambda **_: None  # to the other side of the REPL
+        self.patience = PATIENCE_S
+        self.stuck: set[str] = set()  # pages whose check did not end by itself
+        bridge.arrived = self.arrive
 
     # -- connection ---------------------------------------------------------------------
 
@@ -152,6 +160,8 @@ class BrowserSession:
         self.touched = False
         self.accept_dialogs = False
         self.cell_running = True
+        self.patience = PATIENCE_S
+        self.stuck.clear()
         self._page = None  # look up the active tab again: the human may have switched
         self._opened = None
         # What a click in the cell before has started counts as new as well.
@@ -263,6 +273,54 @@ class BrowserSession:
             await asyncio.wait_for(page.evaluate(SETTLE_JS), SETTLE_MAX_S)
         except Exception:  # navigating, or a page that never settles
             await asyncio.sleep(0.3)
+        await self.arrive(page)
+
+    async def wall(self, page: Any, status: int = 0) -> dict[str, Any] | None:
+        """What a site shows instead of the page that was asked for. See wall.js."""
+        for _ in range(3):
+            try:
+                script = f"() => ({WALL_JS})({status}, 0)"
+                return await asyncio.wait_for(page.evaluate(script), 3)
+            except Exception:  # in the middle of a navigation
+                await asyncio.sleep(0.2)
+        return None
+
+    async def arrive(self, page: Any, answer: Any = None) -> Any:
+        """Wait for what passes by itself: a pause that a site wants, or a look at the browser.
+
+        Returns the answer of the site, a new one if the page was loaded again.
+        """
+        for _ in range(5):
+            wall = await self.wall(page, getattr(answer, "status", 0))
+            host = urlsplit(page.url).hostname or ""
+            if wall is None:
+                break
+            if wall["kind"] == "wait":
+                wait = max(0.0, wall["until"] - time.time()) + 0.1
+                if wait > self.patience:
+                    break
+                self.patience -= wait
+                self.emit(type="waiting", host=host, seconds=round(wait, 1), why="limit")
+                await asyncio.sleep(wait)
+                try:
+                    answer = await page.goto(page.url, wait_until="domcontentloaded")
+                except Exception:  # it was quicker, and loads itself again
+                    await asyncio.sleep(1)
+            elif wall["kind"] == "check" and page.url not in self.stuck:
+                self.emit(type="waiting", host=host, seconds=CHECK_S, why="check")
+                until = time.monotonic() + CHECK_S
+                while time.monotonic() < until and wall and wall["kind"] == "check":
+                    await asyncio.sleep(0.4)
+                    wall = await self.wall(page)
+                if wall and wall["kind"] == "check":
+                    self.stuck.add(page.url)
+                else:
+                    with contextlib.suppress(Exception):
+                        await page.wait_for_load_state("domcontentloaded", timeout=5_000)
+                answer = None
+            else:
+                break
+        return answer
 
     async def _snapshot(self, frame: Any, mode: str) -> dict[str, Any]:
         options = {"mode": mode, "next": self._next_id}

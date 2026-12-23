@@ -55,6 +55,9 @@ class KernelConfig:
         }
 
 
+MAX_WAITING_S = 900  # that a cell may spend on sites which want a pause
+
+
 class OutputLimiter:
     """Pass output through until a limit, then keep only a tail."""
 
@@ -147,7 +150,8 @@ class Kernel:
 
     async def execute(
         self, code: str, *, timeout: float, limit: int, observe: bool, cited: int = 0,
-        details: dict[str, Any] | None = None,
+        details: dict[str, Any] | None = None, pace: str = "normal",
+        pauses: dict[str, float] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         """Run a cell. Yields `output` and `image` events, then exactly one `done`."""
         assert self.process is not None and self.process.stdout is not None
@@ -159,7 +163,7 @@ class Kernel:
         limiter = OutputLimiter(limit)
         request = {
             "code": code, "marker": marker, "limit": limit, "observe": observe, "cited": cited,
-            "details": details,
+            "details": details, "pace": pace, "pauses": pauses or {},
         }  # fmt: skip
         readers = [
             asyncio.create_task(self._read_output(marker, queue)),
@@ -169,6 +173,7 @@ class Kernel:
         done: dict[str, Any] | None = None
         output_complete = False
         deadline = started + timeout
+        waited = 0.0  # because a site wanted it. That does not count.
         try:
             try:
                 await asyncio.to_thread(self._send, request)
@@ -198,6 +203,9 @@ class Kernel:
                     done = value
                     deadline = time.monotonic() + 1
                 elif kind == "event":
+                    if value["type"] == "waiting" and not timed_out and not self._interrupted:
+                        more = min(max(0.0, float(value["seconds"])), MAX_WAITING_S - waited)
+                        waited, deadline = waited + more, deadline + more
                     yield value
                 elif kind == "eof":
                     break
@@ -321,7 +329,8 @@ class KernelPool:
     async def execute(
         self, name: str, code: str, *, timeout: float = 120, limit: int = 12_000,
         observe: bool = True, config: KernelConfig | None = None, cited: int = 0,
-        details: dict[str, Any] | None = None,
+        details: dict[str, Any] | None = None, pace: str = "normal",
+        pauses: dict[str, float] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         try:
             kernel, fresh = await self._get(name, config or self.config)
@@ -332,8 +341,9 @@ class KernelPool:
         async with kernel.lock:
             yield {"type": "start", "fresh": fresh}
             async for event in kernel.execute(
-                code, timeout=timeout, limit=limit, observe=observe, cited=cited, details=details
-            ):
+                code, timeout=timeout, limit=limit, observe=observe, cited=cited, details=details,
+                pace=pace, pauses=pauses,
+            ):  # fmt: skip
                 yield event
 
     def interrupt(self, name: str) -> bool:

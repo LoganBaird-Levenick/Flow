@@ -34,6 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "bookmark_bar": False,
     "block_third_party_cookies": False,
     "block_ads": True,
+    "pace": "normal",  # careful, normal or off. See manners.py
 }
 # These are read when Chrome starts. The others are policy, which it picks up while it runs.
 NEED_RESTART = ("timezone", "zoom", "theme", "block_ads")
@@ -62,6 +63,10 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
             case "theme":
                 if value not in ("", "light", "dark"):
                     raise SettingsError("The theme is light or dark.")
+                result[name] = value
+            case "pace":
+                if value not in ("careful", "normal", "off"):
+                    raise SettingsError("The pace is careful, normal or off.")
                 result[name] = value
             case "search":
                 if value not in SEARCH_ENGINES:

@@ -97,8 +97,9 @@ class People:
             return
         config = config_of(self.config, self.root, person)
         self._prepare(config, person)
-        browsers = Browsers(config, person, self.numbers)
-        browsers.sandboxed = self.first.browsers.sandboxed if self.first.browsers else False
+        first = self.first.browsers
+        browsers = Browsers(config, person, self.numbers, first.pace if first else None)
+        browsers.sandboxed = first.sandboxed if first else False
         agent = member(identity_of(f"agent{browsers.main_number}"), person)
         pool = KernelPool(
             KernelConfig(
