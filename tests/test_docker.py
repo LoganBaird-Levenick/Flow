@@ -58,17 +58,7 @@ def other(api, repl):
     yield from in_a_session(api, logins=False)
 
 
-def in_a_session(api, logins, **options):
-    session = api.post("sessions", json={"logins": logins, **options}).json()["id"]
-
-    def run(code: str) -> object:
-        result = api.post(f"sessions/{session}/run", json={"code": code}).json()
-        assert result.get("status") == "ok", result
-        lines = result["output"].strip().splitlines()
-        return json.loads(lines[-1]) if lines else None
-
-    run("import json, os, socket, subprocess, urllib.request")
-    run("""
+HELPERS = """
 def blocked(host, port):
     try:
         socket.create_connection((host, port), timeout=5).close()
@@ -82,7 +72,24 @@ def denied(action):
     except OSError as error:
         return error.errno
     return False
-""")
+"""
+
+
+def in_a_session(api, logins, **options):
+    session = api.post("sessions", json={"logins": logins, **options}).json()["id"]
+
+    def run(code: str) -> object:
+        result = api.post(f"sessions/{session}/run", json={"code": code}).json()
+        assert result.get("status") == "ok", result
+        lines = result["output"].strip().splitlines()
+        return json.loads(lines[-1]) if lines else None
+
+    def prepare() -> None:
+        run("import json, os, socket, subprocess, urllib.request")
+        run(HELPERS)
+
+    prepare()
+    run.prepare = prepare
     run.session = session
     yield run
     api.delete(f"sessions/{session}")
@@ -227,7 +234,7 @@ def test_passkeys_are_gone_before_the_agent_comes(api, repl):
     api.delete("passkeys")
     assert api.put("passkeys").json() == {"on": True, "new": [], "saved": 0}
     assert api.get("passkeys").json()["on"] is True
-    repl("1")
+    repl.prepare()  # nothing that was running in this browser is left either
     assert api.get("passkeys").json()["on"] is False
 
 
