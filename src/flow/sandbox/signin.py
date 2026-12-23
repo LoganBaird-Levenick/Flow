@@ -64,23 +64,27 @@ class Form:
 
         await plug_in(send, passkeys)
 
-    async def do(self, action: str, value: str = "") -> Any:
-        frame = (await self.chrome.send("Page.getFrameTree", session=self.session))["frameTree"]
+    async def do(self, action: str, value: str = "", timeout: float = 10) -> Any:
+        frame = await self.chrome.send(
+            "Page.getFrameTree", session=self.session, timeout=timeout
+        )  # fmt: skip
         world = await self.chrome.send(
             "Page.createIsolatedWorld",
-            {"frameId": frame["frame"]["id"], "worldName": "flow-sign-in"},
-            session=self.session,
-        )
+            {"frameId": frame["frameTree"]["frame"]["id"], "worldName": "flow-sign-in"},
+            session=self.session, timeout=timeout,
+        )  # fmt: skip
         return await self.chrome.call(
             SCRIPT, action, self.site, value,
             session=self.session, context=world["executionContextId"], gesture=True,
+            timeout=timeout,
         )  # fmt: skip
 
     async def look(self) -> dict[str, Any]:
         """What the page asks for. A page that is loading gets time to finish."""
         for attempt in range(40):
             with contextlib.suppress(*FAILURES):
-                state = await self.do("look")
+                # A page that is replaced at this moment never answers, but the next one does.
+                state = await self.do("look", timeout=3)
                 if state["ready"] or attempt > 30:
                     return state
             await asyncio.sleep(0.25)
@@ -90,7 +94,7 @@ class Form:
         key = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
         for kind in ("keyDown", "keyUp"):
             await self.chrome.send(
-                "Input.dispatchKeyEvent", {"type": kind, **key}, session=self.session
+                "Input.dispatchKeyEvent", {"type": kind, **key}, session=self.session, timeout=3
             )
 
     async def send(self, before: dict[str, Any]) -> dict[str, Any]:

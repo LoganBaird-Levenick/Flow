@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 
 import pytest
 
@@ -133,6 +134,7 @@ async def test_daemon_environment_does_not_leak(pool, monkeypatch):
     assert "hunter2" not in (await run(pool, "import os\nprint(dict(os.environ))"))["output"]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="these are system calls of Linux")
 async def test_namespaces_and_ptrace_are_denied(pool):
     code = """
 import ctypes, os

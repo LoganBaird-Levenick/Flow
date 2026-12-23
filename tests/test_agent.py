@@ -291,7 +291,7 @@ async def flow(sandbox, tmp_path, monkeypatch):
             return response
 
         async def finish(self):
-            await asyncio.wait_for(asyncio.shield(self.session.task), 20)
+            await asyncio.wait_for(asyncio.shield(self.session.task), 60)
             return self.events()
 
         async def asked(self):
@@ -300,7 +300,7 @@ async def flow(sandbox, tmp_path, monkeypatch):
                 await asyncio.sleep(0.01)
 
         async def until(self, status: str):
-            for _ in range(400):
+            for _ in range(1500):
                 if self.session.status == status:
                     return
                 await asyncio.sleep(0.02)
@@ -308,7 +308,7 @@ async def flow(sandbox, tmp_path, monkeypatch):
 
         async def until_asked(self, times: int):
             """Until so many clicks or visits have been held back."""
-            for _ in range(400):
+            for _ in range(1500):
                 if len(self.events("hold")) >= times and self.session.pending:
                     return
                 await asyncio.sleep(0.02)

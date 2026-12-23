@@ -89,12 +89,15 @@ class DevTools:
             async with asyncio.timeout(timeout):
                 await self._socket.send(json.dumps(message))
                 return await future
+        except TimeoutError:
+            raise TimeoutError(f"Chrome did not answer in time ({method})") from None
         finally:
             self._waiting.pop(id, None)
 
     async def call(
-        self, function: str, *arguments: Any, session: str, context: int, gesture: bool = False
-    ) -> Any:
+        self, function: str, *arguments: Any, session: str, context: int, gesture: bool = False,
+        timeout: float = 10,
+    ) -> Any:  # fmt: skip
         """Call a JavaScript function in one execution context, which may no longer exist.
 
         Arguments travel beside the code, never as a part of it.
@@ -110,6 +113,7 @@ class DevTools:
                 "userGesture": gesture,
             },
             session=session,
+            timeout=timeout,
         )
         if "exceptionDetails" in reply:
             details = reply["exceptionDetails"]

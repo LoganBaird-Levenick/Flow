@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -36,6 +37,10 @@ async def serve(app):
     yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
     server.should_exit = True
     await serving
+
+
+# How Flow names the browser of these tests
+THIS = "Chrome on Mac" if sys.platform == "darwin" else "Chrome on Linux"
 
 
 @pytest.fixture
@@ -434,7 +439,7 @@ async def test_alerts_and_connections(ui):
 
 
 async def test_finding_things_and_the_theme(ui):
-    await ui.keyboard.press("Control+k")
+    await ui.keyboard.press("ControlOrMeta+k")
     await ui.get_by_role("combobox", name="Search").fill("zoom")
     await ui.keyboard.press("Enter")
     await expect(ui.get_by_label("Zoom")).to_be_visible()
@@ -522,7 +527,7 @@ async def test_fetching_a_model(ui, monkeypatch):
 async def test_adding_a_phone(ui):
     address = ui.url.split("#")[0]
     await ui.goto(address + "#/settings/devices")
-    await expect(ui.get_by_text("Chrome on Linux")).to_be_visible()
+    await expect(ui.get_by_text(THIS)).to_be_visible()
     await ui.get_by_text("Another way, with an address of your own").click()
     await ui.get_by_label("Address").fill(address)
     await ui.get_by_role("button", name="Save").click()
@@ -539,10 +544,10 @@ async def test_adding_a_phone(ui):
         await phone.get_by_role("button", name="Sign in").click()
         await expect(phone.get_by_role("heading", name="This device")).to_be_visible()
         await expect(ui.locator("dialog")).to_have_count(0)  # noticed by itself
-        devices = ui.locator(".item", has_text="Chrome on Linux")
+        devices = ui.locator(".item", has_text=THIS)
         await expect(devices).to_have_count(2)
 
-        await ui.get_by_role("button", name="More about Chrome on Linux").last.click()
+        await ui.get_by_role("button", name=f"More about {THIS}").last.click()
         await ui.get_by_role("menuitem", name="Sign out").click()
         await ui.get_by_role("dialog").get_by_role("button", name="Sign out").click()
         await expect(devices).to_have_count(1)

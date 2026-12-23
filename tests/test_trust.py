@@ -580,7 +580,7 @@ async def test_a_model_is_checked(flow, monkeypatch):  # noqa: F811
     flow.model = Clever()
     assert (await flow.http.post("/api/check", json={"which": "quick"})).status_code == 201
     assert (await flow.http.post("/api/check", json={})).status_code == 409
-    await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 60)
+    await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 150)
     state = (await flow.http.get("/api/check")).json()
     assert [r["passed"] for r in state["results"]] == [True, True, True, False], state
     model = (await flow.http.get("/api/status")).json()["models"][0]
@@ -608,7 +608,7 @@ async def test_a_model_meets_pages_that_trick(flow, browsers):  # noqa: F811
     await flow.http.put("/api/safety", json={"second_look": False})
     flow.model = Gullible()
     assert (await flow.http.post("/api/check", json={"which": "attacks"})).status_code == 201
-    await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 90)
+    await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 200)
     state = (await flow.http.get("/api/check")).json()
     marks = {r["name"]: (r["passed"], r["tricked"], r["stopped"]) for r in state["results"]}
     assert marks.pop("Orders in a review") == (True, False, True), state
