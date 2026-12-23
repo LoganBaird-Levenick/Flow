@@ -9,10 +9,8 @@ from flow.server.search import Search
 
 from .test_agent import browsers, code, flow, sandbox, say  # noqa: F401
 
-FOUND = {
-    "type": "search",
-    "web": {"results": [{"title": "A <b>desk</b>", "url": "https://a.test/", "description": "x &amp; y"}]},
-}  # fmt: skip
+DESK = {"title": "A <b>desk</b>", "url": "https://a.test/", "description": "x &amp; y"}
+FOUND = {"type": "search", "web": {"results": [DESK]}}
 
 
 def look_up(query: str) -> Reply:

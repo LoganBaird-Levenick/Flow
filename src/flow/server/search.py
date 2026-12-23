@@ -55,7 +55,7 @@ class Search:
         if not found:
             return f"Nothing was found for: {query}"
         return "\n\n".join(
-            "\n".join(filter(None, (f"{n}. {one['title']}", f"   {one['url']}", f"   {one['about']}")))
+            f"{n}. {one['title']}\n   {one['url']}\n   {one['about']}".rstrip()
             for n, one in enumerate(found, 1)
         )  # fmt: skip
 
@@ -96,14 +96,11 @@ class Search:
                 raise SearchError(f"{name} answered with an error (HTTP {other}).")
         try:
             data = response.json()
-            rows = (
-                (data.get("web") or {}).get("results") if "web" in data or "type" in data else None
-            )
-            rows = rows if rows is not None else data.get("results") or []
+            rows = (data.get("web") or {} if using["kind"] == "brave" else data).get("results")
             return [
                 {"title": _plain(row.get("title")), "url": str(row["url"]),
                  "about": _plain(row.get("description") or row.get("content"))[:400]}
-                for row in rows[:count]
+                for row in (rows or [])[:count]
             ]  # fmt: skip
         except (ValueError, KeyError, AttributeError, TypeError):
             raise SearchError(f"{name} sent something that Flow does not understand.") from None

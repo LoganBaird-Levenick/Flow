@@ -140,6 +140,8 @@ class Pace:
             visits.times, visits.since = min(visits.times + 1, 6), now
         if after is None:
             after = min(FIRST_PAUSE_S * 2 ** (visits.times - 1), 900)
+        else:  # some say a time that turns out to be too short
+            after += min(after, 60) * (2 ** (visits.times - 1) - 1)
         until = now + min(after, LONGEST_PAUSE_S) + random.uniform(0.3, 1.5)  # noqa: S311
         visits.until = max(visits.until, until)
         _, spare = self._distance(host, visits)

@@ -56,6 +56,7 @@ def test_a_pause_is_for_all_and_the_pace_is_slower_afterwards(still):
     assert not pace.pauses()
     assert pace.wait("a.test") == 0 and 3 < pace.wait("a.test") < 5  # not six at once
     assert pace.limited("a.test") == 1062 + 60 + 1  # nothing said, and the second time
+    assert Pace(clock=Clock()).limited("b.test", 10) == 1011
     clock.now += 700
     pace.fine("a.test")
     assert pace.sites["a.test"].times == 1
@@ -186,6 +187,7 @@ async def test_a_check_that_ends_by_itself(pool, gate):
 
 
 async def test_requests_without_a_browser_mind_their_manners(pool, gate):
+    gate.window = 2  # shorter than the pause, or that would not be enough
     code = f"""
 import time, requests, httpx2
 import flow.sandbox.courtesy as c
