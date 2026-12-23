@@ -6,6 +6,7 @@ table runs it for each of its rows. See routines.py and rows.py.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import re
@@ -113,14 +114,29 @@ def trouble_in(script: str, result: CellResult | None, before: Any = None) -> st
         return ""
     if result.held and result.status == "ok":
         return ""  # it got to a click that a trial does not make
-    return problem(result, before)
+    return problem(script, result, before)
 
 
-def problem(result: CellResult, before: Any) -> str:
+def never_called(script: str) -> str:
+    """The call that is missing in a script that only says what to do. Small models write that."""
+    try:
+        tree = ast.parse(script)
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    for node in reversed(tree.body):
+        if isinstance(node, ast.FunctionDef) and node.name not in used:
+            return f"{node.name}({'given' if node.args.args else ''})"
+    return ""
+
+
+def problem(script: str, result: CellResult, before: Any) -> str:
     """Why the result of a script cannot be trusted, or nothing."""
     if result.status != "ok":
         return f"It ended with an error:\n{result.output[-3000:].strip() or result.status}"
     if not result.reports:
+        if call := never_called(script):
+            return f"It only defines a function, and nothing calls it. Add a last line: {call}"
         return "It did not call report(value)."
     value = result.reports[-1]["value"]
     if value in (None, "", [], {}) and before not in (None, "", [], {}):

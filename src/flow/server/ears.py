@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -16,6 +17,8 @@ from typing import Any
 
 RATE = 16_000  # what the models are made for
 SILENCE = 0.004  # from here on it could be a voice. In silence, the models make up words.
+FULL = 1500  # steps of 20 ms, the 30 seconds that the models are made for
+BLOCK = 256  # how many of them the library puts into its memory at once
 
 
 def decode(data: bytes) -> Any:
@@ -45,13 +48,21 @@ def is_silent(voice: Any) -> bool:
 
 
 def window(voice: Any) -> int:
-    """How much the model looks at, in steps of 20 ms. It is made for 30 seconds and takes the same
-    time for a short sentence, unless it is told that the rest is empty."""
-    return min(1500, len(voice) * 50 // RATE + 256)
+    """How much the model looks at, in steps of 20 ms. It takes as long for a short sentence as for
+    30 seconds, unless it is told that the rest is empty.
+
+    Always whole blocks: the library also looks at the rest of the last one, and what is there is
+    left over from the recording before, whose words then turn up in this one."""
+    steps = math.ceil(len(voice) * 50 / RATE)
+    whole = math.ceil((steps + 200) / BLOCK) * BLOCK  # with some silence at the end
+    return min(whole, FULL)
 
 
 def tidy(text: str) -> str:
-    """Without notes such as [MUSIC] or (coughs), which nobody has said."""
+    """Without notes such as [MUSIC] or (coughs), which nobody has said.
+
+    The model could be told not to write them (suppress_nst). It then writes a "Thank you." there,
+    which nobody has said either, and which cannot be told from what somebody has."""
     return " ".join(re.sub(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]", " ", text).split())
 
 
@@ -66,10 +77,14 @@ def main() -> None:
         answers.flush()
 
     cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-    model = Model(
-        sys.argv[1], n_threads=min(cores or 1, 8), redirect_whispercpp_logs_to=None,
-        print_progress=False, print_realtime=False, no_context=True, suppress_nst=True,
-    )  # fmt: skip
+
+    def load() -> Any:
+        return Model(
+            sys.argv[1], n_threads=min(cores or 1, 8), redirect_whispercpp_logs_to=None,
+            print_progress=False, print_realtime=False, no_context=True,
+        )  # fmt: skip
+
+    model, clean = load(), True
     answer(ready=True)
     while line := sys.stdin.buffer.readline():
         request = json.loads(line)
@@ -78,8 +93,12 @@ def main() -> None:
             voice = decode(data)
             parts = []
             if not is_silent(voice):
-                language = request["language"] or "auto"
-                parts = model.transcribe(voice, language=language, audio_ctx=window(voice))
+                language, size = request["language"] or "auto", window(voice)
+                if size == FULL and not clean:  # no whole blocks, see window()
+                    del model
+                    model, clean = load(), True
+                clean = clean and size == FULL
+                parts = model.transcribe(voice, language=language, audio_ctx=size)
             answer(text=tidy(" ".join(part.text for part in parts)))
         except Exception as error:
             answer(error=f"{type(error).__name__}: {error}")

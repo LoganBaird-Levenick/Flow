@@ -1,5 +1,7 @@
 """The parts of the desktop that can be checked without a display."""
 
+import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ from flow.sandbox.desktop import (
     DesktopConfig,
     chrome_command,
     cookie_for_import,
+    responding,
     xauthority,
 )
 from flow.sandbox.settings import (
@@ -241,6 +244,29 @@ async def test_ads_are_left_out(tmp_path):
         await page.goto("https://www.taboola.com/")  # who wants to go there may
         assert await page.inner_text("body") == "Buy this"
         await context.close()
+
+
+async def test_a_browser_that_takes_its_time(tmp_path):
+    """A slow computer may stand still for a few seconds. That is not the end of a task."""
+
+    async def late(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        await asyncio.sleep(2.5)
+        body = b'{"Browser": "Chrome/1", "webSocketDebuggerUrl": "ws://x"}'
+        with contextlib.suppress(ConnectionError):
+            writer.write(b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(late, "127.0.0.1", 0)
+    browser = Browser(config(tmp_path), 0, True)
+    browser.port = server.sockets[0].getsockname()[1]
+    async with server:
+        waiting = asyncio.create_task(browser.address())
+        assert await browser.version() is None  # what the status shows does not wait
+        assert await waiting == "ws://x"
+    with pytest.raises(BrowserError, match="does not respond"), responding():
+        await browser.address()  # gone: this shows at once
 
 
 async def test_browsers_get_numbers_and_give_them_back(tmp_path, monkeypatch):

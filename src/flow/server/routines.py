@@ -541,12 +541,12 @@ class Routines:
                     self.server.scripts.run, session, routine.script, routine.given, routine.value
                 )
                 result = await run()
-                trouble = problem(result, routine.value)
+                trouble = problem(routine.script, result, routine.value)
                 if trouble and routine.sign_in and session.logins:
                     for site in routine.sign_in:  # most likely it has been signed out
                         await self.server.steps(session).sign_in(f"again_{site}", site, "")
                     result = await run()
-                    trouble = problem(result, routine.value)
+                    trouble = problem(routine.script, result, routine.value)
                 with contextlib.suppress(SandboxError):
                     session.save_photo(await self.server.sandbox.screenshot(session.browser))
                     if not trouble:  # the agent may want to see where it got stuck
@@ -625,8 +625,9 @@ class Routines:
             await self.server.remove_session(session)
         held = [item["label"] for item in result.held if item["id"]]
         report = result.reports[-1] if result.reports else {"value": None, "alert": ""}
+        fine = held and result.status == "ok"  # it got to a click that a trial does not make
         return {
-            "trouble": "" if held and result.status == "ok" else problem(result, routine.value),
+            "trouble": "" if fine else problem(script, result, routine.value),
             "output": result.output[-6000:], "held": held, "seconds": round(result.duration, 1),
             "value": report["value"], "alert": report["alert"],
             "changes": changes(routine.value, report["value"])[:50] if result.reports else [],

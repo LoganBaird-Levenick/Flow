@@ -26,7 +26,15 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from .desktop import MAIN, Browser, BrowserError, Browsers, DesktopConfig, identity_of
+from .desktop import (
+    MAIN,
+    Browser,
+    BrowserError,
+    Browsers,
+    DesktopConfig,
+    identity_of,
+    responding,
+)  # fmt: skip
 from .devtools import FAILURES
 from .guard import Rules
 from .kernels import KernelConfig, KernelPool
@@ -297,25 +305,26 @@ class Api:
         return JSONResponse({**self._browsers().settings, "bookmarks_added": added})
 
     async def get_sites(self, _: Request) -> JSONResponse:
-        return JSONResponse(await self._main_browser().known_sites())
+        with responding():
+            return JSONResponse(await self._main_browser().known_sites())
 
     async def put_cookies(self, request: Request) -> JSONResponse:
         cookies = (await request.json())["cookies"]
-        added = await self._main_browser().add_cookies(cookies)
+        with responding():
+            added = await self._main_browser().add_cookies(cookies)
         sites = len({site_of(cookie["domain"]) for cookie in cookies})
         return JSONResponse({"added": added, "refused": len(cookies) - added, "sites": sites})
 
     async def forget_site(self, request: Request) -> JSONResponse:
-        removed = await self._main_browser().forget(request.path_params["site"])
+        with responding():
+            removed = await self._main_browser().forget(request.path_params["site"])
         return JSONResponse({"removed": removed})
 
     async def get_profile(self, _: Request) -> JSONResponse:
         """Everything a backup keeps of the user's browser."""
         main = self._main_browser()
-        try:
+        with responding():
             cookies = await main.cookies()
-        except FAILURES as error:
-            raise BrowserError(f"The browser does not respond: {error}") from None
         return JSONResponse(
             {
                 "settings": self._browsers().settings,

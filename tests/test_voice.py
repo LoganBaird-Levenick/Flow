@@ -93,7 +93,7 @@ async def test_a_model_is_fetched(flow, listening):  # noqa: F811
     shelf.cut = 1
     assert (await flow.http.post("/api/voice/download", json={})).json()["download"]["running"]
     now = await fetched(flow, voice)
-    assert not now["ready"] and now["download"]["trouble"] == "gone"
+    assert not now["ready"] and "try again to go on" in now["download"]["trouble"]
     await flow.http.post("/api/voice/download", json={"model": "small"})
     now = await fetched(flow, voice)
     assert now["ready"] and now["model"] == "small" and shelf.asked == ["", "bytes=3000-"]
@@ -210,6 +210,15 @@ def test_sounds_are_brought_to_one_rate():
     soundfile.write(opus, data, rate, format="OGG", subtype="OPUS")
     assert abs(len(decode(opus.getvalue())) - RATE) < 800
     assert tidy(" [MUSIC] Hello  there (coughs) ♪") == "Hello there"
+
+
+def test_nothing_is_left_over_from_the_recording_before():
+    from flow.server.ears import BLOCK, FULL, RATE, window
+
+    for seconds in (0.2, 2.2, 5, 11, 19.9, 21, 29, 60):
+        size = window(range(int(seconds * RATE)))
+        assert size == FULL or size % BLOCK == 0
+        assert size == FULL or size >= seconds * 50 + 200  # all of it, and some silence
 
 
 async def test_what_the_process_says_without_a_model(tmp_path, monkeypatch):

@@ -11,6 +11,8 @@ import pytest
 from flow.server import alerts as alerts_module
 from flow.server.models import Message, Reply, ToolCall
 from flow.server.routines import RoutineError, as_markdown, changes, clean_schedule, next_time
+from flow.server.sandbox import CellResult
+from flow.server.scripts import problem
 
 from .test_agent import Script, browsers, flow, sandbox, say  # noqa: F401
 
@@ -157,15 +159,26 @@ async def test_a_broken_script_is_repaired(routines, workspace):
     assert routines.sent == []
 
 
+def test_what_is_wrong_with_a_script():
+    ended, failed = CellResult(status="ok"), CellResult(status="error", output="ZeroDivisionError")
+    assert "ended with an error:\nZeroDivisionError" in problem("1/0", failed, None)
+    assert problem("def go():\n    report(1)", ended, None).endswith("Add a last line: go()")
+    helper = "def a(x): return x\ndef b(given):\n    report(a(given))"
+    assert problem(helper, ended, None).endswith("Add a last line: b(given)")
+    for script in ("x = 1", "def a(): pass\na()", "await x", "def"):
+        assert problem(script, ended, None) == "It did not call report(value)."
+
+
 async def test_scripts_that_do_not_work_are_not_saved(routines):
     routines.model = Script(
-        script("click(3)\nreport(1)"), script("x = 1", "s2"), script("1/0", "s3"), say("Done.")
-    )
+        script("click(3)\nreport(1)"), script("x = 1", "s2"),
+        script("def find(given):\n    return report(1)", "s3"), say("Done."),
+    )  # fmt: skip
     created = await routines.create()
     routine = await routines.finished(created["id"])
     answers = [m.text for m in routines.model.seen[-1] if m.role == "tool"]
     assert "element ids" in answers[0] and "did not call report" in answers[1]
-    assert "ZeroDivisionError" in answers[2] and routine["script"] == ""
+    assert answers[2].endswith("Add a last line: find(given)") and routine["script"] == ""
     routines.model = Script(say("No change."))
     routine = await routines.run(created["id"])
     assert "save_script" not in routines.model.seen[0][0].text  # it has had its chances

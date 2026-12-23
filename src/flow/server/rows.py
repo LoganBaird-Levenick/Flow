@@ -479,12 +479,12 @@ class Rows:
                 async with self.server.fleet.use(worker):
                     scripts = self.server.scripts
                     result = await scripts.run(worker, job.script, row.data, show=False)
-                    trouble = problem(result, None)
+                    trouble = problem(job.script, result, None)
                     if trouble and job.sign_in and worker.logins:
                         for site in job.sign_in:  # most likely it has been signed out
                             await self.server.steps(worker).sign_in(f"again_{site}", site, "")
                         result = await scripts.run(worker, job.script, row.data, show=False)
-                        trouble = problem(result, None)
+                        trouble = problem(job.script, result, None)
                     await scripts.close_tabs(worker)
                 if not trouble:
                     report = result.reports[-1]

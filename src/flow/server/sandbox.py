@@ -93,9 +93,11 @@ class Sandbox:
             raise SandboxError(_reason(response), status)
         return response
 
-    async def health(self) -> dict[str, Any] | None:
+    async def health(self, patience: float = 5) -> dict[str, Any] | None:
+        """None if it cannot be reached. That it is gone shows at once: patience is for a slow
+        computer, which may stand still for a few seconds."""
         try:
-            return (await self.request("GET", "/health", timeout=5)).json()
+            return (await self.request("GET", "/health", timeout=patience)).json()
         except SandboxError as error:
             settling = self._settling and not self._settling.done()
             if error.status == 404 and self.place and not settling:

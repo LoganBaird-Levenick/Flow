@@ -71,6 +71,10 @@ Did not finish: {0}
 What your routines found
 It wants to run some code.
 It did not finish.
+It uses element ids, which are different every time. Use locators.
+It only defines a function, and nothing calls it. Add a last line: {0}
+It did not call report(value).
+It found nothing, although there was something the last time.
 First result
 No change
 Allow
@@ -265,7 +269,7 @@ def _on_pages(folder: Path, leave_out: tuple[str, ...]) -> list[str]:
 
 
 def texts() -> dict[str, list[str]]:
-    server = dict.fromkeys(SAID) | dict.fromkeys([(_help())])
+    server = dict.fromkeys([*SAID, "It ended with an error:\n{0}", _help()])
     for path in sorted(FLOW.rglob("*.py")):
         if path.relative_to(FLOW).as_posix() not in NOT_SHOWN:
             server |= dict.fromkeys(in_server(path))

@@ -157,17 +157,27 @@ async def test_a_click_is_not_allowed_from_there(program, flow, browsers, answer
         assert "in French" in str(flow.model.seen[-1])
 
 
+async def until_it_waits(program, task: str) -> str:
+    """As a program does it that is told to call again. On a busy computer, it is told so."""
+    told = text(await program.call("browse_task", task=task))
+    for _ in range(20):
+        if "still running" not in told:
+            break
+        told = text(await program.call("wait_for_task", id=told.split()[1]))
+    return told
+
+
 async def test_what_is_only_allowed_in_flow(program, flow, browsers, monkeypatch):  # noqa: F811
     monkeypatch.setattr("flow.server.mcp.PATIENCE_S", 1.5)
     flow.server.safety.change({"second_look": False})
     browsers.holds = [PAY]
     flow.model = Script(code("1"), say("Bought."))
-    waits = text(await program.call("browse_task", task="Buy a pen"))
+    waits = await until_it_waits(program, "Buy a pen")
     assert "answer in Flow's window" in waits and "€49.90" in waits
     flow.server.safety.change({"programs_allow": False})
     browsers.holds = [SEND]
     flow.model = Script(code("1"), say("Sent."))
-    waits = text(await program.call("browse_task", task="Say hello"))
+    waits = await until_it_waits(program, "Say hello")
     assert "answer in Flow's window: May Flow press “Send message”" in waits
 
 

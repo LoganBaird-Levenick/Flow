@@ -24,7 +24,7 @@ import signal
 import subprocess
 import urllib.request
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -230,6 +230,15 @@ class Service:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(self.process.pid, signal.SIGKILL)
                 await self.process.wait()
+
+
+@contextlib.contextmanager
+def responding() -> Iterator[None]:
+    """Around everything that Chrome is asked for: it may hang, or be gone."""
+    try:
+        yield
+    except FAILURES as error:
+        raise BrowserError(f"The browser does not respond: {error}") from None
 
 
 async def until(check: Callable[[], Awaitable[bool]], timeout: float) -> bool:
@@ -534,19 +543,22 @@ class Browser:
 
     # -- DevTools -------------------------------------------------------------------------
 
-    async def _get(self, path: str) -> Any:
+    async def _get(self, path: str, patience: float = 15) -> Any:
+        """A slow computer may stand still for a few seconds. That Chrome is gone shows at once."""
+
         def get() -> Any:
             # An agent could wait for Chrome to stop and then answer on its port.
             if self.identity.uid is not None and _listener(self.port) != self.identity.uid:
                 raise OSError("the port does not belong to this browser")
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=2) as reply:
+            address = f"http://127.0.0.1:{self.port}{path}"
+            with urllib.request.urlopen(address, timeout=patience) as reply:
                 return json.load(reply)
 
         return await asyncio.to_thread(get)
 
     async def version(self) -> str | None:
         try:
-            return (await self._get("/json/version"))["Browser"]
+            return (await self._get("/json/version", patience=2))["Browser"]
         except (OSError, ValueError):
             return None
 
@@ -643,26 +655,20 @@ class Browser:
         """Sign in while no code of the agent can watch. Its REPLs have been closed before."""
         if self.agent.uid is not None:
             await asyncio.to_thread(_kill_all, {self.agent.uid})
-        try:
+        with responding():
             return await sign_in(await self.address(), await self.pages(), login)
-        except FAILURES as error:
-            raise BrowserError(f"The browser does not respond: {error}") from None
 
     async def enter_code(self, site: str, code: str) -> dict[str, Any]:
         """The rest of signing in, after a code has come."""
-        try:
+        with responding():
             return await enter_code(await self.address(), await self.pages(), site, code)
-        except FAILURES as error:
-            raise BrowserError(f"The browser does not respond: {error}") from None
 
     async def use_passkeys(self, passkeys: list[Passkey]) -> None:
         """Give the user's window a security key. It is gone before an agent gets in."""
         await self.put_passkeys_away()
-        try:
+        with responding():
             self.keyring = Keyring(await self.address(), passkeys)
             await self.keyring.open()
-        except FAILURES as error:
-            raise BrowserError(f"The browser does not respond: {error}") from None
 
     async def put_passkeys_away(self) -> list[Passkey]:
         """Returns those that nobody has asked about yet."""
@@ -678,25 +684,21 @@ class Browser:
         """Begin to hold back what has to be decided."""
         if self.guard:
             await self.guard.close()
-        try:
+        with responding():
             self.guard = Guard(await self.address(), on_held, rules)
             await self.guard.arm()
-        except FAILURES as error:
-            raise BrowserError(f"The browser does not respond: {error}") from None
         return self.guard
 
     async def sensitive_tabs(self, rules: Rules) -> list[dict[str, Any]]:
         """Tabs that an agent would see, although the user has to agree to that first."""
         found: dict[str, dict[str, Any]] = {}
-        try:
+        with responding():
             for tab in await self.pages():
                 host = host_of(tab["url"])
                 if (kind := rules.sensitive(host)) and host not in found:
                     known = [c for c in await self.cookies() if belongs(host, c["domain"])]
                     if rules.signs_in(host, known):
                         found[host] = visit(host, tab["url"], kind, f"open-{host}")
-        except FAILURES as error:
-            raise BrowserError(f"The browser does not respond: {error}") from None
         return list(found.values())
 
     async def leave(self, host: str) -> None:

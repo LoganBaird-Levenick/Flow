@@ -162,6 +162,12 @@ class Voice:
             self._change(model=model["id"])
         except asyncio.CancelledError:
             state["trouble"] = "Stopped. The next download goes on from here."
+        except httpx.TransportError as error:
+            log.warning("a download broke off: %s: %s", type(error).__name__, error)
+            state["trouble"] = (
+                "There is no connection to huggingface.co, or it broke off. "
+                "What has arrived is kept: try again to go on from there."
+            )
         except (Problem, OSError, httpx.HTTPError) as error:
             state["trouble"] = str(error) or f"It broke off ({type(error).__name__})."
         except Exception as error:

@@ -1655,6 +1655,12 @@
   "It took too long. Try a shorter one.": "Cela a pris trop de temps. Essayez-en un plus court.",
   "Only pages on the web can be watched.": "Seules les pages du web peuvent être surveillées.",
   "Click the part of the page first.": "Cliquez d’abord sur la partie de la page.",
-  "Enter the limit as a number.": "Saisissez la limite sous forme de nombre."
+  "Enter the limit as a number.": "Saisissez la limite sous forme de nombre.",
+  "There is no connection to huggingface.co, or it broke off. What has arrived is kept: try again to go on from there.": "Il n’y a pas de connexion à huggingface.co, ou elle s’est interrompue. Ce qui est arrivé est conservé : réessayez pour reprendre à partir de là.",
+  "It uses element ids, which are different every time. Use locators.": "Il utilise des numéros d’éléments, qui changent à chaque fois. Utilisez des locators.",
+  "It only defines a function, and nothing calls it. Add a last line: {0}": "Il ne fait que définir une fonction, et rien ne l’appelle. Ajoutez une dernière ligne : {0}",
+  "It did not call report(value).": "Il n’a pas appelé report(value).",
+  "It found nothing, although there was something the last time.": "Il n’a rien trouvé, alors qu’il y avait quelque chose la dernière fois.",
+  "It ended with an error:\n{0}": "Il s’est terminé par une erreur :\n{0}"
  }
 }

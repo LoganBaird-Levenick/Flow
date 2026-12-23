@@ -103,6 +103,9 @@ jobs:
         env:
           FLOW_TEST_DOCKER: "1"
       - name: And an update later on
-        run: ~/flow/flow update && ~/flow/flow status
+        run: |
+          ~/flow/flow update
+          ~/flow/flow status | tee status.txt || true # not well without a model, which is right
+          grep "browser .*with its own sandbox" status.txt
       - if: failure()
         run: docker compose logs

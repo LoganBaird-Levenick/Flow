@@ -216,7 +216,7 @@ class Fleet:
         """The sandbox may have been restarted, or have browsers from before we were."""
         known = set(self.leases)
         moving = self._opening or self._closing
-        health = await self.sandbox.health()
+        health = await self.sandbox.health(patience=30)
         if health is None:
             raise SandboxError("The sandbox is not reachable. See ./flow logs.")
         self.maximum = health["max_browsers"]
