@@ -106,7 +106,7 @@ class Kernel:
             "__flow_async_cm": self._async_context_manager,
             "__flow_shell": self._shell,
         }
-        self.initial = set(self.namespace)
+        self.initial = dict(self.namespace)
 
     # -- talking to the parent ------------------------------------------------------------
 
@@ -229,11 +229,20 @@ class Kernel:
         elif mine:
             print(f"Line {mine[-1].lineno}: {(mine[-1].line or '').strip()}")
         print(f"{kind}: {text}" if text else kind)
-        if isinstance(error, ImportError) and mine:
-            # Models write `from playwright.sync_api import goto`, again and again.
-            wanted = re.findall(r"\w+", (mine[-1].line or "").partition("import ")[2])
+        if mine:
+            self.help_with(error, mine[-1].line or "")
+
+    def help_with(self, error: BaseException, line: str) -> None:
+        """What small models do again and again, as the error alone does not tell them why."""
+        if isinstance(error, ImportError):  # from playwright.sync_api import goto
+            wanted = re.findall(r"\w+", line.partition("import ")[2])
             if ready := [name for name in wanted if name in self.initial]:
                 print(f"({', '.join(ready)}: there already. Leave out the import.)")
+        elif isinstance(error, TypeError) and "not callable" in str(error):  # links = links()
+            for name in dict.fromkeys(re.findall(r"\b(\w+)\(", line)):
+                if name in self.initial and not callable(self.namespace.get(name)):
+                    self.namespace[name] = self.initial[name]
+                    print(f"(You had put something else into {name}. It is the function again.)")
 
     def describe_browser(self) -> str | None:
         """What the page looks like after the cell, if the cell used the browser."""

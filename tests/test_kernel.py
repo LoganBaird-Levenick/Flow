@@ -60,6 +60,14 @@ async def test_what_is_there_already_needs_no_import(pool):
     assert "already" not in (await run(pool, "from json import goat"))["output"]
 
 
+async def test_a_function_that_was_overwritten_comes_back(pool):
+    await run(pool, "display = [1, 2]")
+    assert (await run(pool, "display[1]"))["output"] == "2\n"  # may be what it was meant for
+    assert "It is the function again" in (await run(pool, "display('x')"))["output"]
+    assert (await run(pool, "display('x')"))["status"] == "ok"
+    assert "again" not in (await run(pool, "mine = 1\nmine()"))["output"]
+
+
 async def test_await_is_optional_everywhere(pool):
     code = """
 import asyncio
