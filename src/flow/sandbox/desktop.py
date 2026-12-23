@@ -437,7 +437,7 @@ class Browser:
 
     def _is_checked(self, host: str) -> bool:
         """Whether a site is taking a look at the browser at the moment."""
-        return bool(self.manners) and site_of(host) in self.manners.checked
+        return bool(self.manners) and site_of(host) in self.manners.checked | self.walled
 
     async def _keep_fenced(self) -> None:
         """Put the fence up again whenever Chrome has been restarted."""

@@ -1,7 +1,10 @@
 """What a task does when a site shows something else than the page that was asked for."""
 
+import asyncio
 import json
 import time
+from collections import defaultdict
+from types import SimpleNamespace
 
 import httpx2 as httpx
 
@@ -9,6 +12,7 @@ from flow.server import walls as walls_module
 from flow.server.models import ModelConfig, ModelError
 from flow.server.models.base import http_error
 from flow.server.routines import SPREAD_S, spread
+from flow.server.walls import Walls
 
 from .test_agent import Script, browsers, code, flow, sandbox, say  # noqa: F401
 from .test_routines import routines, script  # noqa: F401
@@ -34,6 +38,65 @@ async def test_the_user_shows_that_there_is_a_person(flow, browsers, monkeypatch
     assert flow.events("answer")[0]["solved"]
     told = flow.model.seen[-1][-1].text
     assert "The user has done that, and the page is open now." in told and "<browser_st" in told
+
+
+class Window:
+    """A task that has run into a CAPTCHA, as `Walls` sees it."""
+
+    origin = "user"
+
+    def __init__(self, box, name):
+        self.browser, self.events, self.answered = name, [], asyncio.Event()
+        self.walls = Walls(self, box, box.reload(name))
+
+    def emit(self, type, **event):
+        self.events.append(type)
+
+    def answer(self, answer):
+        self.said = answer
+        self.answered.set()
+
+    async def wait_for_user(self, kind, id):
+        await self.answered.wait()
+        return self.said
+
+
+async def test_it_does_not_matter_in_which_window_the_user_does_it(monkeypatch):
+    monkeypatch.setattr(walls_module, "LOOK_EVERY_S", 0.02)
+    shut, reloaded = {"a", "b", "c"}, []
+
+    def reload(name):
+        async def run(code):
+            reloaded.append(name)
+            shut.discard(name)  # as the sandbox has shared the pass
+
+        return run
+
+    async def walls(name):
+        return [wall()] if name in shut else []
+
+    doors = defaultdict(asyncio.Lock)
+    box = SimpleNamespace(doors=doors, opened={}, walls=walls, reload=reload)
+    a, b, c = (Window(box, name) for name in "abc")
+    results = [SimpleNamespace(walls=[wall()], missed=[], again=False, blocked="") for _ in "abc"]
+    tasks = []
+    for window, result in zip((a, b, c), results, strict=True):
+        tasks.append(asyncio.create_task(window.walls.face(result)))
+        await asyncio.sleep(0.05)
+    assert a.events == ["ask"] and b.events == c.events == []
+    shut.discard("b")
+    told = await asyncio.wait_for(asyncio.gather(*tasks), 5)
+    assert all("The user has done that" in notes[0] for notes in told)
+    assert a.events == ["ask", "answer"] and b.events == c.events == []
+    assert reloaded == ["a", "c"] and not doors["strict.test"].locked()
+
+    shut.add("a")
+    box.opened.clear()
+    given_up = asyncio.create_task(a.walls.face(results[0]))
+    await asyncio.sleep(0.05)
+    given_up.cancel()  # the task was stopped
+    await asyncio.wait([given_up])
+    assert not doors["strict.test"].locked()
 
 
 async def test_nobody_wants_to_do_that(flow, browsers):  # noqa: F811

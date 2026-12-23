@@ -116,45 +116,75 @@ class Walls:
         )
 
     async def _person(self, host: str, result: CellResult) -> str:
-        async with self.sandbox.doors[host]:  # one task after the other
-            if await self._through_already(host):
-                result.again = True
-                return SOLVED.format(host=host)
-            session, id = self.session, f"person_{len(self.session.events)}"
-            session.emit("ask", id=id, question=PERSON.format(host=host), host=host, person=True)
-            looking = asyncio.create_task(self._look(host, id))
-            try:
-                answer = await session.wait_for_user("ask", id)
-            finally:
-                looking.cancel()
-            said = str(answer.get("text") or "").strip()
-            solved = bool(answer.get("solved")) or not await self._stands(host)
-            session.emit("answer", id=id, text=said, solved=solved)
+        door = self.sandbox.doors[host]
+        # One task asks after the other. Its user may well press the button in this window, though.
+        turn = asyncio.create_task(door.acquire())
+        gone = asyncio.create_task(self._gone(host))
+        try:
+            await asyncio.wait((turn, gone), return_when=asyncio.FIRST_COMPLETED)
+            here = gone.done() and not gone.cancelled() and gone.exception() is None
+            gone.cancel()
+            said, solved = ("", True) if here else ("", await self._through_already(host, 600))
+            if not solved:
+                said, solved = await self._ask(host)
+        finally:
+            gone.cancel()
+            if turn.done() and not turn.cancelled():
+                door.release()
+            turn.cancel()
         if solved:
             result.again = True
             return SOLVED.format(host=host)
         result.blocked = f"{host} wants to see a person."
         return SKIPPED.format(host=host, said=said) if said else UNSOLVED.format(host=host)
 
-    async def _through_already(self, host: str) -> bool:
+    async def _ask(self, host: str) -> tuple[str, bool]:
+        """What the user has said, and whether the site is content."""
+        session, id = self.session, f"person_{len(self.session.events)}"
+        session.emit("ask", id=id, question=PERSON.format(host=host), host=host, person=True)
+        looking = asyncio.create_task(self._look(host, id))
+        try:
+            answer = await session.wait_for_user("ask", id)
+        finally:
+            looking.cancel()
+        said = str(answer.get("text") or "").strip()
+        solved = bool(answer.get("solved")) or not await self._stands(host)
+        session.emit("answer", id=id, text=said, solved=solved)
+        return said, solved
+
+    async def _through_already(self, host: str, seconds: float) -> bool:
         """Another task may have been let in while this one was waiting."""
-        if not self.sandbox.opened.get(host, 0) > time.time() - 600:
+        if not self.sandbox.opened.get(host, 0) > time.time() - seconds:
             return False
         await self.run("page.reload()")
         return not await self._stands(host)
 
-    async def _look(self, host: str, id: str) -> None:
-        """Answer the question for the user as soon as the site is content."""
-        gone, began = 0, time.monotonic()
-        while gone < 2:  # between two pages, there is nothing in the way for a moment
+    async def _gone(self, host: str) -> None:
+        """Until the site is content with this browser."""
+        times = 0
+        while times < 2:  # between two pages, there is nothing in the way for a moment
             await asyncio.sleep(LOOK_EVERY_S)
             try:
-                gone = 0 if await self._stands(host) else gone + 1
+                times = 0 if await self._stands(host) else times + 1
             except SandboxError:
-                gone = 0
-            late = time.monotonic() - began > ANSWER_S
-            if late and self.session.origin == "routine":
-                self.session.answer({"id": id, "text": ""})
-                return
+                times = 0
         self.sandbox.opened[host] = time.time()
+
+    async def _look(self, host: str, id: str) -> None:
+        """Answer the question for the user as soon as the site is content, in any window."""
+        began, known = time.monotonic(), self.sandbox.opened.get(host, 0)
+        here = asyncio.create_task(self._gone(host))
+        try:
+            while not here.done():
+                await asyncio.wait((here,), timeout=LOOK_EVERY_S)
+                if not here.done() and self.sandbox.opened.get(host, 0) > known:
+                    known = self.sandbox.opened[host]
+                    if await self._through_already(host, 600):
+                        break
+                late = time.monotonic() - began > ANSWER_S
+                if late and self.session.origin == "routine":
+                    self.session.answer({"id": id, "text": ""})
+                    return
+        finally:
+            here.cancel()
         self.session.answer({"id": id, "text": "", "solved": True})

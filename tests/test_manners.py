@@ -252,6 +252,14 @@ async def test_a_check_works_on_a_site_that_is_only_read(tab, gate, looked_after
         send = "() => fetch('/solved', {method: 'POST', body: 'yes'}).then(() => 1, () => 0)"
         assert await tab.evaluate(send) == 0 and gate.solved == 0
         assert fence.take_stopped() == {"strict.test": "POST"}
+
+        form = """(to) => { const form = document.createElement('form'); form.method = 'POST';
+          form.action = to; document.body.append(form); form.submit(); }"""
+        for to, sent in (("/form", 0), ("/form?__cf_chl_f_tk=1", 1)):
+            await tab.goto(f"http://strict.test:{gate.server_port}/")
+            await tab.evaluate(form, to)
+            await tab.wait_for_timeout(400)
+            assert gate.count("/form")[404] == sent
     finally:
         await fence.close()
 

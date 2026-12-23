@@ -14,6 +14,7 @@ import json
 import logging
 from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 from .devtools import FAILURES
 from .pages import Pages, host_of
@@ -102,8 +103,11 @@ class Fence(Pages):
     async def _judge(self, session: str, params: dict[str, Any]) -> None:
         id, method = params["requestId"], params["request"]["method"].upper()
         url = params["request"]["url"]
-        # What a check has found out is sent to the site with a form.
-        passes = params["resourceType"] == "Document" and self.checking(host_of(url))
+        # Cloudflare sends what its check has found out with a form, to the page itself.
+        passes = (
+            params["resourceType"] == "Document" and "__cf_chl_" in urlsplit(url).query
+            and self.checking(host_of(url))
+        )  # fmt: skip
         if method in READING or self.may_send(session) or is_check(url) or passes:
             await self.send(session, "Fetch.continueRequest", requestId=id)
             return

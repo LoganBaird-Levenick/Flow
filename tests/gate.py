@@ -120,6 +120,7 @@ class Handler(BaseHTTPRequestHandler):
         parts, host = urlsplit(self.path), self.headers.get("Host", "")
         _, what, *rest = parts.path.split("/")
         n, cookies = (rest or [""])[0], self.headers.get("Cookie", "")
+        n = n if n.isdigit() else ""
         about = {
             "what": what.title(), "n": n or 1, "price": 100 + int(n or 1) % 50,
             "next": f"/{what}/{int(n or 1) + 1}",
