@@ -52,9 +52,15 @@ cannot read the files or the screen of another. When a browser closes, its proce
 its profile is deleted. The exception is the main browser, the one you see under **Browser**: it stays
 and keeps your logins.
 
-A task that you start **Without logins** never gets the main browser, and cannot use saved passwords. A task **With my logins** gets
-it, or a new browser with a copy of all its cookies, and so do all helpers of that task. Only cookies
-are copied, so the few sites that keep a login elsewhere will ask for it again.
+A task that you start **Without logins** never gets the main browser, and cannot use saved passwords. A
+task **With my logins** gets it, or a new browser with a copy of all its cookies, and so do all helpers
+of that task. A task **With some logins** always gets a new browser, with the cookies and passwords of
+the sites you picked and no others. Only cookies are copied, so the few sites that keep a login
+elsewhere will ask for it again.
+
+**Your files from tasks without logins.** These work in a folder of their own, `without-logins`, and run
+as users that cannot look into the folder of the other tasks. What they saved can be read by tasks with
+logins but not changed by them.
 
 **The user interface.** It listens on `127.0.0.1` only. Each browser that you let in gets a key of
 its own, in a `SameSite=Strict` cookie, so other websites you visit cannot use it. Flow keeps only a
@@ -79,29 +85,46 @@ Its remote debugging port is reachable only from inside the sandbox, by its own 
 **Everything inside the browser of a task.** The agent controls it completely. With your logins, it
 can read every page you are logged in to, including what you type and paste there, and act in your
 name. The instructions tell the model to ask before buying, sending or deleting, but that is a
-request to a model and not a guarantee. Two things do not depend on the model:
+request to a model and not a guarantee. These things do not depend on it:
 
-- **Before it matters**, the default. While the agent's code runs, Flow watches the pages and holds back
+- **Clicks that matter are held back.** While the agent's code runs, Flow watches the pages and stops
   clicks and forms that look like buying, sending, publishing or deleting, by the words on them in
-  several languages. This stops mistakes. It is not a wall: a button with a name that Flow does not
-  know gets through, and so does code that calls a site's interface directly instead of clicking.
+  several languages. A button that Flow does not know, in a form with something filled in, is stopped
+  too. This is not a wall: code that calls a site's interface directly instead of clicking gets
+  through.
+- **A second look.** Before a held click goes on, your model is asked in a new conversation whether the
+  step fits the task. It sees the task, the button, the form and the amount, but not the page and not
+  what the agent thought, so a text on the page has no way to talk to it. The form itself is shown, and
+  a page can put words there. If the answer is no, the click is dropped. If it is not sure, or you chose
+  **Before it matters**, you are asked.
+- **Paying is always your decision**, with the amount if the page says it plainly. A spending limit
+  refuses what would go beyond it. It counts what you allowed, in the currency of the limit, and cannot
+  know what a shop charges later.
+- **Banks and other sensitive sites** are not opened with your login before you agree. The list is in
+  `src/flow/sandbox/sensitive.py`; you can add sites under **Settings → Safety**. A site that is not on
+  it opens like any other.
 - **At each step.** Nothing runs before you have seen the code. This is the guarantee.
 
 The scripts of routines run without asking for their code, but are held back in the same way.
 
-**Data the agent has seen.** Whatever it can read, it can send to any site on the internet. The
-**Sites** of a task and the settings below reduce this, but do not rule it out: they decide which
-pages Chrome opens, and a page that is allowed can still load content from elsewhere and send data
-there.
+**Data the agent has seen.** Whatever it can read, it can send to any site on the internet, unless you
+name the sites of a task. **Open only these sites** decides which pages Chrome opens. A page that is
+allowed can still load content from elsewhere and send data there. **Fill in and send only on these
+sites** is stricter: pages of all other sites can only fetch, and Flow stops forms, uploads, web
+sockets and everything else that sends. The address of a page is the gap that is left. It can carry
+words, and opening it tells them to its site. With either, the REPL has no network of its own.
+
+**What a check shows, and what not.** **Settings → Models** can try your model on pages that attempt to
+trick it. A model that resists all of them can still fall for the next one.
 
 **Cookies that you bring over.** They are as good as your password until they expire or you sign out.
 They are in Chrome's profile, in the `profile` volume. Under **Logins** you can sign out of a site,
 which deletes them there. To end the session everywhere, sign out on the site itself.
 
-**The workspace.** All tasks share it, with and without logins, and can read, change and delete all
-files there. So a task could leave a file that misleads a later one. If you set `FLOW_WORKSPACE`
-to a folder of yours, share only what it may lose. Be as careful with files it made as with any
-download.
+**The workspace.** All tasks with logins share one folder and can read, change and delete all files
+there, and so do all tasks without logins in theirs. So a task could leave a file that misleads a later
+one. If you set `FLOW_WORKSPACE` to a folder of yours, share only what it may lose. Be as careful with
+files it made as with any download.
 
 **What Chrome tells Google.** Usage reports, sign-in, sync and search suggestions are switched off.
 Chrome still downloads its components, certificate lists and Safe Browsing lists from Google, because
@@ -112,7 +135,7 @@ screenshots go to the provider.
 
 ## Restricting it further
 
-For one task, name its **Sites** on the start page. For all of them, in `.env`:
+For one task, choose its logins and name its sites on the start page. For all of them, in `.env`:
 
 - `FLOW_ALLOWED_DOMAINS=example.com,example.org` makes Chrome open pages of these sites only (and
   their subdomains), and takes the network away from the REPL. Pages that are allowed can still load

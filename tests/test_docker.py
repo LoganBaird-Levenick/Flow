@@ -352,6 +352,61 @@ for _ in range(50):
         assert api.delete(f"files/{path}").status_code == 204
 
 
+def test_tasks_without_logins_have_files_of_their_own(api, repl, other):
+    api.put("files/mine.txt", content=b"secret")
+    api.put("files/without-logins/given.txt", content=b"for you")
+    try:
+        assert repl("print(json.dumps(os.getcwd()))") == "/private/workspace"
+        assert other("print(json.dumps(os.getcwd()))") == "/without-logins"
+        for path in ("/workspace", "/private", "/private/workspace/mine.txt"):
+            assert other(f"print(json.dumps(denied(lambda: open({path!r}).read())))") == 13, path
+        assert other("print(json.dumps(open('given.txt').read()))") == "for you"
+        other("open('found.txt', 'w').write('from a page'); open('downloads/x', 'w').write('y')")
+        paths = {entry["path"] for entry in api.get("files").json()}
+        assert {"mine.txt", "without-logins/found.txt", "without-logins/downloads/x"} <= paths
+        assert repl("print(json.dumps(open('/without-logins/found.txt').read()))") == "from a page"
+        write = "lambda: open('/without-logins/found.txt', 'w')"
+        assert repl(f"print(json.dumps(denied({write})))") == 13
+    finally:
+        for path in ("mine.txt", *("without-logins/" + n for n in ("given.txt", "found.txt"))):
+            api.delete(f"files/{path}")
+        api.delete("files/without-logins/downloads/x")
+
+
+def test_reading_everywhere_and_sending_from_one_site(api):
+    """A page of another site cannot even send a form to itself. The REPL has no network."""
+    script = "fetch('/', {method: 'POST', body: 'x'}).then((r) => r.status, () => 'stopped')"
+    for run in in_a_session(api, logins=False, use_sites=["localhost"]):
+        run("""
+import http.server, threading
+class Pages(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers()
+        self.wfile.write(b'<title>Read me</title>')
+    do_POST = do_GET
+    def log_message(self, *_): pass
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Pages)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+""")
+        for host, status in (("127.0.0.1", "stopped"), ("localhost", 200)):
+            run(f"goto(f'http://{host}:{{server.server_address[1]}}/')")
+            assert run("print(json.dumps(page.title()))") == "Read me"
+            assert run(f"print(json.dumps(page.evaluate({script!r})))") == status
+        assert run("print(json.dumps(blocked('1.1.1.1', 443)))") == "ConnectionRefusedError"
+
+
+def test_only_some_logins_come_along(api, repl):
+    cookie = "[{'name': 'login', 'value': s, 'url': f'https://{s}/'}"
+    repl(f"context.add_cookies({cookie} for s in ('example.com', 'example.org')])")
+    read = "print(json.dumps(sorted(c['value'] for c in context.cookies())))"
+    try:
+        for run in in_a_session(api, logins=True, login_sites=["example.org"]):
+            assert run(read) == ["example.org"]
+    finally:
+        repl("context.clear_cookies(name='login')")
+
+
 def test_packages_can_be_installed(repl):
     repl("!pip install --quiet --force-reinstall cowsay")
     where = repl("import cowsay; print(json.dumps(cowsay.__file__))")

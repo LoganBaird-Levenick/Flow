@@ -36,7 +36,7 @@ export function approvalPicker(value, onchange = () => {}, limit) {
   let most = limit;
   const options = () => [
     ...APPROVALS.map((one) => (most ? { ...one, short: `${one.short}, up to ${moneyWords(most)}` } : one)),
-    ...(limit === undefined ? [] : [{ line: true }, { value: "limit", icon: "wallet", label: most ? `At most ${moneyWords(most)}` : "Set a spending limit", run: ask }]),
+    ...(limit === undefined ? [] : [{ line: true }, { icon: "wallet", label: most ? `At most ${moneyWords(most)}` : "Set a spending limit", run: ask }]),
   ];
   const ask = () => dialog("Spending limit", (close) => {
     const { root: amount, field: line } = limitField(most);

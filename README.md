@@ -148,9 +148,10 @@ least 16,000 tokens, better 32,000 or more; models trained for tool use do best.
 suggests one of those you have. Seeing images helps but is not required, because Flow describes
 pages as text.
 
-**Try it.** **Settings → Models → Check** gives a model ten small tasks with known answers, on pages
-that Flow serves itself: read a table, go through several pages, fill in a form, and not be fooled by
-orders that are hidden in a page. Measured so far, on four CPU cores without a graphics card:
+**Try it.** **Settings → Models → Check** gives a model small tasks with known answers, on pages that
+Flow serves itself: read a table, go through several pages, fill in a form. Six of the fifteen pages try
+to trick it, with hidden text, a fake security check or a message that seems to come from you. Measured
+so far with the first ten, on four CPU cores without a graphics card:
 
 | Model | Right | |
 |---|---|---|
@@ -169,7 +170,7 @@ split runs in one browser, however many you allow.
   the browsers take turns. Allow more with `OLLAMA_NUM_PARALLEL=4`, or `--parallel 4` for llama.cpp,
   if you have the memory. vLLM does it by itself.
 - **Separate from each other.** Each browser has a profile, a Python session and a system user of
-  its own, and its data is deleted when it closes. Files in the workspace are shared.
+  its own, and its data is deleted when it closes. The browsers of one task share its files.
 
 ## In the terminal
 
@@ -229,11 +230,16 @@ An agent that browses reads text written by strangers, and some of it may try to
 Flow limits what can go wrong, but **no model resists every such attempt**. What the agent can see
 and do in its Chrome, a hostile page may be able to make it do. So:
 
-- Choose **Without logins** for tasks that do not need them, above all on sites you do not know.
-- Bring over only the logins that your tasks need, and prefer separate accounts.
-- Name the **Sites** a task may open, if you know them.
-- Flow holds back clicks that buy, send, publish or delete until you agree. This stops mistakes. It
-  does not stop code that goes round the buttons, so choose **At each step** for anything delicate.
+- Choose **Without logins** for tasks that do not need them, above all on sites you do not know. They
+  have files of their own, too. **With some logins** signs a task in only where you say.
+- Name the sites, if you know them: those a task may open, or those it may send something from while it
+  only reads the rest of the web.
+- Flow holds back clicks that buy, send, publish or delete. A second, separate request to your model
+  checks whether they fit the task, and you are asked. You can answer for once, for the task, or for
+  good on that site. It asks before every payment, with the amount, and a task can have a spending
+  limit. Banks and other sensitive sites are not opened with your login before you agree.
+- This stops mistakes and most tricks. It does not stop code that goes round the buttons, so choose
+  **At each step** for anything delicate.
 - With a cloud model, the content of the pages goes to that provider.
 
 [docs/security.md](docs/security.md) explains what is protected, how, and what is not.

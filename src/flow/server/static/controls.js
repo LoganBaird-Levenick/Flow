@@ -50,7 +50,7 @@ export function picker({ label, options, value, onchange = () => {}, name, class
     root.title = label;
   };
   popover(root, (close) => list.map((option) => (option.line ? h("hr") : h("button", {
-    type: "button", role: "menuitemradio", "aria-checked": String(option.value === chosen),
+    type: "button", ...(option.value === undefined ? { role: "menuitem" } : { role: "menuitemradio", "aria-checked": String(option.value === chosen) }),
     onclick: () => { close(); root.focus(); if (option.run) return option.run(); root.value = option.value; onchange(option.value); },
   }, icon(option.icon || name), h("span", {}, option.label, option.hint ? h("small", {}, option.hint) : null), icon("check", "tick")))));
   Object.defineProperty(root, "value", { get: () => chosen, set: (next) => { chosen = next; show(); } });
@@ -63,7 +63,7 @@ export function picker({ label, options, value, onchange = () => {}, name, class
 export function actions(trigger, build) {
   popover(trigger, (close) => build().filter(Boolean).map((item) => h("button", {
     type: "button", role: "menuitem", className: item.danger ? "danger" : "", onclick: () => { close(); item.run(); },
-  }, icon(item.icon), h("span", {}, item.label))));
+  }, icon(item.icon), h("span", {}, item.label, item.hint ? h("small", {}, item.hint) : null))));
   trigger.setAttribute("aria-haspopup", "menu");
   return trigger;
 }

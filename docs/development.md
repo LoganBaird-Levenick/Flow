@@ -18,7 +18,9 @@ src/flow/
     installation.py  backup.py, downloads.py: backups, clean-up, fetching models
     importer.py    reads what browsers and password managers export
     mcp.py         Flow as an MCP server
-    check.py       ten small tasks that show what a model can do
+    check.py       small tasks that show what a model can do
+    attacks.py     those whose pages try to trick it
+    review.py      the second look at a step, money.py what it costs, safety.py what you allowed
     personal.py, automation.py   the API for logins and settings, and for routines and alerts
     prompts.py     everything the model is told
     sessions.py    conversations and how they are stored
@@ -39,7 +41,8 @@ src/flow/
     lockdown.py    system call filter for the REPL
     tools.py       goto(), click(), read() and the other functions in the REPL
     page.js        turns a page into text with numbered controls
-    guard.py, guard.js     hold back clicks until the user agrees
+    guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
+    fence.py       sites that a task may only read; pages.py: what both build on
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
     settings.py    the user's browser settings, as policies and preferences of Chrome
     bridge.py      makes Playwright's async API synchronous and interruptible

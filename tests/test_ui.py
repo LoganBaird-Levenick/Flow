@@ -215,6 +215,68 @@ async def test_the_limits_of_a_task_and_a_click_that_is_held(ui, browsers):  # n
     assert latest(ui).approve == "each"
 
 
+async def test_logins_and_money_for_one_task(ui, browsers):  # noqa: F811
+    for host in ("shop.test", "mail.test"):
+        browsers.cookies.append({"domain": host, "name": "a", "value": "b"})
+    order = {"id": "h1", "label": "Place order", "url": "https://shop.test/cart", "money": "yes",
+             "prices": [[["Total", "€49.90"]]], "fields": [["Street", "Quay 14"]]}  # fmt: skip
+    dear = {**order, "id": "h2", "prices": [[["Total", "€80.00"]]]}
+    send = {"id": "h3", "label": "Send message", "url": "https://shop.test/chat", "key": "k"}
+    browsers.holds = [order, dear, send, send]
+    steps = [code(str(n), f"c{n}") for n in range(4)]
+    ui.flow.model = Crew([*steps, say("ordered")])
+    ui.flow.model.lead.looks = ["YES", "ASK\nNobody asked for a message.", "YES", "YES"]
+
+    await ui.get_by_role("button", name="Logins:").click()
+    await ui.get_by_role("menuitemradio", name="With some logins").click()
+    await ui.get_by_role("checkbox", name="shop.test").check()
+    await ui.get_by_role("button", name="Apply").click()
+    await expect(ui.get_by_role("button", name="Logins: Login for shop.test")).to_be_visible()
+    await ui.get_by_role("button", name="When Flow asks you").click()
+    await ui.get_by_role("menuitem", name="Set a spending limit").click()
+    await ui.get_by_label("Spend at most").fill("60")
+    await ui.get_by_label("Currency").select_option("EUR")
+    await ui.get_by_role("button", name="Apply").click()
+    await ui.get_by_role("button", name="Sites:").click()
+    await ui.get_by_label("Fill in and send only on these sites").fill("shop.test")
+    await ui.get_by_role("button", name="Apply").click()
+    await ui.get_by_label("Task", exact=True).fill("Order the lamp")
+    await ui.get_by_role("button", name="Start").click()
+
+    card = ui.locator(".card:not(.done)")
+    await expect(card).to_contain_text("Press “Place order” for €49.90?")
+    await expect(card).to_contain_text("Quay 14")
+    await expect(card.get_by_role("combobox")).to_have_count(0)  # paying is allowed once
+    await card.get_by_role("button", name="Allow").click()
+    await expect(card).to_contain_text("Nobody asked for a message.")
+    await card.get_by_label("How long this applies").select_option("Always on shop.test")
+    await card.get_by_role("button", name="Allow").click()
+    await expect(ui.locator("#task-state")).to_contain_text("Done")
+    log = ui.locator("#log-slot")
+    await expect(log).to_contain_text("Not pressed: “Place order” on shop.test.")
+    await expect(log).to_contain_text("Pressed “Send message”, as you have allowed for good")
+    await expect(ui.locator("#task-state")).to_contain_text("€49.90")
+    session = latest(ui)
+    assert (session.login_sites, session.use_sites) == (["shop.test"], ["shop.test"])
+    assert (session.spend, session.spent) == ("60 EUR", {"EUR": "49.90"})
+
+    await ui.get_by_role("link", name="Settings").click()
+    await ui.get_by_role("link", name="Safety").click()
+    rule = ui.locator(".item", has_text="Press “Send message”")
+    await rule.get_by_role("button", name="Ask again").click()
+    await expect(ui.locator("#page-settings")).to_contain_text("Nothing yet")
+    await ui.get_by_label("Ask about these sites too").fill("https://club.test/login")
+    await ui.get_by_role("button", name="Save").click()
+    await expect(ui.get_by_label("Ask about these sites too")).to_have_value("club.test")
+    await ui.get_by_text("Take a second look").click()
+    await expect(ui.get_by_role("switch", name="Take a second look")).not_to_be_checked()
+    for _ in range(50):
+        if not ui.flow.server.safety["second_look"]:
+            break
+        await asyncio.sleep(0.05)
+    assert ui.flow.server.safety["more"] == ["club.test"]
+
+
 async def test_an_example_that_repeats(ui):
     script = "report([{'name': 'Lamp', 'price': 12}])"
     ui.flow.model = Crew([save(script), say("Every day, then.")])
