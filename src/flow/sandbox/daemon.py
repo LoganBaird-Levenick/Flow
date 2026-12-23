@@ -41,7 +41,7 @@ from .kernels import KernelConfig, KernelPool
 from .pages import host_of
 from .parts import Picker
 from .recorder import Recorder
-from .settings import SEARCH_ENGINES, SettingsError, site_of
+from .settings import SEARCH_ENGINES, SettingsError, engines, site_of
 from .signin import Login
 from .viewer import Viewer
 
@@ -100,6 +100,7 @@ class Api:
                 Route("/browsers/{id}/held/{held}", self.decide, methods=["POST"]),
                 Route("/settings", self.get_settings),
                 Route("/settings", self.put_settings, methods=["PUT"]),
+                Route("/passes", self.forget_passes, methods=["DELETE"]),
                 Route("/cookies", self.get_sites),
                 Route("/cookies", self.put_cookies, methods=["PUT"]),
                 Route("/cookies/{site}", self.forget_site, methods=["DELETE"]),
@@ -303,7 +304,12 @@ class Api:
 
     async def get_settings(self, _: Request) -> JSONResponse:
         browsers = self._browsers()
-        return JSONResponse({**browsers.settings, "search_engines": list(SEARCH_ENGINES)})
+        more = {"search_engines": list(SEARCH_ENGINES), "passes": sorted(browsers.passes.sites)}
+        return JSONResponse({**browsers.settings, **more})
+
+    async def forget_passes(self, _: Request) -> Response:
+        self._browsers().passes.forget()
+        return Response(status_code=204)
 
     async def put_settings(self, request: Request) -> JSONResponse:
         body = await request.json()
@@ -325,6 +331,7 @@ class Api:
     async def forget_site(self, request: Request) -> JSONResponse:
         with responding():
             removed = await self._main_browser().forget(request.path_params["site"])
+        self._browsers().passes.forget(request.path_params["site"])
         return JSONResponse({"removed": removed})
 
     async def get_profile(self, _: Request) -> JSONResponse:
@@ -362,7 +369,10 @@ class Api:
                     browser.cells += 1
                     if browser.manners:
                         browser.manners.take_missed()
-                    pace = {"pace": browser.settings["pace"], "pauses": browser.pace.pauses()}
+                    pace = {
+                        "pace": browser.settings["pace"], "pauses": browser.pace.pauses(),
+                        "engines": engines(browser.settings),
+                    }  # fmt: skip
                     self.spare_passkeys += await browser.put_passkeys_away()
                     await browser.ready()
                     rules = Rules.from_json(body.get("guard") or {})

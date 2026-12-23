@@ -13,7 +13,6 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 from typing import Any
-from urllib.parse import quote_plus
 
 from .base import Capabilities, ChatModel, Delta, Message, Reply, Tool, ToolCall
 
@@ -273,8 +272,7 @@ def code_for(action: dict[str, Any]) -> str:
         case "history_back":
             return "back()"
         case "web_search":
-            query = quote_plus(str(action.get("query") or ""))
-            return f"goto({json.dumps(f'https://duckduckgo.com/?q={query}')})"
+            return f"search({json.dumps(str(action.get('query') or ''))})"
         case "pause_and_memorize_fact":
             return f"noted = {json.dumps(str(action.get('fact') or ''))}"
         case "wait":

@@ -119,6 +119,7 @@ class FakeBrowsers:
         self.rules: list[dict] = []  # what the guard was told to hold back
         self.tabs: list[dict] = []  # sensitive pages that are open
         self.stopped: dict[str, str] = {}  # sites that wanted to send something
+        self.passes = SimpleNamespace(sites={"shop.test": {}}, forget=self._forget_pass)
         self.walls: list[list[dict]] = []  # what is in the way, each time that somebody looks
         self.new_passkeys: list[dict] = []  # that the user makes next
         self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
@@ -126,6 +127,9 @@ class FakeBrowsers:
         self.bookmarks: dict = {}
         self.cookies: list[dict] = []
         self._add("main")
+
+    def _forget_pass(self, site="") -> None:
+        self.passes.sites = {}
 
     async def look(self, browser) -> list[dict]:
         """A cell can put something in the way by writing it into a file."""

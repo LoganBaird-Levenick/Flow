@@ -34,7 +34,7 @@ def act(text: str = "", **action) -> Reply:
         ({"action": "key", "keys": ["ctrl", "a"]}, 'press("Control+a")'),
         ({"action": "key", "text": "Page_Down"}, 'press("PageDown")'),
         ({"action": "visit_url", "url": 'https://a.b/"x'}, 'goto("https://a.b/\\"x")'),
-        ({"action": "web_search", "query": "a & b"}, 'goto("https://duckduckgo.com/?q=a+%26+b")'),
+        ({"action": "web_search", "query": "a & b"}, 'search("a & b")'),
         ({"action": "history_back"}, "back()"),
         ({"action": "wait", "time": 99}, "wait(30)"),
         ({"action": "pause_and_memorize_fact", "fact": "x"}, 'noted = "x"'),

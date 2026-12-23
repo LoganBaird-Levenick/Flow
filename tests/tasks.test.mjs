@@ -7,6 +7,8 @@ test("steps in words", () => {
   const cases = {
     'goto("https://www.example.com/")': "Opens example.com",
     'goto("https://duckduckgo.com/?q=two+words%21")': "Searches for “two words!”",
+    'search("two words")': "Searches for “two words”",
+    'search_web("two words")': "Searches for “two words”",
     "goto(url)": "Opens a page",
     'fill(12, "hello", submit=True)': "Types “hello”",
     'fill("[7]", "flask", submit=True)': "Types “flask”",

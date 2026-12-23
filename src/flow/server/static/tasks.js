@@ -81,6 +81,7 @@ export function describe(code, page = "") {
       if (search) return t`Searches for “${decode(search)}”`;
       return text ? t`Opens ${text.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 70)}` : t("Opens a page");
     }
+    case "search": case "search_web": return text ? t`Searches for “${text}”` : t("Searches the web");
     case "click": {
       const id = /\(\D{0,3}(\d+)/.exec(line)?.[1], name = id && new RegExp(`\\[${id}\\] \\w+ "([^"\\n]{1,60})`).exec(page)?.[1];
       return name ? t`Clicks “${name}”` : t("Clicks");
@@ -125,7 +126,7 @@ export function reconcile(container, items, key, make) {
 }
 
 export function card(task, old) {
-  const says = task.status === "idle" ? task.answer || said(task.trouble) : task.pending?.question;
+  const says = task.status === "idle" ? task.answer || said(task.trouble) : said(task.pending?.question);
   const doing = task.rows ? t`${task.rows_done} of ${task.rows} rows done` : task.parts_done < task.parts ? t`${task.parts_done} of ${task.parts} parts done` : String(describe(task.step));
   const line = plain(says) || (task.status === "idle" ? "" : doing);
   return h("a", { className: "task-card", href: `#/task/${task.id}` },

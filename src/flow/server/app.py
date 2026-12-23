@@ -54,6 +54,7 @@ from .rows import Rows
 from .safety import Safety
 from .sandbox import Sandbox, SandboxError
 from .scripts import Learner, Scripts
+from .search import Search
 from .services import Services
 from .sessions import Session, SessionStore
 from .show import Show
@@ -91,6 +92,7 @@ class Server:
         self.services = Services(settings.data_dir)
         self.costs = first.costs if first else Costs(settings)
         self.safety = Safety(settings)
+        self.search = first.search if first else Search(settings)
         self.mailbox = Mailbox(settings)
         self.manager = Manager(settings)
         self.devices = first.devices if first else Devices(settings)
@@ -168,7 +170,7 @@ class Server:
             self.fleet, self.team, self.steps(session), self.learner(session), self.costs,
             self.second_model(session), checks, self.settings.max_steps,
             offer=self.settings.results.get("offers", True) and not session.origin,
-            notes=self.site_notes.for_task(session),
+            notes=self.site_notes.for_task(session), search=self.search,
         )  # fmt: skip
 
     def start(self, session: Session, text: str) -> None:
@@ -597,6 +599,7 @@ class Server:
                 Route("/api/costs", self.get_costs),
                 *self.installation.routes(),
                 *self.bench.routes(),
+                *self.search.routes(first),
                 *self.daily.routes(),
                 *self.watch.routes(),
                 *self.show.routes(),

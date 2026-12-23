@@ -179,7 +179,7 @@ export class Conversation {
         const [kind, text] = stateOf(helper);
         words.className = `state ${kind}`;
         words.textContent = text;
-        const says = helper.pending?.question || said(helper.trouble) || (helper.status === "idle" && helper.answer);
+        const says = said(helper.pending?.question) || said(helper.trouble) || (helper.status === "idle" && helper.answer);
         line.textContent = says ? plain(says) : describe(helper.step);
       } });
       return h("li", {}, row);
@@ -339,7 +339,8 @@ export class Conversation {
     this.cells.scrollTop = this.cells.scrollHeight;
   }
 
-  on_ask({ id, question }) {
+  on_ask({ id, question, person }) {
+    if (person) return this.askForPerson(id, question);
     const input = h("textarea", { rows: 1, placeholder: t("Your answer") });
     const send = attempt(() => this.post("answer", { text: input.value.trim() || t("Done.") }));
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
@@ -351,9 +352,18 @@ export class Conversation {
     if (!document.hidden && this.log.checkVisibility?.()) input.focus({ preventScroll: true });
   }
 
-  on_answer({ id, text }) {
+  /** A site wants to see a person. Whether that is done shows by itself, so there is nothing to press. */
+  askForPerson(id, question) {
+    const skip = attempt(() => this.post("answer", { id, text: "" }));
+    const row = h("div", { className: "row" }, h("span", { className: "mark busy" }), h("span", { className: "hint" }, t("Flow notices when it is done")), h("button", { className: "outline", onclick: skip }, t("Go on without this site")));
+    const node = h("div", { className: "card" }, heading("user-round", t("Show that you are a person")), h("p", {}, said(question)), row);
+    this.steps.set(`ask-${id}`, { node, row });
+    this.add(node);
+  }
+
+  on_answer({ id, text, solved }) {
     const step = this.steps.get(`ask-${id}`);
-    step?.row.replaceWith(h("p", {}, t`You: ${text}`));
+    step?.row.replaceWith(h("p", {}, solved ? t("Done, and the page is open.") : text || solved === undefined ? t`You: ${text}` : t("It goes on without this site.")));
     step?.node.classList.add("done");
   }
 
@@ -439,6 +449,12 @@ export class Conversation {
       step.label.textContent = t("not run");
       if (text) this.add(h("div", { className: "user" }, text));
     }
+  }
+
+  /** A site wants a pause, or looks at the browser before it opens. */
+  on_wait({ host, seconds, until, why }) {
+    const time = new Date(until * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", ...(seconds < 90 ? { second: "2-digit" } : {}) });
+    this.add(h("div", { className: "notice info" }, icon("clock"), h("span", {}, why === "check" ? t`${host} takes a look at the browser before it opens the page` : t`${host} wants a pause. It goes on at ${time}`)));
   }
 
   on_notice({ level, text }) {

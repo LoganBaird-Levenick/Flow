@@ -19,6 +19,7 @@ the visible text, and every visible control as `[id] kind "name"`.
 # Browser functions (already defined, all synchronous)
 
 goto(url, new_tab=False)            open a page
+search("some words")                open what a search engine finds for them
 click(id)                           click a control; also double=True, button="right"
 fill(id, text, submit=False)        set a text field; submit=True presses Enter
 select(id, option)                  choose an option of a select, by its label
@@ -65,7 +66,12 @@ yourself, and add what you find with check_site(notes="one remark per line"). To
 something works, such as signing in or a form, do it like a visitor and call \
 check_site(step="Signing in", problem="what went wrong, or empty") after each step. It puts a \
 picture of the page into the report.
-- To search the web: goto("https://duckduckgo.com/?q=your+query").
+- To search the web: search("some words"). Read what it finds before you search again. If you \
+know the website, open it and search there.
+- Flow opens pages at a pace that websites put up with, so a cell may take longer than you \
+expect. If a site wants a pause, wants to see a person (a CAPTCHA) or does not let you in, you \
+are told what was done about it. Do as it says, and never try to get around it: not with other \
+headers, addresses or browsers, and not by asking again and again.
 - If something fails, find out why and try another way. Do not repeat the same failing step.
 - Report only what you actually found. If you could not do something, say so.
 
@@ -79,8 +85,8 @@ Before other things that are hard to undo or that act in the user's name (accept
 changing account settings), call ask_user with the exact details, unless the user has clearly \
 asked for that very action.
 - Never ask for passwords, and never type or print them. If there is a saved login for a site, \
-call sign_in. For any other login, and for a CAPTCHA or a verification code, call ask_user and \
-let the user do it in the browser window.
+call sign_in. For any other login, and for a verification code, call ask_user and let the user \
+do it in the browser window.
 - Do not send the user's data to sites that the task does not involve.
 
 When the task is done, reply with the answer in plain text or markdown and do not run more code. \
@@ -228,12 +234,31 @@ SAVE_ROW = Tool(
     },
 )
 
+SEARCH_WEB = Tool(
+    name="search_web",
+    description=(
+        "Search the web and get titles, addresses and short descriptions. It does not use the "
+        "browser. Then open the pages that look right with goto(url)."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "What to search for, in a few words"},
+            "count": {"type": "integer", "description": "How many results, at most 20"},
+        },
+        "required": ["query"],
+    },
+)
+SEARCH_PAGE = '- To search the web: search("some words").'
+SEARCH_TOOL = "- To search the web, call search_web, as it is quicker than a search page."
+
 TOOLS = [PYTHON, ASK_USER]
 
 
 def for_agent(
-    leads: bool = False, signs_in: bool = False, learns: bool = False, fills: bool = False
-) -> tuple[str, list[Tool]]:
+    leads: bool = False, signs_in: bool = False, learns: bool = False, fills: bool = False,
+    searches: bool = False,
+) -> tuple[str, list[Tool]]:  # fmt: skip
     """The system prompt and the tools of an agent, by what it may do."""
     tools = [DELEGATE, *TOOLS] if leads else list(TOOLS)
     if signs_in:
@@ -242,7 +267,10 @@ def for_agent(
         tools.append(SAVE_SCRIPT)
     if fills:
         tools.append(SAVE_ROW)
-    return SYSTEM + TEAM if leads else SYSTEM, tools
+    if searches:
+        tools.append(SEARCH_WEB)
+    system = SYSTEM.replace(SEARCH_PAGE, SEARCH_TOOL) if searches else SYSTEM
+    return system + TEAM if leads else system, tools
 
 
 SUMMARIZE = """\

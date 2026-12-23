@@ -21,7 +21,7 @@ CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
 KEPT = (
     "active", "address", "alerts", "checks", "daily", "fresh", "keep_days", "language", "limits",
-    "mailbox", "manager", "results", "roles", "safety", "telegram", "voice",
+    "mailbox", "manager", "results", "roles", "safety", "search", "telegram", "voice",
 )  # fmt: skip
 ROLES = ("helpers", "fallback", "checks")
 
@@ -46,6 +46,7 @@ class Settings:
     daily: dict[str, Any] = field(default_factory=dict)  # when to send the page of the day
     roles: dict[str, str] = field(default_factory=dict)  # which model does what, see role()
     safety: dict[str, Any] = field(default_factory=dict)  # see safety.py
+    search: dict[str, Any] = field(default_factory=dict)  # kind, url, api_key; see search.py
     mailbox: dict[str, Any] = field(default_factory=dict)  # see mailbox.py
     manager: dict[str, Any] = field(default_factory=dict)  # see managers.py
     telegram: dict[str, Any] = field(default_factory=dict)  # see telegram.py
@@ -262,7 +263,7 @@ class Settings:
 class MemberSettings(Settings):
     """Of somebody after the first person. What is about the computer is as the first one set it."""
 
-    SHARED = ("models", "roles", "checks", "limits", "address")
+    SHARED = ("models", "roles", "checks", "limits", "address", "search")
 
     def __init__(self, first: Settings, folder: Path) -> None:
         self.first = first

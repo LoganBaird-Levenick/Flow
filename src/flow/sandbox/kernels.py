@@ -12,7 +12,7 @@ import signal
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -151,7 +151,7 @@ class Kernel:
     async def execute(
         self, code: str, *, timeout: float, limit: int, observe: bool, cited: int = 0,
         details: dict[str, Any] | None = None, pace: str = "normal",
-        pauses: dict[str, float] | None = None,
+        pauses: dict[str, float] | None = None, engines: Sequence[str] = (),
     ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         """Run a cell. Yields `output` and `image` events, then exactly one `done`."""
         assert self.process is not None and self.process.stdout is not None
@@ -164,6 +164,7 @@ class Kernel:
         request = {
             "code": code, "marker": marker, "limit": limit, "observe": observe, "cited": cited,
             "details": details, "pace": pace, "pauses": pauses or {},
+            "engines": list(engines),
         }  # fmt: skip
         readers = [
             asyncio.create_task(self._read_output(marker, queue)),
@@ -330,7 +331,7 @@ class KernelPool:
         self, name: str, code: str, *, timeout: float = 120, limit: int = 12_000,
         observe: bool = True, config: KernelConfig | None = None, cited: int = 0,
         details: dict[str, Any] | None = None, pace: str = "normal",
-        pauses: dict[str, float] | None = None,
+        pauses: dict[str, float] | None = None, engines: Sequence[str] = (),
     ) -> AsyncIterator[dict[str, Any]]:  # fmt: skip
         try:
             kernel, fresh = await self._get(name, config or self.config)
@@ -342,7 +343,7 @@ class KernelPool:
             yield {"type": "start", "fresh": fresh}
             async for event in kernel.execute(
                 code, timeout=timeout, limit=limit, observe=observe, cited=cited, details=details,
-                pace=pace, pauses=pauses,
+                pace=pace, pauses=pauses, engines=engines,
             ):  # fmt: skip
                 yield event
 

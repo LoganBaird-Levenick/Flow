@@ -60,7 +60,7 @@ class Tile {
   update({ session, number, title, large, alone, note }) {
     this.root.classList.toggle("large", large);
     this.root.dataset.state = stateOf(session)[0];
-    const doing = session.pending ? (session.pending.kind === "plan" ? t("Waits until you agree to its plan") : plain(session.pending.question) || t("Waits for your answer"))
+    const doing = session.pending ? (session.pending.kind === "plan" ? t("Waits until you agree to its plan") : plain(said(session.pending.question)) || t("Waits for your answer"))
       : String(describe(session.step)) || (session.status === "running" ? t("Thinking") : "");
     keep(this.caption, [number, title, stateOf(session), doing, alone], () => [
       number ? h("span", { className: "number" }, number) : null,
@@ -265,7 +265,7 @@ class TaskPage {
     // Helpers that wait for the user, so that nobody has to look for them.
     const asking = shown === task ? helpers.filter((helper) => helper.pending) : [];
     keep($("asks"), asking.map((helper) => [helper.id, helper.pending]), () => asking.map((helper) => h("a", { href: `#/task/${task.id}/${helper.id}` },
-      h("strong", {}, t`${helper.title} needs you`), h("span", {}, plain(helper.pending.question) || t("It wants to run some code.")))));
+      h("strong", {}, t`${helper.title} needs you`), h("span", {}, plain(said(helper.pending.question)) || t("It wants to run some code.")))));
   }
 
   /** What can be done with a task as a whole. */

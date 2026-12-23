@@ -104,7 +104,7 @@ function showTasks() {
   for (const task of waiting) {
     if (asked.has(task.pending.id)) continue;
     asked.add(task.pending.id);
-    if (atWork && away(task)) announce(task, t("Needs you"), task.pending.question || t("It wants to run some code."));
+    if (atWork && away(task)) announce(task, t("Needs you"), said(task.pending.question) || t("It wants to run some code."));
   }
   atWork = new Set(busy.map((task) => task.id));
   const here = tasks.find((task) => task.id === current);

@@ -17,7 +17,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 from ..server.money import number
 from . import details, parts, quotes, site_check, traffic
@@ -25,6 +25,7 @@ from .bridge import Bridge, LazyProxy, Proxy, unwrap
 from .devtools import FAILURES
 from .frozen import close_frozen
 from .manners import WALL_JS
+from .settings import DEFAULTS, engines, site_of
 
 SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
 ACTION_TIMEOUT_MS = 6_000
@@ -89,6 +90,8 @@ class BrowserSession:
         self.marks: dict[tuple[str, str], int] = {}  # (address, words) -> number
         self.emit: Callable[..., None] = lambda **_: None  # to the other side of the REPL
         self.patience = PATIENCE_S
+        self.engines = engines(DEFAULTS)
+        self.pauses: dict[str, float] = {}  # sites that want to be left alone -> until when
         self.stuck: set[str] = set()  # pages whose check did not end by itself
         bridge.arrived = self.arrive
 
@@ -550,6 +553,29 @@ def build_namespace(
 
         call(run)
 
+    def search(query: str, new_tab: bool = False) -> None:
+        """Open what the user's search engine finds, or another one if that wants a pause."""
+        words = quote_plus(" ".join(str(query).split()))
+        urls = [engine.replace("{searchTerms}", words) for engine in session.engines]
+        sites = {url: site_of(urlsplit(url).hostname or "") for url in urls}
+        free = [url for url in urls if session.pauses.get(sites[url], 0) < time.time()]
+        patience, session.patience = session.patience, 0
+
+        async def stopped() -> dict[str, Any] | None:
+            wall = await session.wall(await session.page())
+            return wall if wall and wall["whole"] else None
+
+        try:
+            for url in free:
+                goto(url, new_tab)
+                if not (wall := call(stopped)):
+                    return
+                session.pauses[sites[url]] = wall["until"] or time.time() + 900
+                new_tab = False
+        finally:
+            session.patience = patience
+        goto(urls[0], new_tab)  # none is free, so this waits, or the user is asked
+
     def click(element_id: int, double: bool = False, button: str = "left") -> None:
         """Click an element by its id."""
         count = 2 if double else 1
@@ -860,7 +886,7 @@ def build_namespace(
         return session._browser
 
     helpers = [
-        goto, click, fill, fill_details, select, hover, upload, press, type_text, click_at,
+        goto, search, click, fill, fill_details, select, hover, upload, press, type_text, click_at,
         scroll, back, observe, read, cite, data, links, screenshot, downloaded, display, report,
         read_part, check_site, amount, el, tabs, switch_tab, close_tab,
         accept_dialogs, wait,

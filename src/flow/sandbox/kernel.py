@@ -274,7 +274,9 @@ class Kernel:
         self.images = 0
         self.session.cited = int(request.get("cited", self.session.cited))
         self.session.details = request.get("details") or {}
-        self.courtesy.begin_cell(request.get("pace") or "normal", request.get("pauses") or {})
+        self.session.engines = request.get("engines") or self.session.engines
+        self.session.pauses = request.get("pauses") or {}
+        self.courtesy.begin_cell(request.get("pace") or "normal", self.session.pauses)
         status, state = "interrupted", None
         self.busy = True
         try:

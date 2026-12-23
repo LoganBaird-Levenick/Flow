@@ -546,7 +546,8 @@ class Routines:
     async def _replay(self, routine: Routine, session: Session) -> str:
         """Run the script. Returns what went wrong, for the agent."""
         session.begin()
-        trouble, result = "It was stopped.", CellResult()
+        trouble = "It was stopped."
+        result = CellResult()
         try:
             async with self.server.fleet.use(session, photo=False):
                 run = partial(

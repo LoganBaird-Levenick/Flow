@@ -23,6 +23,7 @@ from .models.base import Tool, without_native
 from .models.text_tools import TextTools
 from .notes import SHOW, URL_LINE, Notes
 from .sandbox import CellResult, Sandbox, SandboxError
+from .search import FEW, Search, SearchError
 from .services import OtherTool
 from .sessions import Session
 from .steps import Steps
@@ -123,6 +124,7 @@ class Agent:
         max_steps: int = 150,
         offer: bool = False,
         notes: Notes | None = None,
+        search: Search | None = None,
     ) -> None:
         self.session = session
         self.sandbox = sandbox
@@ -138,7 +140,9 @@ class Agent:
             signs_in=bool(steps.usable_logins()) or (session.logins and steps.manager.on),
             learns=self.learns,
             fills=bool(session.row),
+            searches=bool(search and search.on),
         )
+        self.search = search
         self.others: dict[str, OtherTool] = {}  # tools of other programs
         self.connect = connect
         self.fallback = fallback  # to the model that takes over when the first one fails
@@ -613,6 +617,8 @@ class Agent:
                 return await self._ask_user(call)
             case "delegate" if self.leads:
                 return await self._delegate(call)
+            case "search_web" if self.search and self.search.on:
+                return await self._search_web(call)
             case "sign_in":
                 return await self._sign_in(call)
             case "save_script" if self.learns:
@@ -624,6 +630,23 @@ class Agent:
                 return self._result(
                     call, f"There is no tool named {call.name!r}. {hint}", is_error=True
                 )
+
+    async def _search_web(self, call: ToolCall) -> Message:
+        assert self.search is not None
+        query = str(call.arguments.get("query") or "")
+        count = call.arguments.get("count")
+        started = time.monotonic()
+        self.session.emit("code", id=call.id, code=f"search_web({json.dumps(query)})")
+        try:
+            text = await self.search.find(query, count if isinstance(count, int) else FEW)
+            failed = False
+        except SearchError as error:
+            text, failed = f'{error} Use the browser instead: search("some words").', True
+        self.session.emit(
+            "result", id=call.id, status="error" if failed else "ok", output=text, state=None,
+            images=[], duration=time.monotonic() - started,
+        )  # fmt: skip
+        return self._result(call, text, is_error=failed)
 
     async def _ask_user(self, call: ToolCall) -> Message:
         session = self.session

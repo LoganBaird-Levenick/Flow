@@ -24,6 +24,7 @@ SEARCH_ENGINES = {
     "Qwant": "https://www.qwant.com/?q={searchTerms}",
     "Kagi": "https://kagi.com/search?q={searchTerms}",
 }
+SPARE_ENGINES = ("DuckDuckGo", "Brave", "Bing")  # if the user's one does not answer
 DEFAULTS: dict[str, Any] = {
     "languages": [],  # such as ["de-DE", "en"]. Empty: English
     "timezone": "",  # empty: the container's
@@ -144,6 +145,11 @@ def policy(
         result["URLBlocklist"] = ["*"]
         result["URLAllowlist"] = ["about:blank", *only]
     return result
+
+
+def engines(settings: dict[str, Any]) -> list[str]:
+    """Where to search: first with the engine of the user."""
+    return [SEARCH_ENGINES[name] for name in dict.fromkeys((settings["search"], *SPARE_ENGINES))]
 
 
 def preferences(current: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:

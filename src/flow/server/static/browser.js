@@ -141,7 +141,14 @@ const showSettings = attempt(async () => {
   const bar = toggle(t("Show the bookmarks bar"), now.bookmark_bar);
   const third = toggle(t("Block third-party cookies"), now.block_third_party_cookies, null, t("Fewer sites can follow you. Some sign-ins with another account stop working."));
   const ads = toggle(t("Leave out ads and trackers"), now.block_ads, null, t("Of the largest networks. Pages are lighter, and less in them could mislead the agent."));
+  const pace = segments(t("How fast Flow opens pages"), [["careful", t("Careful")], ["normal", t("Normal")], ["off", t("No limit")]], now.pace);
+  const forget = h("button", { type: "button", className: "outline", hidden: !now.passes.length, onclick: attempt(async () => {
+    await api("DELETE", "browser/passes");
+    toast(t("Forgotten"));
+    showSettings();
+  }) }, t("Forget them"));
   const collect = () => ({
+    pace: pace.value,
     languages: languages.value.split(/[\s,;]+/).filter(Boolean), timezone: timezone.value.trim(), theme: theme.value, zoom: Number(zoom.value),
     search: search.value, start_page: start.value.trim(), bookmark_bar: bar.input.checked, block_third_party_cookies: third.input.checked, block_ads: ads.input.checked,
   });
@@ -161,5 +168,9 @@ const showSettings = attempt(async () => {
         h("div", { className: "field wide" }, h("span", { className: "label" }, t("Theme of sites")), h("div", {}, theme)))),
     h("section", { className: "block" }, h("h2", {}, t("How it works for you")),
       h("div", { className: "panel pad fields" }, field(t("Search engine"), search), field(t("Zoom"), zoom), field(t("Start page"), start, null, "wide"), h("div", { className: "wide" }, bar), h("div", { className: "wide" }, third), h("div", { className: "wide" }, ads))),
+    h("section", { className: "block" }, h("h2", {}, t("Fewer blocks and CAPTCHAs")),
+      h("div", { className: "panel pad fields" },
+        h("div", { className: "field wide" }, h("span", { className: "label" }, t("How fast Flow opens pages")), h("div", {}, pace), h("span", { className: "hint" }, t("Counted for each website, over all browsers together. Whoever is too fast gets blocked. With no limit, Flow still waits when a website asks it to."))),
+        h("div", { className: "field wide" }, h("span", { className: "label" }, t("Websites that have seen that you are a person")), h("span", { className: "hint" }, now.passes.length ? now.passes.join(", ") : t("None yet. When you solve a CAPTCHA, all browsers can use that for up to a month.")), h("div", {}, forget)))),
     h("div", { className: "row end" }, h("span", { className: "hint" }, t("Time zone, zoom, theme and ads restart your browser. Its tabs stay.")), h("button", { className: "primary" }, t("Save")))));
 });

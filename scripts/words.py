@@ -69,6 +69,12 @@ a sensitive site
 Done: {0}
 Needs you: {0}
 Did not finish: {0}
+{0} wants to see a person.
+{0} wants to see that you are a person. Please do that in the browser window.
+{0} does not let Flow in.
+{0} did not give out all pages.
+{0} wants to be left alone for a while.
+A site wants fewer visits than this script makes.
 What your routines found
 It wants to run some code.
 It did not finish.

@@ -22,10 +22,7 @@ ROUTINE_WAIT_S = 60 * 60  # nobody sits in front of it
 ANSWER_S = 60 * 60  # a routine does not wait longer for the user than this
 LOOK_EVERY_S = 1.5
 
-PERSON = (
-    "{host} wants to see that you are a person. Please do that in the browser window. Flow "
-    "notices when it is done, and goes on."
-)
+PERSON = "{host} wants to see that you are a person. Please do that in the browser window."
 SOLVED = "{host} wanted to see a person. The user has done that, and the page is open now."
 UNSOLVED = (
     "{host} wants to see a person, and the user has not done that. Leave this site, and say what "

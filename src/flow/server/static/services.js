@@ -28,7 +28,7 @@ export const serviceNames = (ids) => ids.map((id) => known.find((one) => one.id 
 
 export const showServices = attempt(async (render) => {
   const again = () => showServices(render);
-  const { services, unreadable } = await load();
+  const [{ services, unreadable }, search] = await Promise.all([load(), api("GET", "search")]);
   render(
     h("section", { className: "block" }, h("h2", {}, t("Programs that Flow may use")),
       h("p", {}, t("So a booking also lands in your calendar. You choose for each task which of them it may use. What only reads runs by itself; before anything is changed, Flow asks you.")),
@@ -37,8 +37,42 @@ export const showServices = attempt(async (render) => {
         : blank("plug", t("Nothing is connected yet"), t("Pick a service below. It has to speak the Model Context Protocol, MCP for short.")))),
     h("section", { className: "block" }, h("h2", {}, t("Connect")),
       h("div", { className: "panel" }, KNOWN.map((one) => h("div", { className: "item" }, icon(one.icon), h("span", {}, h("strong", {}, one.title), h("small", {}, one.about)),
-        h("button", { type: "button", className: "outline", "aria-label": t`Connect ${one.title}`, onclick: () => edit(one, again) }, t("Connect")))))));
+        h("button", { type: "button", className: "outline", "aria-label": t`Connect ${one.title}`, onclick: () => edit(one, again) }, t("Connect")))))),
+    h("section", { className: "block" }, h("h2", {}, t("Searching the web")),
+      h("p", {}, t("Without a service, Flow opens a search page in the browser. These pages are made for people and soon want to see a CAPTCHA. A service for programs is quicker and does not do that. The key stays in Flow, and the service gets to know what is searched for.")),
+      h("div", { className: "panel" }, SEARCHES.map((one) => searchItem(one, search, again)))));
 });
+
+const SEARCHES = [
+  { kind: "brave", title: "Brave Search", about: t("With a key of your own. You see on their page what it costs.") },
+  { kind: "searxng", title: "SearXNG", about: t("A free search engine that you run yourself, at home for example.") },
+];
+
+function searchItem(one, now, again) {
+  const used = now.kind === one.kind;
+  return h("div", { className: "item" }, icon(used ? "circle-check" : "search"), h("span", {}, h("strong", {}, one.title), h("small", {}, used ? now.url || t("In use") : one.about)),
+    used ? h("button", { type: "button", className: "outline", "aria-label": t`Stop using ${one.title}`, onclick: attempt(async () => { await api("DELETE", "search"); again(); }) }, t("Stop using it")) : null,
+    h("button", { type: "button", className: "outline", "aria-label": used ? t`Change ${one.title}` : t`Set up ${one.title}`, onclick: () => setUpSearch(one, now, again) }, used ? t("Change") : t("Set up")));
+}
+
+function setUpSearch(one, now, again) {
+  dialog(one.title, (close) => {
+    const brave = one.kind === "brave", used = now.kind === one.kind;
+    const value = brave ? h("input", { type: "password", autocomplete: "new-password", required: !used, autofocus: true, placeholder: used ? t("Saved. Leave empty to keep it.") : "" })
+      : h("input", { type: "url", required: true, autofocus: true, value: used ? now.url : "", placeholder: "http://192.168.1.10:8080", spellcheck: false });
+    return h("form", { className: "fields", onsubmit: attempt(async (event) => {
+      event.preventDefault();
+      await api("PUT", "search", { kind: one.kind, [brave ? "api_key" : "url"]: value.value });
+      close();
+      again();
+      toast(t`Flow searches with ${one.title} now`, "search");
+    }) },
+      brave ? field(t("Key"), value, t`You get one at ${h("a", { href: "https://api-dashboard.search.brave.com", target: "_blank", rel: "noreferrer" }, "api-dashboard.search.brave.com")}.`, "wide")
+        : field(t("Address"), value, t`In its settings.yml, ${h("code", {}, "search.formats")} has to contain ${h("code", {}, "json")}. For one on this computer, take the computer's IP address, not localhost.`, "wide"),
+      h("p", { className: "hint wide" }, t("Flow makes one search to see whether it works.")),
+      h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, t("Cancel")), h("button", { className: "primary" }, t("Save"))));
+  });
+}
 
 function item(one, again) {
   const host = new URL(one.url).host;

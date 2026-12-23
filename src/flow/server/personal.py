@@ -51,6 +51,7 @@ class Personal:
             Route("/api/manager", self.delete_manager, methods=delete),
             Route("/api/browser/settings", self.get_settings),
             Route("/api/browser/settings", self.put_settings, methods=put),
+            Route("/api/browser/passes", self.forget_passes, methods=delete),
             Route("/api/browser/sites", self.list_sites),
             Route("/api/browser/sites/{site}", self.forget_site, methods=delete),
             Route("/api/import", self.import_bundle, methods=post),
@@ -141,6 +142,10 @@ class Personal:
         body = await body_of(request)
         body.pop("bookmarks", None)
         return JSONResponse(await self.server.sandbox.change_settings(body))
+
+    async def forget_passes(self, _: Request) -> Response:
+        await self.server.sandbox.forget_passes()
+        return Response(status_code=204)
 
     async def list_sites(self, _: Request) -> JSONResponse:
         fresh = self.server.settings.fresh
