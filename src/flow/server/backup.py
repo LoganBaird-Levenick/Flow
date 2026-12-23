@@ -96,7 +96,10 @@ class Backup:
     async def _restore_settings(self, data: dict[str, Any]) -> dict[str, int]:
         settings = self.server.settings
         saved = [m for m in data.get("models", []) if m.get("id") != "environment"]
-        kept = [m for m in settings.export()["models"] if m["id"] not in {s["id"] for s in saved}]
+        there = settings.export().get("models")
+        if there is None:  # they are the first person's
+            saved = []
+        kept = [m for m in there or [] if m["id"] not in {s["id"] for s in saved}]
         settings.take({**data, "models": kept + saved})
         settings.save()
         self.server.telegram.start()

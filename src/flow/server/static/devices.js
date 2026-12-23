@@ -1,6 +1,6 @@
 // Settings → Devices: Flow as an app on this device, alerts on it, and who else may open Flow.
 import { actions, dialog, field, sure, toggle } from "./controls.js";
-import { api, attempt, button, copy, h, icon, recall, remember, toast } from "./dom.js";
+import { api, attempt, button, copy, h, icon, recall, remember, toast, who } from "./dom.js";
 import { ago } from "./tasks.js";
 
 const LOCAL = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
@@ -17,7 +17,11 @@ addEventListener("appinstalled", () => { install = null; toast("Flow is an app o
 
 export function initDevices() {
   navigator.serviceWorker?.register("/sw.js").catch(() => { /* only over https, or on this computer */ });
-  navigator.serviceWorker?.addEventListener("message", ({ data }) => { if (data.go) location.hash = data.go; });
+  navigator.serviceWorker?.addEventListener("message", ({ data }) => {
+    if (!data.go) return;
+    const address = new URL(data.go, location.href), place = address.searchParams.get("in");
+    if (place && place !== who.id) location.assign(address); else location.hash = address.hash || "#/";
+  });
 }
 
 function appItem() {
@@ -109,8 +113,8 @@ export const showDevices = attempt(async (render) => {
       h("p", {}, "Each device has a key of its own. Sign one out if you lose it or do not use it any more."),
       h("div", { className: "panel" }, devices.map((device) => deviceItem(device, again)),
         devices.length ? null : h("div", { className: "item" }, icon("key-round"), h("span", {}, "Nobody has signed in yet."))),
-      h("div", {}, button("qr-code", "Add a device", { className: "outline", onclick: () => (reachable ? invite(again) : dialog("Reach this computer first", () => steps(address, again))) }))),
-    h("section", { className: "block" }, h("h2", {}, "How others reach this computer"), steps(address, again)));
+      h("div", {}, button("qr-code", "Add a device", { className: "outline", onclick: () => (reachable || !who.first ? invite(again) : dialog("Reach this computer first", () => steps(address, again))) }))),
+    who.first ? h("section", { className: "block" }, h("h2", {}, "How others reach this computer"), steps(address, again)) : null);
 });
 
 function deviceItem(device, again) {
@@ -141,14 +145,21 @@ function rename(device, again) {
 
 const invite = attempt(async (again) => {
   const known = new Set((await api("GET", "devices")).devices.map(({ id }) => id));
-  const { code, link, image } = await api("POST", "devices/invitation", LOCAL ? {} : { address: location.origin });
-  dialog("Add a device", (close, box) => {
+  const made = await api("POST", "devices/invitation", LOCAL ? {} : { address: location.origin });
+  showCode("Add a device", made, async () => {
+    const added = (await api("GET", "devices")).devices.find(({ id }) => !known.has(id));
+    return added ? `${added.name} is signed in` : "";
+  }, again);
+});
+
+/** A code that lets in one device. `arrived` is asked whether that has happened, and says it in words. */
+export function showCode(title, { code, link, image }, arrived, again, note = null) {
+  dialog(title, (close, box) => {
     const watch = setInterval(async () => {
-      const { devices } = await api("GET", "devices").catch(() => ({ devices: [] }));
-      const added = devices.find(({ id }) => !known.has(id));
-      if (!added) return;
+      const words = await arrived().catch(() => "");
+      if (!words || !box.open) return;
       close();
-      toast(`${added.name} is signed in`);
+      toast(words);
       again();
     }, 2000);
     box.addEventListener("close", () => clearInterval(watch));
@@ -156,11 +167,12 @@ const invite = attempt(async (again) => {
       h("p", {}, "Scan this with the camera of the phone, and open the link in its browser."),
       h("img", { className: "qr", src: image, alt: `A code with the address ${link}` }),
       h("p", {}, "Or open ", h("b", {}, new URL(link).origin), " there and enter ", h("b", { className: "code" }, code), "."),
+      note,
       h("p", { className: "hint" }, "It is good for ten minutes and one device."),
       h("footer", {}, button("copy", "Copy the link", { className: "outline", onclick: () => copy(link) })),
     ];
   }, { className: "narrow" });
-});
+}
 
 function steps(address, again) {
   const input = h("input", { type: "url", value: address, placeholder: "https://my-pc.tail1234.ts.net", spellcheck: false });

@@ -112,7 +112,7 @@ class Daily:
         self.server.settings.save()
         if text := self.as_text(since):
             day = datetime.fromtimestamp(now, ZoneInfo(daily["zone"])).date()
-            self.server.alerts.send("What your routines found", text, None, path=f"/#/today/{day}")
+            self.server.alerts.send("What your routines found", text, None, page=f"today/{day}")
 
     def as_text(self, since: float) -> str:
         """What is new since then, short enough for a phone."""

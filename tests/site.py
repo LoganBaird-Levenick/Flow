@@ -129,6 +129,10 @@ class Site(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = urlsplit(self.path)
+        if self.server.drop and path.path != "/favicon.ico":  # type: ignore[attr-defined]
+            self.server.drop -= 1  # type: ignore[attr-defined]
+            self.close_connection = True
+            return
         signed_in = "session=" in (self.headers.get("Cookie") or "")
         if path.path == "/home":
             self.reply(
@@ -193,6 +197,7 @@ def serve(port: int = 0) -> ThreadingHTTPServer:
     handler = type("Handler", (Site,), {"log": [], "keys": set()})
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.log = handler.log  # type: ignore[attr-defined]
+    server.drop = 0  # type: ignore[attr-defined]  # so many requests get no answer
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

@@ -45,6 +45,7 @@ log = logging.getLogger("flow.desktop")
 # and the firewall has rules, for this many.
 CDP_PORT = 9222
 MAX_BROWSERS = 16
+MAX_PEOPLE = 8  # the main browsers of those after the first have the numbers from 16 on
 MAIN = "main"
 MEMORY_PER_BROWSER = 600 * 2**20  # with its REPL, on ordinary pages
 MEMORY_RESERVED = 1024 * 2**20
@@ -78,6 +79,21 @@ def as_visitor(identity: Identity) -> Identity:
         return identity
     own, other = (grp.getgrnam(name).gr_gid for name in ("workspace", "visitors"))
     return replace(identity, groups=tuple(other if g == own else g for g in identity.groups))
+
+
+def member_groups(person: int) -> tuple[int, int, int]:
+    """Of somebody who came after the first person: for their folder, for the files in it, and
+    for the files of their tasks without logins. They have no names."""
+    base = 2000 + 10 * person
+    return base, base + 1, base + 2
+
+
+def member(identity: Identity, person: int, visitor: bool = False) -> Identity:
+    """The same user, but for the files of another person."""
+    if identity.uid is None or not person:
+        return identity
+    own, files, visitors = member_groups(person)
+    return replace(identity, groups=(identity.gid or 0, own, visitors if visitor else files))
 
 
 @dataclass(frozen=True)
@@ -225,7 +241,7 @@ class Browser:
     def __init__(
         self, config: DesktopConfig, number: int, sandboxed: bool,
         settings: dict[str, Any] | None = None, sites: Sequence[str] = (),
-        use_sites: Sequence[str] = (), logins: bool = True,
+        use_sites: Sequence[str] = (), logins: bool = True, person: int = 0,
     ) -> None:  # fmt: skip
         self.config = config
         self.number = number
@@ -233,9 +249,9 @@ class Browser:
         self.settings = settings or dict(DEFAULTS)
         self.sites = tuple(sites)  # the only ones it may open. Empty: all
         self.use_sites = tuple(use_sites)  # the only ones it may send something from. Empty: all
-        self.main = number == 0
+        self.main = number == main_number(person)
         self.id = MAIN if self.main else secrets.token_hex(6)
-        suffix = "" if self.main else str(number)
+        suffix = str(number or "")
         self.identity = identity_of(f"browser{suffix}")
         # The firewall keeps users called "offline" away from the network, so that code in the
         # REPL cannot reach what the browser may not open or send.
@@ -245,6 +261,9 @@ class Browser:
         if not logins and config.visitors_dir is not None:
             self.workspace = config.visitors_dir
             self.identity, self.agent = as_visitor(self.identity), as_visitor(self.agent)
+        visitor = self.workspace != config.workspace
+        self.identity = member(self.identity, person, visitor)
+        self.agent = member(self.agent, person, visitor)
         self.folder = config.browsers_dir / (MAIN if self.main else str(number))
         self.profile = config.profile_dir if self.main else self.folder / "profile"
         self.port = CDP_PORT + number
@@ -369,7 +388,7 @@ class Browser:
             await service.stop(5 if self.main else 1)  # Chrome needs time to save a profile
         self.services.clear()
         if not self.main:
-            await asyncio.to_thread(self._erase)
+            await asyncio.to_thread(self.erase)
 
     def _prepare_folders(self) -> None:
         """Runs as root in folders that only root can change, so there are no links to follow."""
@@ -396,7 +415,7 @@ class Browser:
             os.chown(vnc, self.identity.uid, self.config.control_dir.stat().st_gid)
             vnc.chmod(0o2770)
 
-    def _erase(self) -> None:
+    def erase(self) -> None:
         """Leave nothing behind for the next browser with this number, and its users."""
         users = {i.uid for i in (self.identity, self.agent) if i.uid is not None}
         if users:
@@ -743,22 +762,31 @@ def browsers_that_fit() -> int:
     return max(1, min(MAX_BROWSERS, (limit - MEMORY_RESERVED) // MEMORY_PER_BROWSER))
 
 
-class Browsers:
-    """All browsers of the sandbox."""
+def main_number(person: int) -> int:
+    return MAX_BROWSERS - 1 + person if person else 0
 
-    def __init__(self, config: DesktopConfig) -> None:
+
+class Browsers:
+    """All browsers of one person. `numbers` are those in use, by anybody."""
+
+    def __init__(
+        self, config: DesktopConfig, person: int = 0, numbers: set[int] | None = None
+    ) -> None:
         self.config = config
+        self.person = person
+        self.main_number = main_number(person)
+        self.numbers: set[int] = set() if numbers is None else numbers
         self.sandboxed = False
         self.maximum = min(config.max_browsers or browsers_that_fit(), MAX_BROWSERS)
         self.browsers: dict[str, Browser] = {}
         self.settings = dict(DEFAULTS)
         self.built = built(config.chrome)
-        self._numbers: set[int] = set()
         self._changing = asyncio.Lock()
 
     async def start(self) -> None:
         config = self.config
-        self.sandboxed = await self._choose_sandbox()
+        if not self.person:
+            self.sandboxed = await self._choose_sandbox()
         if config.policy_dir is not None:
             config.policy_dir.mkdir(parents=True, exist_ok=True)
         # What is left of the other browsers when the container was stopped.
@@ -769,9 +797,9 @@ class Browsers:
                     shutil.rmtree(path) if path.is_dir() else path.unlink()
         with contextlib.suppress(OSError):
             self.settings |= browser_settings.read_json(self._settings_file.read_text())
-        main = Browser(config, 0, self.sandboxed, self.settings)
+        main = Browser(config, self.main_number, self.sandboxed, self.settings, person=self.person)
         self.browsers[MAIN] = main
-        self._numbers.add(0)
+        self.numbers.add(self.main_number)
         try:
             await main.start()
         except BrowserError as error:
@@ -779,6 +807,15 @@ class Browsers:
 
     async def stop(self) -> None:
         await asyncio.gather(*(browser.stop() for browser in self.browsers.values()))
+
+    async def erase(self) -> None:
+        """Somebody leaves for good."""
+        browsers = list(self.browsers.values())
+        self.browsers.clear()
+        await asyncio.gather(*(browser.stop() for browser in browsers))
+        for browser in browsers:
+            await asyncio.to_thread(browser.erase)
+            self.numbers.discard(browser.number)
 
     def get(self, id: str) -> Browser:
         if id not in self.browsers:
@@ -833,14 +870,15 @@ class Browsers:
         use_sites: Sequence[str] = (),
     ) -> Browser:  # fmt: skip
         sites = self._allowed(sites)
-        free = [n for n in range(1, self.maximum) if n not in self._numbers]
-        if not free:
+        free = [n for n in range(1, MAX_BROWSERS) if n not in self.numbers]
+        if not free or len(self.numbers) >= self.maximum:
             raise BrowserError(f"No more than {self.maximum} browsers fit into the sandbox.")
         number = free[0]
-        self._numbers.add(number)
+        self.numbers.add(number)
         browser = Browser(
-            self.config, number, self.sandboxed, self.settings, sites, use_sites, logins
-        )
+            self.config, number, self.sandboxed, self.settings, sites, use_sites, logins,
+            self.person,
+        )  # fmt: skip
         try:
             await browser.start()
             if logins:
@@ -850,7 +888,7 @@ class Browsers:
                     log.warning("could not copy the logins: %s", error)
         except BaseException:
             await browser.stop()
-            self._numbers.discard(number)
+            self.numbers.discard(number)
             raise
         self.browsers[browser.id] = browser
         return browser
@@ -863,7 +901,7 @@ class Browsers:
         try:
             await browser.stop()
         finally:
-            self._numbers.discard(browser.number)
+            self.numbers.discard(browser.number)
 
     async def _choose_sandbox(self) -> bool:
         """Chrome's own sandbox needs user namespaces, which some hosts forbid."""

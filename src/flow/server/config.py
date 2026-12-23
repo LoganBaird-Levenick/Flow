@@ -244,8 +244,9 @@ class Settings:
 
     def token(self) -> str:
         """The secret that opens the UI. Made once, unless FLOW_TOKEN sets it."""
-        if token := os.environ.get("FLOW_TOKEN"):
-            return token
+        return os.environ.get("FLOW_TOKEN") or self._made_token()
+
+    def _made_token(self) -> str:
         path = self.data_dir / "token"
         if not path.exists():
             path.touch(mode=0o600)
@@ -255,6 +256,53 @@ class Settings:
     def token_for(self, purpose: str) -> str:
         """A token that is good for one thing only, for programs that need no more."""
         return hmac.new(self.token().encode(), purpose.encode(), "sha256").hexdigest()[:40]
+
+
+class MemberSettings(Settings):
+    """Of somebody after the first person. What is about the computer is as the first one set it."""
+
+    SHARED = ("models", "roles", "checks", "limits", "address")
+
+    def __init__(self, first: Settings, folder: Path) -> None:
+        self.first = first
+        super().__init__(
+            folder, first.control_dir, first.host, first.port, first.max_steps,
+            public_port=first.public_port,
+        )  # fmt: skip
+
+    @classmethod
+    def open(cls, first: Settings, folder: Path) -> MemberSettings:
+        settings = cls(first, folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        if settings.file.exists():
+            settings.take(settings.cipher.unseal(json.loads(settings.file.read_text())))
+        return settings
+
+    @property  # type: ignore[override]
+    def active(self) -> str:
+        """Their own choice among the models, if they have made one."""
+        known = {model.id for model in self.models}
+        return self._active if self._active in known else self.first.active
+
+    @active.setter
+    def active(self, id: str) -> None:
+        self._active = id
+
+    def export(self) -> dict[str, Any]:
+        own = {name: getattr(self, name) for name in KEPT if name not in self.SHARED}
+        return {**own, "active": self._active}
+
+    def token(self) -> str:
+        """FLOW_TOKEN is the first person's."""
+        return self._made_token()
+
+
+def _shared(name: str) -> property:
+    return property(lambda self: getattr(self.first, name), lambda self, value: None)
+
+
+for _name in MemberSettings.SHARED:
+    setattr(MemberSettings, _name, _shared(_name))
 
 
 def _number(value: Any) -> float | None:

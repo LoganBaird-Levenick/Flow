@@ -45,14 +45,27 @@ class Lease:
 
 
 class Fleet:
-    def __init__(self, sandbox: Sandbox) -> None:
+    def __init__(self, sandbox: Sandbox, family: list[Fleet] | None = None) -> None:
         self.sandbox = sandbox
+        self.family = [] if family is None else family  # of everybody who shares the sandbox
+        self.family.append(self)
         self.leases: dict[str, Lease] = {MAIN: Lease(MAIN)}
         self.maximum = 1
         self._opening = 0
         self._closing = 0
         self._changed = asyncio.Event()
         self._photos: dict[str, tuple[float, bytes]] = {}
+
+    @property
+    def taken(self) -> int:
+        """How many browsers there are, whoever has them."""
+        return sum(len(one.leases) + one._opening + one._closing for one in self.family)
+
+    def part(self) -> None:
+        """This person has left."""
+        self.family.remove(self)
+        for one in self.family:
+            one.wake()
 
     # -- borrowing ------------------------------------------------------------------------
 
@@ -76,20 +89,24 @@ class Fleet:
         task = user.lead or user
         status = user.status
         await self._refresh()
-        if self.maximum < 2 and limited(task):
+        if self.maximum <= len(self.family) and limited(task):
             raise SandboxError(
                 "This needs a second browser, and the sandbox has room for one. See "
                 "FLOW_SANDBOX_MEMORY in .env.example."
             )
         while (lease := self._pick(task, user)) is None:
-            if len(self.leases) + self._opening + self._closing < self.maximum:
+            if self.taken < self.maximum:
                 lease = await self._open(task, user)
                 break
-            spare = [x for x in self.leases.values() if x.idle and x.browser != MAIN]
+            spare = [
+                (one, x) for one in self.family for x in one.leases.values()
+                if x.idle and x.browser != MAIN
+            ]  # fmt: skip
             if spare:
-                await self.close(min(spare, key=lambda x: x.since))
+                fleet, oldest = min(spare, key=lambda x: x[1].since)
+                await fleet.close(oldest)
                 continue
-            if not wait and not self._closing:
+            if not wait and not any(one._closing for one in self.family):
                 raise SandboxError("All browsers are in use. Stop a task first.")
             user.set_status("queued")
             self._changed.clear()
@@ -152,7 +169,8 @@ class Fleet:
 
     def wake(self) -> None:
         """Have those who wait for a browser look again."""
-        self._changed.set()
+        for one in self.family:
+            one._changed.set()
 
     # -- closing --------------------------------------------------------------------------
 

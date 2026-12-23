@@ -91,10 +91,31 @@ async def test_a_wrong_password_is_tried_once_and_removed(browser, site):
 
 async def test_sign_in_with_several_steps(browser, site):
     url = f"http://127.0.0.1:{site.server_port}/steps"
-    assert (await login(browser.chrome, url))["status"] == "needs_code"
+    result = await login(browser.chrome, url)
+    assert result["status"] == "needs_code", result
     result = await login(browser.chrome, url, code=CODE)
     assert result["status"] == "signed_in", result
     assert site.log == ["steps right"]
+
+
+async def test_a_connection_that_breaks_and_a_page_that_moves_on(browser, site, monkeypatch):
+    """This happens now and then on a slow line or computer. Once is no reason to give up."""
+    site.drop = 1
+    call, lost = DevTools.call, []
+
+    async def sometimes(self, function, action, *arguments, **options):
+        if action in ("user", "password") and action not in lost:
+            lost.append(action)
+            raise ValueError("Cannot find context with specified id")
+        return await call(self, function, action, *arguments, **options)
+
+    monkeypatch.setattr(DevTools, "call", sometimes)
+    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/steps", code=CODE)
+    assert result["status"] == "signed_in", result
+    assert site.log == ["steps right"] and lost == ["user", "password"] and site.drop == 0
+    site.drop = 9
+    result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/steps")
+    assert result["status"] == "failed" and "did not open" in result["detail"], result
 
 
 async def test_the_password_stays_away_from_other_sites(browser, site):

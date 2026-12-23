@@ -404,3 +404,11 @@ dialog.viewer { width: min(980px, calc(100vw - 24px)); } .viewed { min-height: 1
 .hearing { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px 0 12px; border-radius: 17px; background: var(--wash); color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; } .hearing[hidden] { display: none; }
 .hearing > i { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 calc(var(--level, 0) * 7px) color-mix(in srgb, var(--bad) 28%, transparent); } .hearing .bare { width: 26px; height: 26px; } .hearing:not(:has(i)) { padding-right: 12px; }
 .setup { display: grid; gap: 14px; } .setup .meter-bar { margin-bottom: 8px; }
+
+/* Several people */
+.face { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: light-dark(hsl(var(--hue) 45% 88%), hsl(var(--hue) 35% 24%)); color: light-dark(hsl(var(--hue) 60% 24%), hsl(var(--hue) 60% 84%)); font-size: 12px; font-weight: 640; } .face .icon { width: 14px; height: 14px; color: inherit !important; }
+.item > .face { width: 32px; height: 32px; font-size: 14px; }
+.side-me[hidden] { display: none; } .side-me { padding-top: 8px; } .side-me > * { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 0 10px 0 7px; border: 0; border-radius: 9px; background: none; color: var(--ink); font-weight: 560; text-align: left; text-decoration: none; }
+.side-me > *:hover { background: var(--wash); } .side-me span:not(.face) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .side-me .icon.small { color: var(--faint); }
+.side-me + .side-end { padding-top: 0; }
+[data-sidebar=narrow] .side-me { margin-top: auto; } [data-sidebar=narrow] .side-me > * { justify-content: center; padding: 0; } [data-sidebar=narrow] .side-me :is(span:not(.face), .icon.small) { display: none; } [data-sidebar=narrow] .side-me:not([hidden]) + .side-end { margin-top: 0; }

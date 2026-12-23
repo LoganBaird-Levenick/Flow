@@ -21,6 +21,7 @@ folder root    flow      0711 /run/flow/control   # passing through is all that 
 folder root    flow      0711 /run/flow/control/vnc
 folder root    root      0755 /run/flow/policies
 folder root    root      1777 /tmp/.X11-unix
+folder root    root      0711 /people             # one folder each, see people.py
 
 # -- firewall ------------------------------------------------------------------------------
 
@@ -32,17 +33,18 @@ if [[ -n ${FLOW_ALLOWED_DOMAINS:-} ]]; then repl_network=off; fi
 
 # Browser n belongs to the users browser<n> and agent<n>, or browser and agent for the first
 # one. It listens on port 9222 + n. See desktop.py. The REPL of a task that may open certain
-# sites only runs as offline<n> instead, and never gets to the network.
-agents="1002, 1301-1315"
-offline="1401-1415, 1500" # 1500: the viewer, which reads files and prints pages
+# sites only runs as offline<n> instead, and never gets to the network. From 16 on, these are the
+# main browsers of other people.
+agents="1002, 1301-1322"
+offline="1401-1422, 1500" # 1500: the viewer, which reads files and prints pages
 own_browser_only() {
   local n user
-  for n in {0..15}; do
+  for n in {0..22}; do
     user=$((n == 0 ? 1002 : 1300 + n))
     [[ $n == 0 ]] || user+=", $((1400 + n))"
     echo "oifname lo tcp dport $((9222 + n)) meta skuid { root, $user } accept"
   done
-  echo "oifname lo tcp dport 9222-9237 reject with tcp reset"
+  echo "oifname lo tcp dport 9222-9244 reject with tcp reset"
 }
 
 family() { if [[ $1 == *:* ]]; then echo ip6; else echo ip; fi; }

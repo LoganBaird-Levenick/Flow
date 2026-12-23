@@ -17,8 +17,9 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.routing import Match, Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import __version__
@@ -34,7 +35,7 @@ from .config import Settings
 from .costs import Costs, Metered
 from .daily import Daily
 from .details import Details
-from .devices import Devices
+from .devices import FIRST, Devices
 from .everyday import Everyday
 from .examples import Examples
 from .fleet import MAIN, Fleet
@@ -44,6 +45,7 @@ from .managers import Manager
 from .mcp import Mcp
 from .models import ChatModel, Message, ModelConfig, ModelError, for_short_answers
 from .notes import SiteNotes
+from .people import People
 from .personal import Personal, body_of
 from .problems import Problem
 from .push import Push
@@ -73,24 +75,32 @@ class Server:
         settings: Settings,
         sandbox: Sandbox,
         connect: Callable[[ModelConfig], Awaitable[ChatModel]] = models.connect,
+        first: Server | None = None,
+        person: str = FIRST,
     ) -> None:
+        """`first` is the server of the person who has set up Flow, if this one is for another."""
+        self.person = person
         self.settings = settings
         self.sandbox = sandbox
         self.connect = connect
         self.store = SessionStore(settings.data_dir / "sessions")
-        self.fleet = Fleet(sandbox)
+        self.fleet = Fleet(sandbox, first.fleet.family if first else None)
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
         self.details = Details(settings.data_dir)
         self.services = Services(settings.data_dir)
-        self.costs = Costs(settings)
+        self.costs = first.costs if first else Costs(settings)
         self.safety = Safety(settings)
         self.mailbox = Mailbox(settings)
         self.manager = Manager(settings)
-        self.devices = Devices(settings)
-        self.push = Push(settings, self.devices)
+        self.devices = first.devices if first else Devices(settings)
+        self.push = Push(
+            first.settings if first else settings, self.devices,
+            wants=lambda device: self.people.may(device.person, person),
+        )  # fmt: skip
         self.alerts = Alerts(settings, self.push)
-        self.voice = Voice(settings)
+        self.alerts.mark = lambda: self.people.mark(person)
+        self.voice = first.voice if first else Voice(settings)
         self.telegram = self.alerts.telegram = Telegram(self)
         self.store.listener = self.alerts.watch
         self.scripts = Scripts(self)
@@ -108,6 +118,12 @@ class Server:
         self.everyday = Everyday(self)
         self.site_notes = SiteNotes(self)
         self.installation = Installation(self)
+        self.keys = {  # by the only path that they open
+            "": settings.token(),
+            IMPORT_PATH: settings.token_for("import"),
+            "/mcp": settings.token_for("mcp"),
+        }
+        self.people = first.people if first else People(self)
 
     # -- running the agent ----------------------------------------------------------------
 
@@ -204,12 +220,17 @@ class Server:
 
     # -- status and settings --------------------------------------------------------------
 
-    async def status(self, _: Request) -> JSONResponse:
+    async def status(self, request: Request) -> JSONResponse:
         main = self.fleet.leases[MAIN].user
+        sandbox = await self.sandbox.health()
+        if sandbox:  # the browsers of the others are always open
+            others = len(self.people.known) - 1
+            sandbox["max_browsers"] = max(1, sandbox["max_browsers"] - others)
         return JSONResponse(
             {
                 "version": __version__,
-                "sandbox": await self.sandbox.health(),
+                "sandbox": sandbox,
+                **self.people.summary(request),
                 "main_browser": {"session": main.summary() if main else None},
                 "live_view": (STATIC / "vendor" / "novnc" / "core" / "rfb.js").exists(),
                 **self.settings.public(),
@@ -230,6 +251,8 @@ class Server:
     async def put_roles(self, request: Request) -> JSONResponse:
         """Which model does what, what they may cost, and whether answers are checked."""
         body = await body_of(request)
+        if self.person != FIRST and (body.get("roles") or body.get("limits")):
+            raise Problem(HOUSE_RULE)
         self.settings.set_roles(body.get("roles") or {})
         self.costs.set_limits(body.get("limits") or {})
         for name in ("final_check", "offers", "film"):
@@ -543,28 +566,14 @@ class Server:
 
         @contextlib.asynccontextmanager
         async def lifespan(_: Starlette) -> AsyncIterator[None]:
-            clocks = [
-                asyncio.create_task(self.fleet.tidy_forever()),
-                asyncio.create_task(self.routines.keep_time()),
-                asyncio.create_task(self.rows.resume()),
-                asyncio.create_task(self.installation.tidy_forever()),
-            ]
-            self.telegram.start()
-            yield
-            for clock in clocks:
-                clock.cancel()
-            await self.telegram.close()
-            await self.voice.close()
-            self.rows.closing = True
-            await self.checks.stop()
-            await self.bench.stop()
-            await self.site_notes.stop()
-            await self.installation.downloads.stop()
-            await self.services.close()
-            for running in list(self.store.sessions.values()):
-                await self.stop_session(running)
-            await self.sandbox.close()
+            async with self.at_work():
+                await self.people.start()
+                yield
+                await self.people.stop()
+                await self.voice.close()
 
+        first = self.person == FIRST
+        guard = Middleware(Guard, people=self.people, devices=self.devices)
         return Starlette(
             routes=[
                 Route("/", self.index),
@@ -606,6 +615,7 @@ class Server:
                 WebSocketRoute("/api/browsers/{id}/vnc", self.vnc),
                 *self.push.routes(),
                 *self.devices.routes(),
+                *self.people.routes(),
                 *self.personal.routes(),
                 *self.automation.routes(),
                 *self.rows.routes(),
@@ -619,18 +629,68 @@ class Server:
                 Route("/mcp", self.mcp.handle, methods=["GET", "POST", "DELETE"]),
                 Mount("/static", StaticFiles(directory=STATIC)),
             ],
-            middleware=[
-                Middleware(Guard, token=self.settings.token(), devices=self.devices, narrow={
-                    IMPORT_PATH: self.settings.token_for("import"),
-                    "/mcp": self.settings.token_for("mcp"),
-                })
-            ],
+            # The first person's app takes the requests of everybody, and passes them on.
+            middleware=[guard] if first else [Middleware(HouseRules)],
             exception_handlers={
                 HTTPException: failed, ModelError: failed, SandboxError: failed,
                 Problem: refused,
             },
-            lifespan=lifespan,
+            lifespan=lifespan if first else None,
         )  # fmt: skip
+
+    @contextlib.asynccontextmanager
+    async def at_work(self) -> AsyncIterator[None]:
+        """What goes on for this person without being asked."""
+        clocks = [
+            asyncio.create_task(self.fleet.tidy_forever()),
+            asyncio.create_task(self.routines.keep_time()),
+            asyncio.create_task(self.rows.resume()),
+            asyncio.create_task(self.installation.tidy_forever()),
+        ]
+        self.telegram.start()
+        try:
+            yield
+        finally:
+            for clock in clocks:
+                clock.cancel()
+            await self.telegram.close()
+            self.rows.closing = True
+            await self.checks.stop()
+            await self.bench.stop()
+            await self.site_notes.stop()
+            await self.installation.downloads.stop()
+            await self.services.close()
+            for running in list(self.store.sessions.values()):
+                await self.stop_session(running)
+            await self.sandbox.close()
+
+
+# What is about the computer. Only the first person changes it, in their own place.
+HOUSE = {
+    "/api/models": "POST", "/api/models/available": "POST", "/api/models/discover": "GET",
+    "/api/models/{id}": "DELETE", "/api/models/{id}/test": "POST",
+    "/api/models/download": "GET POST DELETE", "/api/check": "POST DELETE",
+    "/api/bench": "POST DELETE", "/api/voice": "PUT", "/api/voice/download": "POST DELETE",
+    "/api/voice/models/{id}": "DELETE", "/api/devices/address": "PUT",
+}  # fmt: skip
+HOUSE_RULE = "The person who has set up Flow changes this, for everybody."
+
+
+class HouseRules:
+    """Keeps the others from changing what everybody shares."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.closed = [
+            Route(path, lambda _: None, methods=methods.split()) for path, methods in HOUSE.items()
+        ]
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        for route in self.closed:
+            if scope["type"] == "http" and route.matches(scope)[0] is Match.FULL:
+                await JSONResponse({"error": HOUSE_RULE}, 403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 def build() -> Starlette:

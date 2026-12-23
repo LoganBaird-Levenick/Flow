@@ -1,6 +1,6 @@
 // Speak instead of typing: a microphone next to a text box, and the settings for it.
 import { blank, dialog, field, select } from "./controls.js";
-import { api, attempt, button, bytes, h, icon, toast } from "./dom.js";
+import { api, attempt, button, bytes, h, icon, toast, who } from "./dom.js";
 
 const RATE = 16000; // what the server listens to
 const LONGEST_S = 300;
@@ -135,6 +135,7 @@ function progress({ download }) {
 
 function setUp(now) {
   if (now.problem) throw new Error(now.problem);
+  if (!who.first) throw new Error("Flow cannot listen yet. The person who has set it up can switch that on, under Settings → Models.");
   const model = now.models.find(({ id }) => id === now.suggested);
   const own = navigator.language.split("-")[0];
   const language = languagePicker(now.language || (LANGUAGES.includes(own) ? own : ""));

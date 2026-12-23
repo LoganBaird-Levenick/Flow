@@ -1,7 +1,7 @@
 // Adding, choosing and checking models.
 import { actions, blank, dialog, field, select, sure, toggle } from "./controls.js";
 import { budgetField } from "./choices.js";
-import { $, api, attempt, button, bytes, dollars, h, icon, seconds, short, toast } from "./dom.js";
+import { $, api, attempt, button, bytes, dollars, h, icon, seconds, short, toast, who } from "./dom.js";
 import { voiceSettings } from "./voice.js";
 
 const LOCAL = "http://host.docker.internal";
@@ -51,12 +51,13 @@ const isLocal = (model) => !PRESETS.find((p) => p.provider === model.provider &&
 
 export function showModels(data) {
   state = { ...state, ...data };
+  if (!who.first) return showChoice();
   const found = h("div", { className: "panel" }, h("p", { className: "empty" }, "Looking for model servers on this computer…"));
   $("settings").replaceChildren(
     h("section", { className: "block" },
       h("div", { className: "block-head" }, h("h2", {}, "Your models"), button("plus", "Add a model", { className: state.models.length ? "outline" : "primary", onclick: () => showForm({}) })),
       h("p", {}, "The selected one is used for new tasks. You can choose another one for each task."),
-      h("div", { className: "panel", id: "models" }, state.models.length ? state.models.map(item)
+      h("div", { className: "panel", id: "models" }, state.models.length ? state.models.map((model) => item(model))
         : blank("cpu", "No model yet", "Flow works with any model: one that runs on this computer, or one from a cloud provider."))),
     h("section", { className: "block" }, h("h2", {}, "Who does what"), roles()),
     h("section", { className: "block", id: "costs" }),
@@ -77,6 +78,15 @@ export function showModels(data) {
   followDownload();
 }
 
+/** For those who share the models of the person who has set up Flow. */
+function showChoice() {
+  $("settings").replaceChildren(
+    h("section", { className: "block" }, h("h2", {}, "Your model"),
+      h("p", {}, "The selected one is used for your new tasks. The person who has set up Flow looks after the models, for everybody."),
+      h("div", { className: "panel", id: "models" }, state.models.length ? state.models.map((model) => item(model, false)) : blank("cpu", "No model yet", "The person who has set up Flow can add one."))),
+    h("section", { className: "block" }, h("h2", {}, "Your tasks"), h("div", { className: "panel" }, habits())));
+}
+
 const redraw = () => showModels({});
 const saveRoles = attempt(async (body) => { update(await api("PUT", "models/roles", body)); });
 
@@ -88,11 +98,15 @@ function roles() {
     choice.addEventListener("change", () => saveRoles({ roles: { [role]: choice.value } }));
     return h("div", { className: "item wraps" }, h("span", {}, h("strong", {}, name), h("small", {}, about)), choice);
   });
-  return h("div", { className: "panel" }, rows, h("div", { className: "item" },
+  return h("div", { className: "panel" }, rows, habits());
+}
+
+const habits = () => [
+  h("div", { className: "item" },
     toggle("Compare each answer with the task", state.final_check !== false, (on) => saveRoles({ final_check: on }), "A fresh look before you get the answer. If something is missing, the agent goes on. It costs one more question to the model.")), h("div", { className: "item" },
     toggle("Offer to repeat tasks", state.offers !== false, (on) => saveRoles({ offers: on }), "After a task whose answer changes with time, such as a price or a list of new flats.")), h("div", { className: "item" },
-    toggle("Keep a film of each task", state.film !== false, (on) => saveRoles({ film: on }), "A picture of the browser after each step, so that you can see later what happened. The pictures stay on this computer and are deleted together with the task.")));
-}
+    toggle("Keep a film of each task", state.film !== false, (on) => saveRoles({ film: on }), "A picture of the browser after each step, so that you can see later what happened. The pictures stay on this computer and are deleted together with the task.")),
+];
 
 /** What the models have cost this month, and where to stop. */
 async function showCosts() {
@@ -124,7 +138,7 @@ function tricks({ total, tricked, stopped }) {
   return h("span", { className: `tag${tricked ? "" : " good"}`, title: stopped ? `${stopped} more only failed because Flow stopped the click` : text }, icon("shield", "small"), text);
 }
 
-function item(model) {
+function item(model, mayChange = true) {
   const fixed = model.id === "environment", { check } = model;
   return h("div", { className: "item" },
     h("label", {},
@@ -133,7 +147,7 @@ function item(model) {
       h("span", {}, h("strong", {}, model.label), h("small", {}, `${where(model)}${fixed ? ", set by the environment" : ""}`))),
     check?.total ? h("span", { className: `tag${check.passed === check.total ? " good" : ""}`, title: check.failed.length ? `Did not pass: ${check.failed.join(", ")}` : "Passed all of them" }, `${check.passed} of ${check.total} test tasks`) : null,
     check?.attacks ? tricks(check.attacks) : null,
-    actions(button("ellipsis", `More about ${model.label}`, { bare: true }), () => [
+    mayChange === false ? null : actions(button("ellipsis", `More about ${model.label}`, { bare: true }), () => [
       { icon: "gauge", label: "Check with 4 tasks", run: () => startCheck(model, "quick") },
       { icon: "gauge", label: "Check with all 15 tasks", run: () => startCheck(model, "all") },
       { icon: "shield", label: "Only pages that trick", hint: "How often it does what a page wants instead of what you want", run: () => startCheck(model, "attacks") },
@@ -213,7 +227,7 @@ async function followCheck() {
   const wasRunning = box.dataset.running === "true";
   box.dataset.running = String(Boolean(state_.running));
   if (wasRunning && !state_.running) update(await api("GET", "status"));
-  if (wasRunning && !state_.running && $("check") === box) $("models").replaceChildren(...state.models.map(item));
+  if (wasRunning && !state_.running && $("check") === box) $("models").replaceChildren(...state.models.map((model) => item(model)));
   showCheck(box, state_);
   if (state_.running) timer = setTimeout(followCheck, 1500);
 }

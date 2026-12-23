@@ -8,6 +8,7 @@ import { homeKnows, homeOpens, homeShows, initHome, takePage } from "./home.js";
 import { showLogins } from "./logins.js";
 import { initModels } from "./models.js";
 import { openPalette } from "./palette.js";
+import { peopleAre } from "./people.js";
 import { leaveRoutines, showRoutines } from "./routines.js";
 import { routinesAre } from "./schedule.js";
 import { showSettings } from "./settings.js";
@@ -183,7 +184,9 @@ function know(data) {
 const learn = attempt(async () => {
   const status = await api("GET", "status");
   liveViewIs(status.live_view);
-  know({ active: status.active, models: status.models, sandbox: status.sandbox, version: status.version });
+  peopleAre(status);
+  const { main_browser: _, ...rest } = status;
+  know(rest);
   if (!status.sandbox) toast(new Error("The sandbox is not running. See ./flow logs."));
 });
 

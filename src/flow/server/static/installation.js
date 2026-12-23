@@ -1,6 +1,6 @@
 // This installation: what it is made of, how it stays fresh, what it deletes, and backups.
 import { dialog, field, select } from "./controls.js";
-import { api, attempt, button, copy, h, icon, toast } from "./dom.js";
+import { api, attempt, button, copy, h, icon, toast, who } from "./dom.js";
 
 const OLD_DAYS = 45; // a browser gets security fixes every week or two
 const KEEP = { 0: "Never", 7: "After a week", 30: "After a month", 90: "After three months", 365: "After a year" };
@@ -26,7 +26,7 @@ export const showInstallation = attempt(async (render, { sandbox, version }) => 
       h("p", {}, "This gets the newest Flow and the newest Chromium. Your tasks, logins and files stay."),
       h("div", { className: "snippet" }, h("pre", {}, "./flow update"), button("copy", "Copy the command", { bare: true, onclick: () => copy("./flow update") }))),
     h("section", { className: "block" }, h("h2", {}, "Backup"),
-      h("p", {}, "One file with your settings, model keys, saved logins, routines, and the cookies and bookmarks of your browser. It is locked with a password. Tasks and files are not in it."),
+      h("p", {}, `One file with your settings, ${who.first ? "model keys, " : ""}saved logins, routines, and the cookies and bookmarks of your browser. It is locked with a password. Tasks and files are not in it, and neither is anything of the other people here.`),
       h("div", { className: "row" }, button("download", "Save a backup", { className: "outline", onclick: save }), button("rotate-ccw", "Restore one", { className: "outline", onclick: restore }))),
     h("section", { className: "block" }, h("h2", {}, "Clean-up"),
       h("div", { className: "panel pad" }, field("Delete finished tasks", select(choices.map((value) => [value, KEEP[value]]), keepDays, attempt(async (value) => {

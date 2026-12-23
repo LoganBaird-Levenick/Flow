@@ -5,16 +5,17 @@ import { $, api, attempt, button, copy, h, icon, toast } from "./dom.js";
 import { showInstallation } from "./installation.js";
 import { showModels } from "./models.js";
 import { showNotes } from "./notes.js";
+import { showPeople } from "./people.js";
 import { showSafety } from "./safety.js";
 import { showServices } from "./services.js";
 import { telegramItem } from "./telegram.js";
 
-const TABS = [["models", "Models", "cpu"], ["safety", "Safety", "shield"], ["sites", "Notes on sites", "notebook-pen"], ["alerts", "Alerts", "bell"], ["devices", "Devices", "smartphone"], ["services", "Services", "plug"], ["programs", "Other agents", "terminal"], ["system", "System", "server"]];
+const TABS = [["models", "Models", "cpu"], ["safety", "Safety", "shield"], ["sites", "Notes", "notebook-pen"], ["alerts", "Alerts", "bell"], ["devices", "Devices", "smartphone"], ["people", "People", "users"], ["services", "Services", "plug"], ["programs", "Agents", "terminal"], ["system", "System", "server"]];
 
 export function showSettings(tab, state) {
   tab = TABS.some(([name]) => name === tab) ? tab : "models";
   $("settings-tabs").replaceChildren(...TABS.map(([name, text, picture]) => h("a", { href: `#/settings/${name}`, "aria-current": name === tab ? "page" : null }, icon(picture), text)));
-  ({ models: () => showModels(state), safety: () => showSafety(render), sites: () => showNotes(render), alerts: showAlerts, devices: () => showDevices(render), services: () => showServices(render), programs: showPrograms, system: () => showInstallation(render, state) })[tab]();
+  ({ models: () => showModels(state), safety: () => showSafety(render), sites: () => showNotes(render), alerts: showAlerts, devices: () => showDevices(render), people: () => showPeople(render), services: () => showServices(render), programs: showPrograms, system: () => showInstallation(render, state) })[tab]();
 }
 
 const render = (...sections) => $("settings").replaceChildren(...sections.flat().filter(Boolean));

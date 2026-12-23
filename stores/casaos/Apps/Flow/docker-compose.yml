@@ -53,6 +53,9 @@ services:
       - type: bind
         source: /DATA/AppData/$AppID/without-logins
         target: /without-logins
+      - type: bind
+        source: /DATA/AppData/$AppID/people
+        target: /people
     networks: [internet]
     read_only: true
     tmpfs:

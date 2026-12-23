@@ -527,6 +527,9 @@ async def serve() -> None:
         KernelConfig(workspace=workspace, uid=agent.uid, gid=agent.gid, groups=agent.groups)
     )
     api = Api(pool, workspace, browsers, visitors)
+    from .people import People  # which needs Api
+
+    people = People(api, Path(root) if (root := setting("PEOPLE_DIR")) else None)
 
     path = control / "sandbox.sock"
     path.unlink(missing_ok=True)
@@ -536,7 +539,7 @@ async def serve() -> None:
         os.chown(path, 0, control.stat().st_gid)
     path.chmod(0o660)
 
-    server = uvicorn.Server(uvicorn.Config(api.app(), log_level="warning", lifespan="off"))
+    server = uvicorn.Server(uvicorn.Config(people, log_level="warning", lifespan="off"))
     server.capture_signals = contextlib.nullcontext  # type: ignore[method-assign]
     stopping = asyncio.Event()
     for number in (signal.SIGTERM, signal.SIGINT):
@@ -549,9 +552,11 @@ async def serve() -> None:
             "sandbox is ready: %s, up to %s browsers",
             await browsers.browsers[MAIN].version(), browsers.maximum,
         )  # fmt: skip
+        await people.start()
         await stopping.wait()
     finally:
         server.should_exit = True
+        await people.stop()
         await pool.close()
         await browsers.stop()
         await serving

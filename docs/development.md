@@ -11,6 +11,7 @@ src/flow/
     team.py        splits a task: helpers for its parts, and their reports
     fleet.py       which task works in which browser
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
+    people.py      several people: one server each, with own folders, that share models and limits
     history.py     all results of routines, for charts and files; daily.py: the page of the day
     watch.py       makes a routine from a part of a page that the user has clicked
     show.py        makes a routine from what the user has done once in the live window
@@ -52,12 +53,14 @@ src/flow/
       show.js        the list of steps beside the live window, while the user shows a task
       chart.js       values over time; script.js: the editor for scripts of routines
       answer.js      what can be done with an answer; film.js, viewer.js: watch a task, look into files
+      people.js      who shares this Flow, and going to another place of one's own
       rows.js        the table that Flow works through; notes.js: notes on sites; services.js: calendars
                      and other programs
       sw.js          shows alerts when Flow is not open
   sandbox/         runs next to Chrome, in the `sandbox` container
     daemon.py      control API on a Unix socket
     desktop.py     the browsers: starts, supervises and removes Xvnc, Openbox and Chrome
+    people.py      a place for each person after the first: own browsers, users and folders
     kernels.py     starts, interrupts and replaces REPL processes
     kernel.py      the REPL process itself
     lockdown.py    system call filter for the REPL

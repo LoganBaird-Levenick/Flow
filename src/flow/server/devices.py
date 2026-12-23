@@ -27,6 +27,7 @@ CODE_LENGTH = 8
 CODE_S = 600  # how long a code is good
 TRIES = 5  # wrong codes, before the right one is void too
 FIRST_VISIT_S = 900
+FIRST = "first"  # the person who has set up Flow, see people.py
 SEEN_S = 3600  # how exactly the disk knows when a device was here
 SYSTEMS = (
     ("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"),
@@ -57,6 +58,8 @@ class Device:
     added: float = field(default_factory=time.time)
     seen: float = field(default_factory=time.time)
     push: dict[str, str] = field(default_factory=dict)  # where its alerts go, see push.py
+    person: str = FIRST  # whose it is
+    at: str = ""  # where it is now, if that is a second place of this person
 
 
 @dataclass
@@ -64,13 +67,14 @@ class Invitation:
     code: str
     until: float
     tries: int = TRIES
+    person: str = FIRST
 
 
 class Devices:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.started = time.time()
-        self.invitation: Invitation | None = None
+        self.invitations: dict[str, Invitation] = {}  # by person
         self.known: dict[str, Device] = {}
         if self.file.exists():
             for entry in json.loads(self.file.read_text()):
@@ -101,10 +105,10 @@ class Devices:
                 self.save()
         return device
 
-    def add(self, name: str) -> str:
+    def add(self, name: str, person: str = FIRST) -> str:
         """Let a device in. Returns its key, which is not kept here."""
         key = secrets.token_urlsafe(32)
-        device = Device(secrets.token_hex(6), name, digest(key))
+        device = Device(secrets.token_hex(6), name, digest(key), person=person)
         self.known[device.key] = device
         self.save()
         log.info("a new device: %s", name)
@@ -114,24 +118,36 @@ class Devices:
         self.known = {key: device for key, device in self.known.items() if device.id != id}
         self.save()
 
-    def invite(self) -> Invitation:
+    def remove_all(self, person: str) -> None:
+        self.known = {key: one for key, one in self.known.items() if one.person != person}
+        self.invitations.pop(person, None)
+        for device in self.known.values():
+            device.at = "" if device.at == person else device.at
+        self.save()
+
+    def move(self, device: Device, place: str) -> None:
+        device.at = "" if place == device.person else place
+        self.save()
+
+    def invite(self, person: str = FIRST) -> Invitation:
         """A code that lets in one device. A new one makes the last one void."""
         code = "".join(secrets.choice(LETTERS) for _ in range(CODE_LENGTH))
-        self.invitation = Invitation(code, time.time() + CODE_S)
-        return self.invitation
+        self.invitations[person] = Invitation(code, time.time() + CODE_S, person=person)
+        return self.invitations[person]
 
-    def redeem(self, code: str) -> bool:
-        invitation = self.invitation
-        if invitation is None or time.time() > invitation.until:
-            return False
-        given = "".join(letter for letter in code.upper() if letter.isalnum())
-        if secrets.compare_digest(given.encode(), invitation.code.encode()):
-            self.invitation = None
-            return True
-        invitation.tries -= 1
-        if invitation.tries <= 0:
-            self.invitation = None
-        return False
+    def redeem(self, code: str) -> str:
+        """Returns whose device it is from now on, or an empty string if the code is wrong."""
+        now = time.time()
+        self.invitations = {p: i for p, i in self.invitations.items() if now <= i.until}
+        given = "".join(letter for letter in code.upper() if letter.isalnum()).encode()
+        for person, invitation in list(self.invitations.items()):
+            if secrets.compare_digest(given, invitation.code.encode()):
+                del self.invitations[person]
+                return person
+            invitation.tries -= 1
+            if invitation.tries <= 0:
+                del self.invitations[person]
+        return ""
 
     @property
     def first_visit(self) -> bool:
@@ -157,7 +173,8 @@ class Devices:
 
     async def list(self, request: Request) -> JSONResponse:
         mine = getattr(request.state, "device", None)
-        devices = sorted(self.known.values(), key=lambda device: device.seen, reverse=True)
+        own = [device for device in self.known.values() if device.person == request.state.home]
+        devices = sorted(own, key=lambda device: device.seen, reverse=True)
         return JSONResponse(
             {
                 "devices": [
@@ -178,6 +195,9 @@ class Devices:
         return Response(status_code=204)
 
     async def make_invitation(self, request: Request) -> JSONResponse:
+        return await self.invitation_for(request, request.state.home)
+
+    async def invitation_for(self, request: Request, person: str) -> JSONResponse:
         data = await request.json()
         if address := str(data.get("address") or "").strip():
             self.settings.set_address(address)
@@ -185,7 +205,7 @@ class Devices:
         base = self.settings.address or (
             here if request.url.hostname in ("localhost", "127.0.0.1") else address_of(request)
         )
-        invitation = self.invite()
+        invitation = self.invite(person)
         code = f"{invitation.code[:4]}-{invitation.code[4:]}"
         link = f"{base}/login?code={code}"
         image = segno.make(link, error="m")
@@ -201,7 +221,7 @@ class Devices:
     def _one(self, request: Request) -> Device:
         id = request.path_params["id"]
         device = next((device for device in self.known.values() if device.id == id), None)
-        if device is None:
+        if device is None or device.person != request.state.home:
             raise Problem("This device is not there any more.")
         return device
 

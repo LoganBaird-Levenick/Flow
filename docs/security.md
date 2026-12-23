@@ -77,7 +77,7 @@ start tasks, with your logins too if it says so, and see those that it started.
 A program can also show you a question of its task and bring back your answer. MCP leaves it to the
 program to really ask you, so Flow does not rely on it for what matters most: paying, opening a bank
 or the like, and filling in your details can only be allowed in Flow itself. Nor can a program allow
-anything for good. **Settings → Other agents** has a switch that keeps every click in Flow. What the
+anything for good. **Settings → Agents** has a switch that keeps every click in Flow. What the
 program has to send back with your answer is encrypted, belongs to that one call, and is good for an
 hour.
 
@@ -106,6 +106,15 @@ of that task. A task **With some logins** always gets a new browser, with the co
 the sites you picked and no others. Only cookies are copied, so the few sites that keep a login
 elsewhere will ask for it again.
 
+**What belongs to other people here.** Everybody in a household can have their own part of Flow: own
+logins, tasks, files, routines, alerts, and keys for other programs, in folders of their own. In the
+sandbox, each person's browser and Python run as Linux users that only belong to that person's groups,
+so a task that has been tricked cannot read what is there for others. A device belongs to the person
+whose code it was let in with, and everything it asks for is looked up in that person's part only. The
+first person adds and removes the others, pays for the models and sets their limits, but the interface
+does not show them what the others do. It is a separation between people who trust each other: whoever
+can use Docker on this computer can read all of it.
+
 **Your files from tasks without logins.** These work in a folder of their own, `without-logins`, and run
 as users that cannot look into the folder of the other tasks. What they saved can be read by tasks with
 logins but not changed by them.
@@ -123,7 +132,7 @@ deleted together with the task. Switch them off under **Settings → Models**.
 **Notes on sites.** A model writes them after a task, and what it has read there could try to get into
 them. So the agent only sees the notes of a site when it is on that site, they may not contain
 addresses of other sites, and it is told that they are hints, not orders. Everything that needs your
-yes still needs it. Read them, or switch them off, under **Settings → Notes on sites**.
+yes still needs it. Read them, or switch them off, under **Settings → Notes**.
 
 **Showing a task.** Flow only watches your browser between **Show it once** and **Done** or
 **Cancel**, and a red dot is there all that time. It does not look at what a page contains, only at

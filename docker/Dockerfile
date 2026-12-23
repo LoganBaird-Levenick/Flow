@@ -109,7 +109,7 @@ RUN groupadd --gid 10001 flow \
     && useradd --uid 1001 --groups workspace --no-create-home --home-dir /data/profile browser \
     && useradd --uid 1002 --groups workspace --no-create-home --home-dir /data/browsers/main/home agent \
     && useradd --uid 1500 --no-create-home --home-dir /nonexistent viewer \
-    && for n in $(seq 15); do \
+    && for n in $(seq 22); do \
         useradd --uid $((1200 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/profile" "browser$n" \
         && useradd --uid $((1300 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "agent$n" \
         && useradd --uid $((1400 + n)) --groups workspace --no-create-home --home-dir "/data/browsers/$n/home" "offline$n" \
@@ -118,11 +118,12 @@ RUN groupadd --gid 10001 flow \
     && install -d -o root -g workspace -m 0750 /private \
     && install -d -o root -g workspace -m 2775 /private/workspace \
     && install -d -o root -g visitors -m 2775 /without-logins \
+    && install -d -m 0711 /people \
     && ln -s /private/workspace /workspace
 ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies \
-    FLOW_VISITORS_DIR=/without-logins
+    FLOW_VISITORS_DIR=/without-logins FLOW_PEOPLE_DIR=/people
 WORKDIR /
-VOLUME /data/profile /data/browsers /without-logins
+VOLUME /data/profile /data/browsers /without-logins /people
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=1s CMD \
     ["python", "-Im", "flow.sandbox.health"]
 ENTRYPOINT ["tini", "--", "flow-sandbox"]

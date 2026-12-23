@@ -93,7 +93,7 @@ also under **Settings → System**, where you can have old tasks deleted after a
   done, and after a break Flow goes on with those that are left.
 - **Notes on sites.** When a task took many steps on a site, Flow writes down what would have saved
   some, such as the address of the search. The next task there gets these notes. You can read, change,
-  delete and exchange them under **Settings → Notes on sites**.
+  delete and exchange them under **Settings → Notes**.
 - **Examples of your own.** Save a task with gaps in `[brackets]`, under **Save as an example** in the
   menu of a task or **Add your own** on the start page. Flow asks for the gaps before the start. An
   example can be saved as a file for somebody else.
@@ -217,6 +217,17 @@ and switches on alerts, which arrive even when Flow is not open. A click that wa
 allowed or refused in the alert itself. Every device has a key of its own; sign it out there if you
 lose it.
 
+### Several people
+
+Under **Settings → People**, add everybody who is to use this Flow, up to eight. Each of them scans a
+code with their phone or opens a link, and then has their own browser, logins, tasks, files, routines
+and alerts. They do not see each other's. The models and what they may cost are for all together, and
+only you can change them.
+
+You can also add yourself a second time, for example to keep work and private accounts apart. Your name
+in the sidebar then takes you from one place to the other. In the terminal, `--person Work` does. A
+backup holds the place it is made in.
+
 ### Tasks by Telegram
 
 Without any of that, you can write to Flow from Telegram. Under **Settings → Alerts → Telegram** it shows
@@ -307,7 +318,7 @@ the model.
 
 ## From other programs
 
-Flow is an [MCP](https://modelcontextprotocol.io) server. **Settings → Other agents** shows the
+Flow is an [MCP](https://modelcontextprotocol.io) server. **Settings → Agents** shows the
 command for Claude Code and the configuration for others. A program can hand over a whole task and
 wait for the answer, or run Python in a browser itself. The key it gets opens nothing but that. For
 programs that want to start a command instead of opening an address, there is `./flow mcp`.

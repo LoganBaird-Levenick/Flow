@@ -79,6 +79,25 @@ class Form:
             timeout=timeout,
         )  # fmt: skip
 
+    async def type(self, what: str, value: str) -> bool:
+        """Fill in a field. False if the page has been replaced in the meantime: look again."""
+        with contextlib.suppress(*FAILURES):
+            if await self.do(what, value, timeout=5):
+                return True
+        await asyncio.sleep(0.3)
+        return False
+
+    async def open(self, address: str) -> str:
+        """Go to an address, once more if the connection breaks off. Returns the error."""
+        for pause in (1, 0):
+            reply = await self.chrome.send(
+                "Page.navigate", {"url": address}, session=self.session, timeout=30
+            )
+            if not (error := reply.get("errorText", "")):
+                break
+            await asyncio.sleep(pause)
+        return error
+
     async def look(self) -> dict[str, Any]:
         """What the page asks for. A page that is loading gets time to finish."""
         for attempt in range(40):
@@ -123,7 +142,8 @@ class Form:
     async def show_passkey(self, before: dict[str, Any]) -> None:
         """Let the page ask for a passkey, and wait for what it does with it."""
         if before["passkey"]:
-            await self.do("passkey")
+            with contextlib.suppress(*FAILURES):  # the click may lead to another page at once
+                await self.do("passkey")
         for _ in range(20):
             await asyncio.sleep(0.3)
             with contextlib.suppress(*FAILURES):
@@ -155,7 +175,8 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
         elif state["code"] and not state["password"]:
             if not login.code or "code" in sent:
                 return {"status": "needs_code", **answer}
-            await form.do("code", login.code)
+            if not await form.type("code", login.code):
+                continue
             sent.add("code")
             await form.send(state)
         elif state["password"]:
@@ -164,10 +185,10 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
             if not login.password:
                 return {"status": "no_password", **answer}
             if state["user"] and login.username:
-                await form.do("user", login.username)
+                await form.type("user", login.username)
             if state["code"] and login.code:
-                await form.do("code", login.code)
-            if not await form.do("password", login.password):
+                await form.type("code", login.code)
+            if not await form.type("password", login.password):
                 continue  # it has just moved on to another page
             sent.add("password")
             await form.send(state)
@@ -176,12 +197,14 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
         elif state["user"]:
             if "user" in sent:
                 return {"status": "rejected", **answer}
-            await form.do("user", login.username)
+            if not await form.type("user", login.username):
+                continue
             sent.add("user")
             await form.send(state)
         elif state["link"] and opened < 2:
             opened += 1
-            await form.do("open")
+            with contextlib.suppress(*FAILURES):
+                await form.do("open")
             await asyncio.sleep(1)
         elif waits < 12:  # forms that are put together by scripts take a moment
             waits += 1
@@ -213,11 +236,8 @@ async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[s
                 if login.passkeys:
                     await form.plug_in(login.passkeys)
                 for place in places:
-                    reply = await chrome.send(
-                        "Page.navigate", {"url": place}, session=form.session, timeout=30
-                    )
-                    if reply.get("errorText"):
-                        result["detail"] = f"The page did not open: {reply['errorText']}"
+                    if error := await form.open(place):
+                        result["detail"] = f"The page did not open: {error}"
                         continue
                     result = await fill(form, login)
                     if result["status"] != "no_form":

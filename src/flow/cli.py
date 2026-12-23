@@ -57,6 +57,8 @@ class Terminal:
 class Client:
     """The HTTP API of a running Flow server."""
 
+    person = ""  # whose part of it, if several people share it
+
     def __init__(self) -> None:
         import httpx2 as httpx
 
@@ -67,6 +69,7 @@ class Client:
         self.http = httpx.Client(
             base_url=f"http://127.0.0.1:{settings.port}/api/",
             headers={"Authorization": f"Bearer {settings.token()}"},
+            params={"in": self.person} if self.person else None,
             timeout=60,
         )
 
@@ -426,7 +429,11 @@ def mcp(_: argparse.Namespace) -> int:
     from .server.mcp import headers_for
 
     client = Client()
-    client.http.headers["Authorization"] = f"Bearer {client.settings.token_for('mcp')}"
+    key = client.settings.token_for("mcp")
+    if client.person:  # everybody has their own, which also says whose it is
+        key = client.call("GET", "connections")["mcp_token"]
+        client.http.params = {}
+    client.http.headers["Authorization"] = f"Bearer {key}"
     client.http.headers["Accept"] = "application/json, text/event-stream"
     address = f"http://127.0.0.1:{client.settings.port}/mcp"
     writing = threading.Lock()
@@ -681,7 +688,13 @@ def main(argv: list[str] | None = None) -> int:
     phone.add_argument("address", nargs="?", help="where the phone reaches Flow")
     phone.set_defaults(action=show_phone_code)
 
+    for name in ("run", "routines", "connect", "mcp", "backup", "restore", "status"):
+        commands.choices[name].add_argument(
+            "--person", default="", metavar="NAME", help="if several people share this Flow"
+        )
+
     options = parser.parse_args(argv)
+    Client.person = getattr(options, "person", "")
     try:
         return options.action(options)
     except CommandError as error:

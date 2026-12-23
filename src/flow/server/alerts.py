@@ -9,6 +9,7 @@ import secrets
 import smtplib
 import ssl
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import EmailMessage
 from typing import TYPE_CHECKING, Any
@@ -102,6 +103,7 @@ class Alerts:
         self.push = push
         self.transport = transport
         self.telegram: Telegram | None = None
+        self.mark: Callable[[], str] = str  # see people.py
         self.failure = ""  # of the last attempt, for the UI
         self.questions: dict[str, Question] = {}  # by code
         self._waiting: dict[str, asyncio.Task[None]] = {}
@@ -200,19 +202,21 @@ class Alerts:
 
     def send(
         self, title: str, text: str, session: Session | None, urgent: bool = False,
-        question: Question | None = None, path: str = "",
+        question: Question | None = None, page: str = "",
     ) -> None:  # fmt: skip
-        """`path` is the page that the alert leads to, if it is not the one of the task."""
-        task = asyncio.create_task(self.deliver(title, text, session, urgent, question, path))
+        """`page` is what the alert leads to, if it is not the page of the task."""
+        task = asyncio.create_task(self.deliver(title, text, session, urgent, question, page))
         self._sending.add(task)
         task.add_done_callback(self._sending.discard)
 
-    @staticmethod
-    def path(session: Session | None) -> str:
-        if session is None:
+    def path(self, session: Session | None, page: str = "") -> str:
+        """Where an alert leads to: a page of its own, or the one of the task."""
+        if session is None and not page:
             return "/"
-        lead = session.lead or session
-        return f"/#/task/{lead.id}" + (f"/{session.id}" if session.lead else "")
+        if session and not page:
+            lead = session.lead or session
+            page = f"task/{lead.id}" + (f"/{session.id}" if session.lead else "")
+        return f"/{self.mark()}#/{page}"
 
     def link(self, session: Session | None) -> str:
         base = self.settings.address or f"http://localhost:{self.settings.public_port}"
@@ -220,9 +224,10 @@ class Alerts:
 
     async def deliver(
         self, title: str, text: str, session: Session | None, urgent: bool = False,
-        question: Question | None = None, path: str = "",
+        question: Question | None = None, page: str = "",
     ) -> None:  # fmt: skip
-        link = self.link(None) + path if path else self.link(session)
+        where = self.path(session, page)
+        link = self.link(None) + (where if session or page else "")
         text, title = text.strip(), title[:200]
         text = text if len(text) <= 1500 else text[:1499] + "…"
         failures = []
@@ -234,7 +239,6 @@ class Alerts:
                 log.warning("could not send an alert by %s: %s", channel["kind"], error)
         if self.push:
             answer = {"session": question.session.id, "id": question.id} if question else None
-            where = path or self.path(session)
             failures.append(await self.push.send(title, text, where, urgent, answer))
         if self.telegram:
             failures.append(await self.telegram.alert(title, text, link, session))

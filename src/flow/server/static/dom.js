@@ -44,8 +44,10 @@ export function button(name, text, props = {}) {
 
 export const $ = (id) => document.getElementById(id);
 
+export const who = { id: "", first: true }; // whose part of Flow this page shows, see people.js
+
 export async function api(method, path, body) {
-  const options = { method, headers: {} };
+  const options = { method, headers: who.id ? { "Flow-Person": who.id } : {} };
   if (body instanceof Blob) options.body = body;
   else if (body !== undefined) {
     options.body = JSON.stringify(body);
@@ -57,6 +59,7 @@ export async function api(method, path, body) {
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+  if (data?.moved) location.assign("/"); // another tab has taken this device to another place
   if (!response.ok) throw new Error((data && data.error) || `The request failed (${response.status}).`);
   return data;
 }

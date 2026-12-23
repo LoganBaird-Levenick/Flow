@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -49,18 +51,37 @@ def _file_url(path: str) -> str:
 
 class Sandbox:
     def __init__(
-        self, control_dir: Path, transport: httpx.AsyncBaseTransport | None = None
+        self, control_dir: Path, transport: httpx.AsyncBaseTransport | None = None, place: int = 0
     ) -> None:
         self.socket = control_dir / "sandbox.sock"
         self.control_dir = control_dir
+        self.transport = transport
+        self.place = place  # 0 is the first person's. See flow.sandbox.people.
         self.http = httpx.AsyncClient(
-            base_url="http://sandbox",
+            base_url=f"http://sandbox/people/{place}" if place else "http://sandbox",
             transport=transport or httpx.AsyncHTTPTransport(uds=str(self.socket)),
             timeout=httpx.Timeout(30, connect=5),
         )
+        self._settling: asyncio.Task[None] | None = None
 
     async def close(self) -> None:
+        if self._settling:
+            self._settling.cancel()
         await self.http.aclose()
+
+    # -- several people -------------------------------------------------------------------
+
+    def of(self, place: int) -> Sandbox:
+        """The part of the sandbox that belongs to another person."""
+        return Sandbox(self.control_dir, self.transport, place)
+
+    async def settle(self) -> None:
+        """Have a browser and folders for this person, if they are not there."""
+        await self.request("PUT", "", timeout=90)
+
+    async def leave(self) -> None:
+        """Erase everything that this person has in the sandbox."""
+        await self.request("DELETE", "", timeout=90)
 
     async def request(self, method: str, path: str, **options: Any) -> httpx.Response:
         try:
@@ -75,8 +96,16 @@ class Sandbox:
     async def health(self) -> dict[str, Any] | None:
         try:
             return (await self.request("GET", "/health", timeout=5)).json()
-        except SandboxError:
+        except SandboxError as error:
+            settling = self._settling and not self._settling.done()
+            if error.status == 404 and self.place and not settling:
+                self._settling = asyncio.create_task(self._settle_again())
             return None
+
+    async def _settle_again(self) -> None:
+        """The sandbox has lost its folders, or never had them, as after moving house."""
+        with contextlib.suppress(SandboxError):
+            await self.settle()
 
     # -- browsers -------------------------------------------------------------------------
 
@@ -147,7 +176,8 @@ class Sandbox:
         return (await self.request("GET", path, timeout=12)).content
 
     def vnc_socket(self, id: str) -> Path:
-        return self.control_dir / "vnc" / id / "vnc.sock"
+        own = self.control_dir / "people" / str(self.place) if self.place else self.control_dir
+        return own / "vnc" / id / "vnc.sock"
 
     # -- REPLs ----------------------------------------------------------------------------
 

@@ -36,6 +36,7 @@ services:
       - ${APP_DATA_DIR}/data/browsers:/data/browsers
       - ${APP_DATA_DIR}/data/workspace:/private/workspace
       - ${APP_DATA_DIR}/data/without-logins:/without-logins
+      - ${APP_DATA_DIR}/data/people:/people
     read_only: true
     tmpfs:
       - /tmp:size=4g,mode=1777

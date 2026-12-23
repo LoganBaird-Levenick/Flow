@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 import httpx2 as httpx
@@ -71,9 +72,11 @@ class Push:
     def __init__(
         self, settings: Settings, devices: Devices,
         transport: httpx.AsyncBaseTransport | None = None,
+        wants: Callable[[Device], bool] = lambda _: True,
     ) -> None:  # fmt: skip
-        self.settings = settings
+        self.settings = settings  # of the first person, as there is one key for all
         self.devices = devices
+        self.wants = wants  # whether these alerts are for the person with this device
         self.transport = transport
 
     @property
@@ -109,7 +112,7 @@ class Push:
         """To every device that wants alerts, or to one. Returns what went wrong, if anything."""
         trouble = ""
         for device in [only] if only else list(self.devices.known.values()):
-            if not device.push:
+            if not device.push or not (only or self.wants(device)):
                 continue
             message = {
                 "web_push": MARK,

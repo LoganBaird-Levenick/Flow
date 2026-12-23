@@ -437,7 +437,7 @@ async def test_alerts_and_connections(ui):
     await expect(ui.locator(".item", has_text="Webhook")).to_contain_text("127.0.0.1:1")
     await expect(ui.locator(".toast")).to_contain_text("That did not work")  # nobody is there
     await ui.get_by_role("switch", name="When a longer task is finished").uncheck()
-    await ui.get_by_role("link", name="Other agents").click()
+    await ui.get_by_role("link", name="Agents").click()
     await expect(ui.locator("#settings")).to_contain_text("claude mcp add")
     assert not ui.flow.server.alerts.wanted("finished")
 

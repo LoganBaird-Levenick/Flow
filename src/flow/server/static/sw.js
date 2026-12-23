@@ -25,7 +25,8 @@ addEventListener("notificationclick", (event) => {
 });
 
 async function reply({ session, id }, approved, navigate) {
-  const response = await fetch(`/api/sessions/${session}/answer`, {
+  const place = new URL(navigate, location.href).search; // whose question it was
+  const response = await fetch(`/api/sessions/${session}/answer${place}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approved, id }),
   }).catch(() => null);
   if (response?.ok) return;
@@ -42,5 +43,5 @@ async function open(address) {
   const mine = windows.find((one) => new URL(one.url).origin === location.origin);
   if (!mine) return clients.openWindow(address);
   await mine.focus();
-  mine.postMessage({ go: new URL(address).hash || "#/" });
+  mine.postMessage({ go: address });
 }
