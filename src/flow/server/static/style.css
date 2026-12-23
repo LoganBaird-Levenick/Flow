@@ -274,7 +274,7 @@ pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-
 .part-over { padding: 14px 16px 18px; color: var(--muted); font-size: 13.5px; border-top: 1px solid var(--line); }
 .composer { flex: none; margin: 8px 12px 12px; padding: 8px; border: 1px solid var(--line); border-radius: 17px; background: var(--raised); } .composer:focus-within { border-color: var(--faint); }
 .composer textarea { display: block; width: 100%; min-height: 0; max-height: 220px; border: 0; background: none; padding: 5px 8px 8px; resize: none; outline: none; }
-.composer-row { display: flex; align-items: center; gap: 8px; } .meter { margin-left: auto; color: var(--faint); font-size: 12px; }
+.composer-row { display: flex; align-items: center; gap: 8px; } .meter { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12px; }
 .cells { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .cell { flex: none; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); overflow: hidden; } .cell header { display: flex; justify-content: space-between; padding: 5px 13px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .cell pre { padding: 9px 13px; max-height: 420px; overflow: auto; } .cell pre.code { background: var(--code); } .cell.by-user header span:first-child { color: var(--accent); font-weight: 620; }
@@ -329,6 +329,12 @@ summary:has(> .icon) { display: flex; align-items: center; gap: 4px; width: fit-
 .picking { position: absolute; top: 14px; left: 50%; translate: -50%; z-index: 3; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 24px); padding: 8px 8px 8px 14px; border-radius: 13px; background: var(--act); color: var(--act-ink); box-shadow: 0 10px 30px -8px #0008; } .picking .outline { background: transparent; color: inherit; border-color: currentColor; }
 .offer { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 11px; padding: 13px 14px; border-radius: 14px; background: var(--wash); } .offer > .icon { margin-top: 2px; color: var(--accent); } .offer .row { grid-column: 2; flex-wrap: wrap; }
 
+/* Where there is little room, what a task is called matters more than words next to icons. */
+@media (min-width: 901px) {
+  .stage .bar { container: bar / inline-size; } .stage .bar h1 { min-width: 7em; }
+  @container bar (max-width: 780px) { .tag.cost { gap: 0; font-size: 0; } }
+  @container bar (max-width: 700px) { .tabs > button { gap: 0; font-size: 0; } }
+}
 @media (max-width: 1180px) { .split { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) {
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }

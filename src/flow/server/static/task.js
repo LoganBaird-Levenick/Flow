@@ -26,7 +26,7 @@ function costTag({ tokens, cost }) {
   if (!read && !written) return null;
   const words = t`${read.toLocaleString(locale)} tokens read and ${written.toLocaleString(locale)} written by models.`;
   const unknown = tokens.unpriced ? t("Not all of it has a known price: enter it in the settings of the model.") : "";
-  return h("span", { className: "tag", title: `${words} ${unknown}`.trim() }, icon(cost ? "coins" : "cpu", "small"), cost ? unknown ? t`${dollars(cost)} and more` : dollars(cost) : t`${short(read + written)} tokens`);
+  return h("span", { className: "tag cost", title: `${words} ${unknown}`.trim() }, icon(cost ? "coins" : "cpu", "small"), cost ? unknown ? t`${dollars(cost)} and more` : dollars(cost) : t`${short(read + written)} tokens`);
 }
 
 let page = null;

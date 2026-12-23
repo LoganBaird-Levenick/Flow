@@ -65,8 +65,9 @@ export function refreshPhotos(container) {
   for (const image of container.querySelectorAll("[data-live] img")) image.src = image.src.replace(/\?.*/, `?${Date.now()}`);
 }
 
-/** What a piece of code does, in words where that is possible. Otherwise its first telling line. */
-export function describe(code) {
+/** What a piece of code does, in words where that is possible. Otherwise its first telling line.
+    `page`: what the agent saw before, which has the names of the elements. */
+export function describe(code, page = "") {
   const lines = (code || "").split("\n").map((line) => line.trim()).filter(Boolean);
   const line = lines.find((l) => !/^(import|from) /.test(l)) || lines[0] || "";
   if (line.startsWith("report(")) return t("Reports the result");
@@ -80,7 +81,11 @@ export function describe(code) {
       if (search) return t`Searches for “${decode(search)}”`;
       return text ? t`Opens ${text.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 70)}` : t("Opens a page");
     }
-    case "click": case "click_at": return t("Clicks");
+    case "click": {
+      const id = /\(\D{0,3}(\d+)/.exec(line)?.[1], name = id && new RegExp(`\\[${id}\\] \\w+ "([^"\\n]{1,60})`).exec(page)?.[1];
+      return name ? t`Clicks “${name}”` : t("Clicks");
+    }
+    case "click_at": return t("Clicks");
     case "fill": return quoted ? t`Types “${quoted}”` : t("Fills in a field");
     case "type_text": return text ? t`Types “${text}”` : t("Types");
     case "press": return t`Presses ${text || t("a key")}`;

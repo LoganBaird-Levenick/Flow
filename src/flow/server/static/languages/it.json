@@ -1315,7 +1315,8 @@
   "./flow phone": "./flow phone",
   "./flow url": "./flow url",
   "On the computer that runs Flow, with {0}. There, {1} prints a link that signs you in as well.": "Sul computer dove gira Flow, con {0}. Lì {1} mostra anche un link che ti fa accedere.",
-  "The first row has the names of the columns": "La prima riga contiene i nomi delle colonne"
+  "The first row has the names of the columns": "La prima riga contiene i nomi delle colonne",
+  "Clicks “{0}”": "Fa clic su «{0}»"
  },
  "server": {
   "Agreed to the plan.": "Ha accettato il piano.",

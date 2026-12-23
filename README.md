@@ -8,7 +8,7 @@ watch and take over at any time.
 
 ![A task that waits: the agent wants to press "Buy now", and the user is asked first](docs/screenshot.png)
 
-![A routine: the latest result as a table, what has changed, and the runs so far](docs/routine.png)
+![A routine: the latest price, how it has changed since the start as a chart, and how the routine runs](docs/routine.png)
 
 - **One browser or a whole team.** With several browsers, the agent splits the task into parts,
   helpers work on them at the same time, and the results are put together into one answer. You can

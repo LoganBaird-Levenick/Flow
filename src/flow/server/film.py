@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -59,19 +60,29 @@ def scenes(task: Session) -> list[dict[str, Any]]:
     return found
 
 
+def _used(code: str, page: str) -> str:
+    """The element that a step uses, as the agent saw it on the page: [5] button "Buy now"."""
+    number = re.search(r"\(\D{0,3}(\d+)", code)
+    element = number and re.search(rf'\[{number[1]}\] \w+ "[^"\n]*', page)
+    return element[0] if element else ""
+
+
 def _of_one(session: Session, task: Session) -> list[dict[str, Any]]:
     number = task.helpers.index(session) + 1 if session is not task else 0
     found: list[dict[str, Any]] = []
     steps: dict[str, dict[str, Any]] = {}
+    page = ""
 
     def add(event: dict[str, Any], kind: str, text: str, image: str = "", code: str = "") -> None:
         picture = f"sessions/{session.id}/images/{image}" if image else ""
         found.append({
             "time": event["time"], "kind": kind, "text": text, "image": picture, "code": code,
-            "part": number, "title": session.title if number else "",
+            "part": number, "title": session.title if number else "", "used": _used(code, page),
         })  # fmt: skip
 
     for event in session.events:
+        if event["type"] == "result":
+            page = event["state"] or page
         match event["type"]:
             case "user" if not number:
                 add(event, "user", event["text"])

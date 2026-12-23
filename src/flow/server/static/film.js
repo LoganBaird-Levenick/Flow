@@ -33,7 +33,7 @@ export const playFilm = attempt(async (id, title) => {
       image.hidden = !picture;
       none.hidden = Boolean(picture);
       stage.classList.toggle("past", !scene.image);
-      const text = step ? String(describe(scene.code)) : said(scene.text);
+      const text = step ? String(describe(scene.code, scene.used)) : said(scene.text);
       const long = ["answer", "report", "you"].includes(scene.kind);
       line.replaceChildren(
         ...[scene.part ? h("span", { className: "number", title: scene.title }, scene.part) : null,

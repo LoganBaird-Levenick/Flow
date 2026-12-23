@@ -18,6 +18,10 @@ test("steps in words", () => {
     "": "",
   };
   for (const [code, words] of Object.entries(cases)) assert.equal(String(describe(code)), words, code);
+  const page = 'Toner [15] link "No" [5] button "Buy now" [6] textbox "Search"\n[7] link "Help\nSee"';
+  assert.equal(describe("click(5)", page), "Clicks “Buy now”");
+  assert.equal(describe("click('[7]')", page), "Clicks “Help”");
+  assert.equal(describe("click(1)", page), "Clicks");
   assert.equal(describe("df = pd.read_csv('a')").isCode, true);
   assert.equal(describe("goto('a')").isCode, undefined);
 });

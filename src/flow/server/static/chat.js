@@ -270,7 +270,7 @@ export class Conversation {
 
   on_code({ id, code, by }) {
     this.acted ||= by !== "user";
-    const what = describe(code);
+    const what = describe(code, this.page);
     const mark = h("span", { className: "mark busy" });
     const time = h("span", { className: "time" });
     const output = h("pre", { hidden: true });
@@ -317,6 +317,7 @@ export class Conversation {
   }
 
   on_result({ id, status, output, state, images, duration }) {
+    this.page = state || this.page;
     const step = this.steps.get(id);
     if (!step) return;
     const failed = FAILED[status];
@@ -376,9 +377,9 @@ export class Conversation {
     const scope = select(scopes.map((one) => [one, { once: t("Just this once"), task: repeats ? t("In every run of this routine") : t("For this whole task"), always: tool ? t("Always, in every task") : t`Always on ${host}` }[one]]), scopes[0]);
     scope.setAttribute("aria-label", t("How long this applies"));
     const decide = (approved) => attempt(() => this.post("answer", { approved, scope: scope.value, text: approved ? "" : input.value }));
-    const row = h("div", { className: "stack" },
-      h("div", { className: "row" }, h("button", { className: "primary", onclick: decide(true) }, t("Allow")), scopes.length > 1 ? scope : null),
-      h("div", { className: "row" }, input, h("button", { className: "outline", onclick: decide(false) }, t("Don't"))));
+    const allow = h("button", { className: "primary", onclick: decide(true) }, t("Allow")), several = scopes.length > 1;
+    const row = h("div", { className: "stack" }, several ? h("div", { className: "row" }, allow, scope) : null,
+      h("div", { className: "row" }, several ? null : allow, input, h("button", { className: "outline", onclick: decide(false) }, t("Don't"))));
     const node = h("div", { className: "card" },
       tool ? heading("plug", t`${label} in ${service}?`) : visit ? heading("landmark", t`Open ${host}?`) : details ? heading("id-card", t`Fill in your details on ${host}?`) : heading(cost ? "wallet" : "hand", cost && sure ? t`Press ${name} for ${cost}?` : t`Press ${name}?`),
       h("p", {}, tool ? t`The agent wants to use this tool of ${service}. Nothing has been sent yet.` : details ? t("The agent needs these for a form. It does not get to see them here. They are only typed in, and not sent yet.") : visit ? t`This is ${SENSITIVE[why] || t("a sensitive site")}, and you are signed in there. If you allow it, the agent sees your data and can act for you.`
