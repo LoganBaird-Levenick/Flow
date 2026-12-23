@@ -25,6 +25,7 @@ SNAPSHOT_JS = (Path(__file__).parent / "page.js").read_text()
 ACTION_TIMEOUT_MS = 6_000
 NAVIGATION_TIMEOUT_MS = 30_000
 SETTLE_MAX_S = 2.5
+DOWNLOADS = Path("downloads")  # where Chrome puts them. See settings.py
 MAX_FRAMES = 6
 
 # Resolves once the DOM has been quiet for 250 ms, or after two seconds.
@@ -65,6 +66,8 @@ class BrowserSession:
         self._browser: Any = None
         self._context: Any = None
         self._page: Any = None
+        self._downloads = _files_in(DOWNLOADS)
+        self._old_downloads = self._downloads
         self._opened: Any = None  # a tab that opened by itself during the current cell
         self._target_ids: dict[Any, str] = {}
         self._frames: dict[int, Any] = {}  # element id -> frame that owns it
@@ -133,9 +136,27 @@ class BrowserSession:
         self.cell_running = True
         self._page = None  # look up the active tab again: the human may have switched
         self._opened = None
+        # What a click in the cell before has started counts as new as well.
+        self._old_downloads, self._downloads = self._downloads, _files_in(DOWNLOADS)
         pending, self._pending_dialogs = self._pending_dialogs, []
         for dialog in pending:
             await self._answer_dialog(dialog)
+
+    def new_downloads(self) -> dict[Path, tuple[float, int]]:
+        """Files that have arrived and were not asked for yet. None while one is on its way."""
+        now = _files_in(DOWNLOADS)
+        if any(file.suffix == ".crdownload" for file in now):
+            return {}
+        return {
+            file: state for file, state in now.items() if self._old_downloads.get(file) != state
+        }
+
+    def take_download(self) -> str:
+        """The first of them. The next call gives the next one."""
+        new = self.new_downloads()
+        file = min(new, key=lambda file: new[file])
+        self._old_downloads[file] = self._downloads[file] = new[file]
+        return str(file)
 
     async def end_cell(self) -> None:
         """Move on to a tab that the cell opened.
@@ -362,6 +383,14 @@ class BrowserSession:
             )
         except Exception:
             return
+
+
+def _files_in(folder: Path) -> dict[Path, tuple[float, int]]:
+    """The files in a folder, with what changes when they do."""
+    try:
+        return {file: ((s := file.stat()).st_mtime, s.st_size) for file in folder.iterdir()}
+    except OSError:
+        return {}
 
 
 async def _quietly(awaitable: Any) -> None:
@@ -645,6 +674,17 @@ def build_namespace(
             Path(path).write_bytes(data)
         emit_image(data, "image/jpeg")
 
+    def downloaded(timeout: float = 60) -> str:
+        """Wait for the file that a click has started to download, and give its path."""
+        end, before = time.monotonic() + timeout, None
+        while time.monotonic() < end:
+            new = session.new_downloads()
+            if new and new == before:  # nothing is added to it any more
+                return session.take_download()
+            before = new
+            time.sleep(0.25)
+        raise ToolError("No download came. Did the click start one?")
+
     def display(value: Any) -> None:
         """Show a matplotlib figure, a PIL image, or anything else."""
         if hasattr(value, "savefig"):
@@ -733,8 +773,8 @@ def build_namespace(
 
     helpers = [
         goto, click, fill, select, hover, upload, press, type_text, click_at, scroll, back, observe,
-        read, cite, data, links, screenshot, display, report, read_part, check_site, amount, el,
-        tabs, switch_tab, close_tab,
+        read, cite, data, links, screenshot, downloaded, display, report, read_part, check_site,
+        amount, el, tabs, switch_tab, close_tab,
         accept_dialogs, wait,
     ]  # fmt: skip
     return {

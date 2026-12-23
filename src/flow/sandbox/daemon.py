@@ -31,6 +31,7 @@ from .devtools import FAILURES
 from .guard import Rules
 from .kernels import KernelConfig, KernelPool
 from .parts import Picker
+from .recorder import Recorder
 from .settings import SEARCH_ENGINES, SettingsError, site_of
 from .signin import Login
 from .viewer import Viewer
@@ -59,6 +60,7 @@ class Api:
         self.spare_passkeys: list[dict[str, Any]] = []  # that the server has not heard of yet
         self.passkeys_asked = 0.0  # when somebody last wanted to know
         self.picking: dict[str, asyncio.Task[Any] | None] = {}  # browser -> who waits for a click
+        self.recorders: dict[str, Recorder] = {}  # browser -> who notes what the user does
         config = getattr(browsers, "config", None)
         self.viewer = Viewer(config.chrome if config else os.environ.get("FLOW_CHROME", "chromium"))
 
@@ -79,6 +81,9 @@ class Api:
                 Route("/browsers/{id}/code", self.enter_code, methods=["POST"]),
                 Route("/browsers/{id}/pick", self.pick, methods=["POST"]),
                 Route("/browsers/{id}/pick", self.stop_picking, methods=["DELETE"]),
+                Route("/browsers/{id}/record", self.record, methods=["POST"]),
+                Route("/browsers/{id}/record", self.recorded, methods=["GET"]),
+                Route("/browsers/{id}/record", self.stop_recording, methods=["DELETE"]),
                 Route("/passkeys", self.get_passkeys),
                 Route("/passkeys", self.put_passkeys, methods=["PUT"]),
                 Route("/passkeys", self.delete_passkeys, methods=["DELETE"]),
@@ -194,6 +199,34 @@ class Api:
     async def stop_picking(self, request: Request) -> Response:
         self._stop_picking(request.path_params["id"])
         return Response(status_code=204)
+
+    async def record(self, request: Request) -> JSONResponse:
+        """Note what the user does from now on."""
+        browser = self._browsers().get(request.path_params["id"])
+        await self._stop_recording(browser.id)
+        recorder = Recorder(await browser.address())
+        try:
+            await recorder.open()
+        except (*FAILURES, LookupError) as error:
+            await recorder.close()
+            raise BrowserError(f"Flow cannot follow what you do here: {error}") from None
+        self.recorders[browser.id] = recorder
+        return JSONResponse({"steps": recorder.steps})
+
+    async def _stop_recording(self, id: str) -> list[dict[str, Any]]:
+        recorder = self.recorders.pop(id, None)
+        if recorder is None:
+            return []
+        await recorder.settle()
+        await recorder.close()
+        return recorder.steps
+
+    async def recorded(self, request: Request) -> JSONResponse:
+        recorder = self.recorders.get(request.path_params["id"])
+        return JSONResponse({"steps": recorder.steps if recorder else None})
+
+    async def stop_recording(self, request: Request) -> JSONResponse:
+        return JSONResponse({"steps": await self._stop_recording(request.path_params["id"])})
 
     async def enter_code(self, request: Request) -> JSONResponse:
         """Finish signing in with a one-time code. The agent's code is still out."""

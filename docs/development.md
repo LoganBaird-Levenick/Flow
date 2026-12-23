@@ -13,6 +13,7 @@ src/flow/
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
     history.py     all results of routines, for charts and files; daily.py: the page of the day
     watch.py       makes a routine from a part of a page that the user has clicked
+    show.py        makes a routine from what the user has done once in the live window
     alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
     vault.py       saved passwords and passkeys
     mailbox.py     one-time codes from the user's mail; managers.py: logins from Bitwarden
@@ -43,6 +44,7 @@ src/flow/
       controls.js    menus, dialogs, fields; icons.js: made by scripts/icons.mjs
       chat.js        a conversation, from its stream of events
       windows.js     live pictures of browsers; watch.js: click a part of a page to watch it
+      show.js        the list of steps beside the live window, while the user shows a task
       chart.js       values over time; script.js: the editor for scripts of routines
       answer.js      what can be done with an answer; film.js, viewer.js: watch a task, look into files
       rows.js        the table that Flow works through; notes.js: notes on sites
@@ -59,6 +61,7 @@ src/flow/
     guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
     fence.py       sites that a task may only read; pages.py: what both build on
     parts.py, part.js      finds a part of a page again, by clues from when it was clicked
+    recorder.py, recorder.js   writes down what the user does, as locators that find the same again
     site_check.py, site.js   goes through a website and writes a report about its faults
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
     passkeys.py    Chrome's virtual security key, with the passkeys that Flow keeps

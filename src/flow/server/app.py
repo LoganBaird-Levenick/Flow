@@ -52,6 +52,7 @@ from .safety import Safety
 from .sandbox import Sandbox, SandboxError
 from .scripts import Learner, Scripts
 from .sessions import Session, SessionStore
+from .show import Show
 from .steps import Steps
 from .team import Team
 from .vault import Vault
@@ -91,6 +92,7 @@ class Server:
         self.bench = Bench(self)
         self.daily = Daily(self)
         self.watch = Watch(self)
+        self.show = Show(self)
         self.mcp = Mcp(self)
         self.personal = Personal(self)
         self.automation = Automation(self)
@@ -562,6 +564,7 @@ class Server:
                 *self.bench.routes(),
                 *self.daily.routes(),
                 *self.watch.routes(),
+                *self.show.routes(),
                 Route("/api/models/{id}", self.delete_model, methods=delete),
                 Route("/api/models/{id}/activate", self.activate_model, methods=post),
                 Route("/api/models/{id}/test", self.test_model, methods=post),

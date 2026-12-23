@@ -43,7 +43,7 @@ function when(routine) {
 
 function showList(routines) {
   keep($("routines"), [routines, Math.floor(Date.now() / 60000)], () => [
-    h("header", { className: "page-head" }, h("h1", { id: "routines-title" }, "Routines"), h("div", { className: "row" }, h("a", { className: "button outline", href: "#/today" }, icon("newspaper"), "Today"), h("a", { className: "button primary", href: "#/" }, icon("plus"), "New routine"))),
+    h("header", { className: "page-head" }, h("h1", { id: "routines-title" }, "Routines"), h("div", { className: "row" }, h("a", { className: "button outline", href: "#/today" }, icon("newspaper"), "Today"), h("a", { className: "button outline", href: "#/browser/show", title: "Do it once yourself, and Flow repeats it" }, icon("circle-dot"), "Show it once"), h("a", { className: "button primary", href: "#/" }, icon("plus"), "New routine"))),
     h("p", { className: "lead" }, "Tasks that repeat. The agent does them once and writes a script. From then on the script runs by itself, in seconds and without a model. If a site changes, the agent repairs it."),
     routines.length ? h("div", { className: "panel" }, routines.map(line)) : h("div", { className: "panel" }, blank("repeat", "Nothing repeats yet",
       "Choose how often next to a new task, or open a finished one and turn it into a routine.", h("a", { className: "button outline", href: "#/" }, "Start with an example"))),
@@ -91,7 +91,7 @@ function showOne(routine, changed) {
           h("section", { className: "block" }, h("h2", {}, "Latest result"),
             routine.value !== null && routine.value !== undefined ? h("div", { className: "panel pad" }, table(routine.value))
               : newest?.outcome === "done" ? h("p", {}, h("a", { href: `#/task/${newest.session}` }, "Read the answer of the last run"))
-                : h("p", { className: "hint" }, routine.running ? "The agent is doing the task for the first time." : "There is none yet.")),
+                : h("p", { className: "hint" }, routine.running ? (routine.script ? "It runs for the first time." : "The agent is doing the task for the first time.") : "There is none yet.")),
           overTime(routine),
           h("section", { className: "block" }, h("h2", {}, "Runs"),
             runs.length ? h("div", { className: "runs" }, runs.map((one) => h("a", { className: `run${one.changed ? " changed" : ""}${one.outcome !== "done" ? " failed" : ""}`, href: `#/task/${one.session}` },

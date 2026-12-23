@@ -145,6 +145,12 @@ finished task. The agent does the task once and saves a script that repeats it. 
 page* and click the price, the table or the picture. This needs no model at all. If the page is
 rebuilt, Flow looks for the part by its label and its neighbours, and if that fails, the agent looks.
 
+**Show it once.** Press **Show it once** and do the task yourself in the live window. Flow writes down
+what you click, type and choose, and makes a script of it that does the same again, without a model.
+In the end you say what you want to know: a part of the page, or only that it is done. Passwords are
+never written down, and the steps of signing in are left out. When the site has changed, the agent
+does the task with your steps as a guide, and repairs the script.
+
 **One after the other.** A routine can start when another one has run, or has found something new. It
 gets the result of the first one: one looks for new flats, the next writes to the landlords.
 

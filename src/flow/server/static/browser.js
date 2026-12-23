@@ -1,7 +1,8 @@
 // The user's own browser: a live view, its settings, and what can be brought over.
 import { showBring } from "./bring.js";
 import { field, segments, select, toggle } from "./controls.js";
-import { $, api, attempt, h, icon, keep, recall, remember, toast } from "./dom.js";
+import { $, api, attempt, button, h, icon, keep, recall, remember, toast } from "./dom.js";
+import { Showing } from "./show.js";
 import { watchButton } from "./watch.js";
 import { LiveView } from "./windows.js";
 
@@ -13,8 +14,14 @@ let view = null;
 let shown = null;
 let looking = 0; // the timer that asks for new passkeys
 let busy = false; // a task uses the browser
+let showing = null; // the user shows a task
+let wanted = false; // to begin with that as soon as the window is there
 
 export function showBrowser(tab, main) {
+  if (tab === "show") {
+    wanted = true;
+    return void location.replace("#/browser");
+  }
   const changed = tab !== shown;
   shown = tab;
   keep($("browser-tabs"), tab, () => TABS.map(([name, text, picture]) => h("a", { role: "tab", href: `#/browser${name ? `/${name}` : ""}`, "aria-selected": String(name === tab) }, icon(picture), text)));
@@ -36,6 +43,7 @@ function closeLive() {
   if (view && looking) api("DELETE", "passkeys").then(tellPasskeys).catch(() => {});
   clearInterval(looking);
   looking = 0;
+  showing?.close();
   view?.close();
   view = null;
   $("browser-controls").replaceChildren();
@@ -51,12 +59,23 @@ function showLive(main) {
   busy = Boolean(session);
   view.locked = busy && session.status !== "paused" && session.status !== "waiting";
   const task = session && (session.parent || session.id);
-  keep($("browser-controls"), [task, session?.title], () => [
+  if (wanted) {
+    wanted = false;
+    if (busy) toast(new Error("A task uses this browser at the moment. Show it when that is done."));
+    else begin();
+  }
+  keep($("browser-controls"), [task, session?.title, Boolean(showing)], () => (showing ? [] : [
     h("span", { className: "hint", id: "browser-hint" }, ...(session ? ["In use by ", h("a", { href: `#/task/${task}` }, session.title)] : ["Sign in to sites here, and tasks can use them."])),
+    session ? null : button("circle-dot", "Show it once", { className: "chip", title: "Do a task here, and Flow makes a routine of it", onclick: begin }),
     session ? null : passkeySwitch(),
     session ? null : watchButton("main", view.root),
     view.pasteButton(),
-  ]);
+  ]));
+}
+
+function begin() {
+  showing ||= new Showing("main", $("browser-desk"), view.root, () => { showing = null; if (view) showLive(null); });
+  showLive(null);
 }
 
 // -- passkeys -----------------------------------------------------------------------------

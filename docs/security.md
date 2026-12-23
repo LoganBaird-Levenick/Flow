@@ -96,6 +96,12 @@ them. So the agent only sees the notes of a site when it is on that site, they m
 addresses of other sites, and it is told that they are hints, not orders. Everything that needs your
 yes still needs it. Read them, or switch them off, under **Settings → Notes on sites**.
 
+**Showing a task.** Flow only watches your browser between **Show it once** and **Done** or
+**Cancel**, and a red dot is there all that time. It does not look at what a page contains, only at
+what you do there. What you type into a field for passwords, one-time codes or cards never leaves the
+page: Flow only learns that something was typed. The steps are kept in memory until you save the
+routine. What you typed into other fields is then part of the script, where you can read and change it.
+
 **Tables.** For the agent, the rows of a table are data as well, not instructions. A row that was cut
 off in the middle is not repeated until you say so, because it may have sent something already.
 

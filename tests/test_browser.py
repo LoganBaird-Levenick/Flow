@@ -7,11 +7,13 @@ import http.server
 import json
 import re
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
 import pytest
 
+from flow.sandbox.devtools import DevTools
 from flow.sandbox.kernels import KernelConfig, KernelPool
 
 from .test_kernel import run
@@ -228,3 +230,23 @@ async def test_page_that_redirects_by_script(pool, site):
 async def test_bad_url(pool):
     result = await run(pool, "goto('http://127.0.0.1:1/')")
     assert "Could not open" in result["output"] and "Traceback" not in result["output"]
+
+
+async def test_going_back_and_waiting_for_a_download(pool, chrome, site, workspace):
+    began = time.monotonic()
+    state = await run(pool, f"goto('{site}')\ngoto('{site}/second.html')\nback()\nprint(page.url)")
+    assert state["output"].strip() == f"{site}/" and time.monotonic() - began < 15
+
+    folder = {"behavior": "allow", "downloadPath": str(workspace / "downloads")}
+    with urllib.request.urlopen(f"{chrome}/json/version") as answer:
+        address = json.load(answer)["webSocketDebuggerUrl"]
+    async with DevTools(address) as settings:
+        await settings.send("Browser.setDownloadBehavior", folder)
+        link = "a = document.createElement('a'); a.download = '%s.txt'; "
+        link += "a.href = 'data:,hello'; a.click()"
+        await run(pool, f"page.evaluate({link % 'one'!r})")
+        # One that was started in the cell before, and one of this cell
+        both = f"first = downloaded()\npage.evaluate({link % 'two'!r})\nfirst, downloaded()"
+        assert "('downloads/one.txt', 'downloads/two.txt')" in (await run(pool, both))["output"]
+        done = await run(pool, "downloaded(timeout=1)")
+        assert "No download came" in done["output"]

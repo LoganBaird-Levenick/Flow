@@ -36,11 +36,12 @@ class Lease:
     user: Session | None = None  # who works in it at the moment
     shown: str = ""  # the session whose work it shows
     since: float = field(default_factory=time.monotonic)
+    held: bool = False  # the user shows something in it, and must not be disturbed
 
     @property
     def idle(self) -> bool:
         """Nobody works in it, and nobody is about to."""
-        return self.user is None and not (self.task and self.task.busy)
+        return self.user is None and not self.held and not (self.task and self.task.busy)
 
 
 class Fleet:
@@ -103,7 +104,7 @@ class Fleet:
         self._show(task)
 
     def _pick(self, task: Session, user: Session) -> Lease | None:
-        own = [x for x in self.leases.values() if x.task is task and x.user is None]
+        own = [x for x in self.leases.values() if x.task is task and x.user is None and not x.held]
         for lease in own:
             if lease.browser == user.browser:
                 return lease
@@ -133,6 +134,20 @@ class Fleet:
             if lease.user is user:
                 lease.user = None
                 lease.since = time.monotonic()
+        self.wake()
+
+    def hold(self, browser: str) -> None:
+        """Keep the tasks out of a browser until let_go()."""
+        lease = self.leases.get(browser)
+        if lease is None:
+            raise SandboxError("This browser is not open any more.")
+        if not lease.idle:
+            raise SandboxError("A task uses this browser at the moment.")
+        lease.held = True
+
+    def let_go(self, browser: str) -> None:
+        if lease := self.leases.get(browser):
+            lease.held, lease.since = False, time.monotonic()
         self.wake()
 
     def wake(self) -> None:

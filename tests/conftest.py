@@ -51,6 +51,7 @@ def chrome(tmp_path_factory: pytest.TempPathFactory) -> str:
             "--no-sandbox",
             "--no-first-run",
             "--disable-background-networking",
+            "--disable-back-forward-cache",  # as in Flow's own browsers
             "--window-size=1280,900",
             f"--user-data-dir={tmp_path_factory.mktemp('chrome')}",
             f"--remote-debugging-port={port}",

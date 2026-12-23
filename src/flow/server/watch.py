@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .choices import choices_of
-from .fleet import MAIN
+from .fleet import MAIN, Fleet
 from .money import number
 from .personal import body_of
 from .problems import Problem
@@ -25,8 +25,7 @@ SCRIPT = """\
 # Watches a part of a page that you have clicked. If it cannot be found any more, the agent
 # comes and repairs this. The clues tell where the part is and what it looked like.
 goto({url!r})
-clues = {clues}
-{report}"""
+{read}"""
 REPORT = "report(read_part(clues, last))"
 ALERT = """\
 found = read_part(clues, last)
@@ -76,23 +75,30 @@ class Watch:
             task += f"\nWhen I chose it, it said: “{' '.join(sample.split())[:80]}”."
         routine = routines.store.edit({
             "title": f"{what[0][:50] if what else 'Picture'} on {host}", "task": task,
-            **self._logins(request.path_params["id"]), "browsers": 1, "approve": "important",
+            **logins_of(self.server.fleet, request.path_params["id"]),
+            "browsers": 1, "approve": "important",
             **{k: v for k, v in body.items() if k in ("title", "schedule", "zone", "notify")},
         })  # fmt: skip
         routines.store.edit({"script": script_for(url, clues, body.get("alert"))}, routine.id)
         routines.run(routine)
         return JSONResponse(routines.public([routine])[0], 201)
 
-    def _logins(self, browser: str) -> dict[str, Any]:
-        """The same logins as in the browser where it was clicked."""
-        lease = self.server.fleet.leases.get(browser)
-        if browser == MAIN or lease is None or lease.task is None:
-            return {"logins": browser == MAIN}
-        chosen = choices_of(lease.task)
-        return {"logins": chosen["logins"], "login_sites": chosen["login_sites"]}
+
+def logins_of(fleet: Fleet, browser: str) -> dict[str, Any]:
+    """The same logins as in the browser where something was clicked."""
+    lease = fleet.leases.get(browser)
+    if browser == MAIN or lease is None or lease.task is None:
+        return {"logins": browser == MAIN}
+    chosen = choices_of(lease.task)
+    return {"logins": chosen["logins"], "login_sites": chosen["login_sites"]}
 
 
 def script_for(url: str, clues: dict[str, Any], alert: Any) -> str:
+    return SCRIPT.format(url=url, read=read_part(clues, alert))
+
+
+def read_part(clues: dict[str, Any], alert: Any) -> str:
+    """The end of a script: what is in the part that was clicked, and when to raise an alarm."""
     known = {k: clues[k] for k in ("kind", "tag", "css", "path", "label", "sample", "names")}
     text = pformat(json.loads(json.dumps(known)), width=96, sort_dicts=False)
     report = REPORT
@@ -102,4 +108,4 @@ def script_for(url: str, clues: dict[str, Any], alert: Any) -> str:
         except (TypeError, ValueError):
             raise Problem("Enter the limit as a number.") from None
         report = ALERT.format(sign="<" if alert.get("when") != "above" else ">", limit=limit)
-    return SCRIPT.format(url=url, clues=text, report=report)
+    return f"clues = {text}\n{report}"

@@ -16,6 +16,7 @@ from .test_agent import TOKEN, Script, ask, browsers, code, flow, sandbox, say  
 from .test_routines import script as save
 from .test_rows import DOUBLE, Clerks
 from .test_rows import save as save_row
+from .test_show import STEPS, shown  # noqa: F401
 from .test_team import WHERE, Crew, delegate
 from .test_watch import picks  # noqa: F401
 
@@ -576,7 +577,7 @@ async def test_allowing_a_step_from_a_notification(ui):
     push = {"origin": ui.url.split("/#")[0], "registrationId": await known}
     await cdp.send("ServiceWorker.deliverPushMessage", {**push, "data": json.dumps(message)})
 
-    shown = """async () => {
+    titles = """async () => {
         const registration = await navigator.serviceWorker.ready;
         for (let i = 0; i < 100; i++) {
             const [one] = await registration.getNotifications();
@@ -584,7 +585,7 @@ async def test_allowing_a_step_from_a_notification(ui):
             await new Promise((done) => setTimeout(done, 50));
         }
     }"""
-    assert await ui.evaluate(shown) == {"title": "Needs you", "actions": ["Allow", "Refuse"]}
+    assert await ui.evaluate(titles) == {"title": "Needs you", "actions": ["Allow", "Refuse"]}
     [worker] = [w for w in ui.context.service_workers if w.url.startswith(push["origin"])]
     await worker.evaluate("""async () => {
         const [notification] = await registration.getNotifications();
@@ -696,6 +697,37 @@ async def test_watching_a_part_of_a_page(ui, picks):  # noqa: F811
     await expect(ui.locator("#routines-title")).to_have_text("Walnut desk on shop.test")
     [routine] = ui.flow.server.routines.store.routines.values()
     assert "now < 400.0" in routine.script and routine.schedule == {"every": 60}
+
+
+async def test_showing_a_task_once(ui, shown):  # noqa: F811
+    await ui.get_by_role("link", name="Routines", exact=True).click()
+    await ui.get_by_role("link", name="Show it once").click()
+    panel = ui.get_by_role("complementary", name="What Flow has seen")
+    await expect(panel.locator("li")).to_have_text(["Open https://www.power.test/"])
+    shown["steps"] = STEPS
+    await expect(panel.locator("li")).to_have_count(7)
+    await expect(panel.locator("li.left-out")).to_have_count(3)
+    await expect(panel).to_contain_text("You have signed in to power.test")
+    await panel.locator("li", has_text="Offers").hover()
+    await panel.get_by_role("button", name="Leave out: Click “Offers”").click()
+    await panel.get_by_role("button", name="Done").click()
+    await panel.get_by_role("button", name="Only that it is done").click()
+    form = ui.get_by_role("dialog", name="Save as a routine")
+    await form.get_by_label("Name").fill("The bill")
+    await form.locator("label.toggle", has_text="Try it now").click()
+    await form.get_by_role("button", name="Save").click()
+    await expect(ui.locator("#routines-title")).to_have_text("The bill")
+    [routine] = ui.flow.server.routines.store.routines.values()
+    assert "November" in routine.script and "Offers" not in routine.script
+    await expect(panel).to_have_count(0)
+
+    # Leaving the page ends it as well.
+    await ui.get_by_role("link", name="Browser", exact=True).click()
+    await ui.get_by_role("button", name="Show it once").click()
+    await expect(panel).to_be_visible()
+    await ui.get_by_role("link", name="Files", exact=True).click()
+    await expect(panel).to_have_count(0)
+    assert shown["asked"][-1][0] == "DELETE"
 
 
 async def test_a_plan_before_the_start(ui):

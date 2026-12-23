@@ -34,13 +34,14 @@ cite("exact words", "more words")   keep words of the open page as sources; retu
 data()                              the JSON that the page has loaded, as a list; data(n) gives one
 observe()                           the page state again; full=True for the entire page
 screenshot()                        see the page as an image
+downloaded()                        wait for the file that a click has started to download: its path
 click_at(x, y)                      click a point, for maps and canvases
 check_site("https://…", pages=12)   go through a website and write a report about its faults
 accept_dialogs()                    accept confirm() dialogs for the rest of the cell
 display(figure_or_image)            show a plot or an image to the user
 
 `page`, `context` and `browser` are Playwright objects for everything else, for example \
-page.locator("css"), page.evaluate("js") or page.expect_download(). Never launch a browser \
+page.locator("css"), page.evaluate("js") or page.keyboard.press("Escape"). Never launch a browser \
 yourself. requests, httpx2, bs4, pandas, openpyxl, pypdf, PIL and matplotlib are installed; add \
 others with !pip install. The user can download files that you save in the working directory, \
 and browser downloads appear in its folder downloads.
