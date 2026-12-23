@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import TYPE_CHECKING, Any
 
 from starlette.exceptions import HTTPException
@@ -37,6 +38,15 @@ class Personal:
             Route("/api/logins", self.put_login, methods=post),
             Route("/api/logins", self.clear_logins, methods=delete),
             Route("/api/logins/{id}", self.delete_login, methods=delete),
+            Route("/api/passkeys", self.get_passkeys),
+            Route("/api/passkeys", self.use_passkeys, methods=put),
+            Route("/api/passkeys", self.put_passkeys_away, methods=delete),
+            Route("/api/mailbox", self.get_mailbox),
+            Route("/api/mailbox", self.put_mailbox, methods=put),
+            Route("/api/mailbox", self.delete_mailbox, methods=delete),
+            Route("/api/manager", self.get_manager),
+            Route("/api/manager", self.put_manager, methods=put),
+            Route("/api/manager", self.delete_manager, methods=delete),
             Route("/api/browser/settings", self.get_settings),
             Route("/api/browser/settings", self.put_settings, methods=put),
             Route("/api/browser/sites", self.list_sites),
@@ -62,6 +72,55 @@ class Personal:
         self.server.vault.clear()
         return Response(status_code=204)
 
+    # -- passkeys, in the user's own window -----------------------------------------------
+
+    def _passkeys(self, state: dict[str, Any]) -> JSONResponse:
+        """Keep what is new. The page only learns the names."""
+        vault = self.server.vault
+        known = {passkey["credentialId"] for passkey in vault.passkeys()}
+        new = [
+            vault.keep_passkey(passkey).public()
+            for passkey in state["changed"] if passkey["credentialId"] not in known
+        ]  # fmt: skip
+        for passkey in state["changed"]:
+            if passkey["credentialId"] in known:
+                vault.keep_passkey(passkey)
+        return JSONResponse({"on": state["on"], "new": new, "saved": len(vault.passkeys())})
+
+    async def get_passkeys(self, _: Request) -> JSONResponse:
+        return self._passkeys(await self.server.sandbox.changed_passkeys())
+
+    async def use_passkeys(self, _: Request) -> JSONResponse:
+        self._not_while_in_use()
+        return self._passkeys(await self.server.sandbox.passkeys(self.server.vault.passkeys()))
+
+    async def put_passkeys_away(self, _: Request) -> JSONResponse:
+        return self._passkeys(await self.server.sandbox.passkeys(None))
+
+    # -- help with signing in -------------------------------------------------------------
+
+    async def get_mailbox(self, _: Request) -> JSONResponse:
+        return JSONResponse(self.server.mailbox.public())
+
+    async def put_mailbox(self, request: Request) -> JSONResponse:
+        await self.server.mailbox.put(await body_of(request))
+        return JSONResponse(self.server.mailbox.public())
+
+    async def delete_mailbox(self, _: Request) -> Response:
+        self.server.mailbox.remove()
+        return Response(status_code=204)
+
+    async def get_manager(self, _: Request) -> JSONResponse:
+        return JSONResponse(self.server.manager.public())
+
+    async def put_manager(self, request: Request) -> JSONResponse:
+        await self.server.manager.put(await body_of(request))
+        return JSONResponse(self.server.manager.public())
+
+    async def delete_manager(self, _: Request) -> Response:
+        await self.server.manager.remove()
+        return Response(status_code=204)
+
     # -- the browser ----------------------------------------------------------------------
 
     def _not_while_in_use(self) -> None:
@@ -81,7 +140,9 @@ class Personal:
         return JSONResponse(await self.server.sandbox.change_settings(body))
 
     async def list_sites(self, _: Request) -> JSONResponse:
-        return JSONResponse(await self.server.sandbox.sites())
+        fresh = self.server.settings.fresh
+        sites = await self.server.sandbox.sites()
+        return JSONResponse([{**site, "fresh": fresh.get(site["site"], 0)} for site in sites])
 
     async def forget_site(self, request: Request) -> Response:
         self._not_while_in_use()
@@ -96,9 +157,19 @@ class Personal:
         if not body:  # the extension wants to know whether its token is right
             return JSONResponse({})
         cookies = importer.cookies(body["cookies"]) if body.get("cookies") else []
-        return JSONResponse(
-            await self._bring_in(cookies, body.get("bookmarks"), body.get("settings"))
-        )
+        result = await self._bring_in(cookies, body.get("bookmarks"), body.get("settings"))
+        if isinstance(body.get("kept"), list):
+            self._note_fresh(body["kept"], body.get("renewed") or [])
+        return JSONResponse(result)
+
+    def _note_fresh(self, kept: list[Any], renewed: list[Any]) -> None:
+        """The extension sends these again when they change. Remembered to be shown."""
+        settings, now = self.server.settings, time.time()
+        settings.fresh = {
+            str(site): now if site in renewed else settings.fresh.get(str(site), now)
+            for site in kept[:500]
+        }
+        settings.save()
 
     async def import_file(self, request: Request) -> JSONResponse:
         """A file that some program has exported. Its content says what it is."""
@@ -113,7 +184,8 @@ class Personal:
         return JSONResponse({"passwords": self.server.vault.add_many(importer.passwords(text))})
 
     async def _bring_in(self, cookies: Any, bookmarks: Any, settings: Any) -> dict[str, Any]:
-        self._not_while_in_use()
+        if cookies or bookmarks or settings:
+            self._not_while_in_use()
         result: dict[str, Any] = {}
         sandbox = self.server.sandbox
         values = settings if isinstance(settings, dict) else {}

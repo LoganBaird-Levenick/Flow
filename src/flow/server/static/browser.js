@@ -1,13 +1,17 @@
 // The user's own browser: a live view, its settings, and what can be brought over.
 import { showBring } from "./bring.js";
 import { field, segments, select, toggle } from "./controls.js";
-import { $, api, attempt, h, icon, keep, toast } from "./dom.js";
+import { $, api, attempt, h, icon, keep, recall, remember, toast } from "./dom.js";
 import { LiveView } from "./windows.js";
 
 const TABS = [["", "Live", "monitor"], ["settings", "Settings", "settings"], ["bring", "Bring over", "puzzle"]];
 
+const LOOK_MS = 4000;
+
 let view = null;
 let shown = null;
+let looking = 0; // the timer that asks for new passkeys
+let busy = false; // a task uses the browser
 
 export function showBrowser(tab, main) {
   const changed = tab !== shown;
@@ -28,6 +32,9 @@ export function leaveBrowser() {
 }
 
 function closeLive() {
+  if (view && looking) api("DELETE", "passkeys").then(tellPasskeys).catch(() => {});
+  clearInterval(looking);
+  looking = 0;
   view?.close();
   view = null;
   $("browser-controls").replaceChildren();
@@ -40,12 +47,52 @@ function showLive(main) {
     $("browser-desk").replaceChildren(view.root);
   }
   const session = main?.session;
-  view.locked = Boolean(session) && session.status !== "paused" && session.status !== "waiting";
+  busy = Boolean(session);
+  view.locked = busy && session.status !== "paused" && session.status !== "waiting";
   const task = session && (session.parent || session.id);
   keep($("browser-controls"), [task, session?.title], () => [
     h("span", { className: "hint", id: "browser-hint" }, ...(session ? ["In use by ", h("a", { href: `#/task/${task}` }, session.title)] : ["Sign in to sites here, and tasks can use them."])),
+    session ? null : passkeySwitch(),
     view.pasteButton(),
   ]);
+}
+
+// -- passkeys -----------------------------------------------------------------------------
+
+function tellPasskeys({ new: made }) {
+  for (const login of made) toast(`Passkey for ${login.site} saved`, "user-key");
+}
+
+/** While it is on, sites in this window can make and ask for passkeys. */
+function passkeySwitch() {
+  const node = h("button", { type: "button", className: "chip", "aria-pressed": "false", title: "Sites can make a passkey for Flow here, and ask for those that are saved" }, icon("user-key"), "Passkeys");
+  const show = (on) => { node.setAttribute("aria-pressed", String(on)); node.classList.toggle("on", on); };
+  const look = async (method) => {
+    if (busy || !view) return;
+    const state = await api(method, "passkeys");
+    tellPasskeys(state);
+    show(state.on);
+    return state.on;
+  };
+  const start = async () => {
+    if (!await look("PUT")) return;
+    clearInterval(looking);
+    // A task may have had the browser in between, and then it is off.
+    looking = setInterval(() => look("GET").then((on) => { if (on === false) return look("PUT"); }).catch(() => {}), LOOK_MS);
+  };
+  node.onclick = attempt(async () => {
+    const on = node.getAttribute("aria-pressed") !== "true";
+    remember("flow-passkeys", on);
+    if (on) {
+      await start();
+      return toast("Now add a passkey in the settings of your account on a site.", "user-key");
+    }
+    clearInterval(looking);
+    looking = 0;
+    await look("DELETE");
+  });
+  if (recall("flow-passkeys", false)) start().catch(() => {});
+  return node;
 }
 
 // -- settings -----------------------------------------------------------------------------

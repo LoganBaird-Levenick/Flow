@@ -10,12 +10,15 @@ A click that sends, buys or deletes something is held back in the page until it 
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from ..sandbox.sensitive import kind_of
 from . import money, review
+from .mailbox import Mailbox
+from .managers import Manager, ManagerError
 from .models import ChatModel
 from .safety import Safety
 from .sandbox import CellResult, Sandbox
@@ -31,6 +34,10 @@ OUTCOMES = {
     "see whether it is the right account.",
     "needs_code": "{site} asks for a verification code. Call ask_user, so that the user can enter "
     "it in the browser window.",
+    "wrong_code": "{site} did not accept the code from the user's mail. Call ask_user, so that the "
+    "user can enter the right one in the browser window.",
+    "no_password": "{site} asks for a password, and the user has saved none for {user}. Call "
+    "ask_user and let the user sign in, in the browser window.",
     "rejected": "{site} did not accept the saved login for {user}. Do not try it again: the "
     "account could be locked. Tell the user.",
     "elsewhere": "The form is on {detail}, and the saved login is for {site} only, so it was not "
@@ -42,16 +49,34 @@ OUTCOMES = {
 }
 
 
+NOTHING_SAVED = (
+    "There is no saved login for {host} that this task may use. Call ask_user and let the user "
+    "sign in, in the browser window."
+)
+
+
+def _which(host: str, names: list[str]) -> str:
+    known = ", ".join(repr(name) for name in names[:20])
+    return f"There are several logins for {host}. Give one as `account`: {known}."
+
+
+def _failed(reason: str) -> dict[str, Any]:
+    return {"status": "failed", "url": "", "detail": reason}
+
+
 class Steps:
     def __init__(
         self, session: Session, sandbox: Sandbox, vault: Vault, routines: Routines,
-        safety: Safety, connect: Callable[[], Awaitable[ChatModel]], limit: int,
+        safety: Safety, mailbox: Mailbox, manager: Manager,
+        connect: Callable[[], Awaitable[ChatModel]], limit: int,
     ) -> None:  # fmt: skip
         self.session = session
         self.sandbox = sandbox
         self.vault = vault
         self.routines = routines
         self.safety = safety
+        self.mailbox = mailbox
+        self.manager = manager
         self.connect = connect  # to the model that takes the second look
         self.limit = limit
         self.stopped: set[str] = set()  # sites that may only be read, and wanted to send
@@ -283,17 +308,15 @@ class Steps:
 
     def usable_logins(self) -> list[Entry]:
         """The saved logins this task may use."""
+        return [entry for entry in self.vault.entries.values() if self.may_use_login(entry.site)]
+
+    def may_use_login(self, host: str) -> bool:
+        """Whether the choices of this task leave room for a login on a site."""
         session = self.session
-        if not session.logins:
-            return []
         limits = [s for s in (session.sites, session.login_sites, session.use_sites) if s]
-        return [
-            entry for entry in self.vault.entries.values()
-            if all(
-                any(under(entry.site, site) or under(site, entry.site) for site in sites)
-                for sites in limits
-            )
-        ]  # fmt: skip
+        return session.logins and all(
+            any(under(host, site) or under(site, host) for site in sites) for sites in limits
+        )
 
     async def sign_in(self, id: str, site: str, account: str) -> tuple[bool, str]:
         """Use a saved login. The model learns whether it worked, and nothing else."""
@@ -302,30 +325,73 @@ class Steps:
         if account:
             found = [e for e in found if e.username.lower() == account.lower()] or found
         host = host_of(site) or site
+        if not found and self.manager.on and self.may_use_login(host):
+            return await self._sign_in_from_outside(id, host, account)
         if not found:
-            return False, (
-                f"There is no saved login for {host} that this task may use. Call ask_user and "
-                "let the user sign in, in the browser window."
-            )
+            return False, NOTHING_SAVED.format(host=host)
         if len(found) > 1:
-            names = ", ".join(repr(entry.username) for entry in found[:20])
-            return False, f"There are several logins for {host}. Give one as `account`: {names}."
+            return False, _which(host, [entry.username for entry in found])
         entry = found[0]
         if trouble := await self._may_sign_in(entry.site):
             return False, trouble
         self.session.emit("sign_in", id=id, site=entry.site, account=entry.username)
         try:
-            result = await self.sandbox.sign_in(self.session.browser, self.vault.reveal(entry))
+            login = self.vault.reveal(entry)
         except VaultError as error:
-            result = {"status": "failed", "url": "", "detail": str(error)}
+            return self._signed_in(id, entry.site, entry.username, _failed(str(error)))
+        result = await self._type_in(id, login)
+        for passkey in result.get("passkeys", []):  # each use is counted
+            self.vault.keep_passkey(passkey)
+        return self._signed_in(id, entry.site, entry.username, result)
+
+    async def _sign_in_from_outside(self, id: str, host: str, account: str) -> tuple[bool, str]:
+        """With a login that the user's password manager hands over for this once."""
+        if trouble := await self._may_sign_in(host):
+            return False, trouble
+        self.session.emit("sign_in", id=id, site=host, account=account)
+        if self.manager.asks:
+            self.session.emit("sign_in_waits", id=id, text="Waiting for your yes in Bitwarden")
+        try:
+            found = await self.manager.find(host)
+        except ManagerError as error:
+            return self._signed_in(id, host, account, _failed(str(error)))
+        if account:
+            found = [f for f in found if f.username.lower() == account.lower()] or found
+        if len(found) != 1:
+            self.session.emit("signed_in", id=id, status="failed", detail="")
+            if found:
+                return False, _which(host, [login.username for login in found])
+            return False, NOTHING_SAVED.format(host=host)
+        login = found[0]
+        result = await self._type_in(id, {
+            "site": login.site, "url": "", "username": login.username,
+            "password": login.password, "code": login.code,
+        })  # fmt: skip
+        return self._signed_in(id, host, login.username, result)
+
+    async def _type_in(self, id: str, login: dict[str, Any]) -> dict[str, Any]:
+        """Sign in, with a code from the user's mail if the site sends one."""
+        started = time.time()
+        browser = self.session.browser
+        result = await self.sandbox.sign_in(browser, login)
+        if result["status"] == "needs_code" and not login["code"] and self.mailbox.on:
+            self.session.emit("sign_in_waits", id=id, text="Waiting for the code in your mail")
+            # A clock that is a little off must not hide the mail.
+            code = await self.mailbox.code_for(login["site"], started - 60)
+            if code:
+                result = await self.sandbox.enter_code(browser, login["site"], code)
+        return result
+
+    def _signed_in(
+        self, id: str, site: str, username: str, result: dict[str, Any]
+    ) -> tuple[bool, str]:
         self.session.emit("signed_in", id=id, status=result["status"], detail=result["detail"])
         ok = result["status"] in ("signed_in", "already")
         if ok:
-            self.routines.note_sign_in(self.session, entry.site)
+            self.routines.note_sign_in(self.session, site)
         text = OUTCOMES.get(result["status"], OUTCOMES["failed"]).format(
-            site=entry.site, user=entry.username or "the user", url=result["url"],
-            detail=result["detail"],
-        )  # fmt: skip
+            site=site, user=username or "the user", url=result["url"], detail=result["detail"]
+        )
         return ok, text
 
     async def _may_sign_in(self, site: str) -> str:

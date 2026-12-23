@@ -90,7 +90,23 @@ class Sandbox:
         response = await self.request("POST", "/browsers", json=body, timeout=90)
         return response.json()["id"]
 
-    async def sign_in(self, id: str, login: dict[str, str]) -> dict[str, str]:
+    async def enter_code(self, id: str, site: str, code: str) -> dict[str, Any]:
+        """Type a one-time code into the page of a site that asks for one."""
+        path = f"/browsers/{quote(id, safe='')}/code"
+        body = {"site": site, "code": code}
+        return (await self.request("POST", path, json=body, timeout=90)).json()
+
+    async def passkeys(self, wanted: list[dict[str, Any]] | None) -> dict[str, Any]:
+        """Let the user's own window use these passkeys, and hear about new ones. None: stop."""
+        if wanted is None:
+            return (await self.request("DELETE", "/passkeys")).json()
+        return (await self.request("PUT", "/passkeys", json={"passkeys": wanted})).json()
+
+    async def changed_passkeys(self) -> dict[str, Any]:
+        """Those that were made or used since the last time."""
+        return (await self.request("GET", "/passkeys")).json()
+
+    async def sign_in(self, id: str, login: dict[str, Any]) -> dict[str, Any]:
         """Type a saved password into a page. Closes the REPLs of this browser."""
         path = f"/browsers/{quote(id, safe='')}/sign_in"
         return (await self.request("POST", path, json=login, timeout=120)).json()

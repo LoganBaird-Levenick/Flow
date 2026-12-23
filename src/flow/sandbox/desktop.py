@@ -35,8 +35,9 @@ from .fence import Fence
 from .guard import Guard, Rules, visit
 from .kernels import KernelConfig
 from .pages import host_of
+from .passkeys import Keyring, Passkey
 from .settings import DEFAULTS, belongs, site_of
-from .signin import Login, sign_in
+from .signin import Login, enter_code, sign_in
 
 log = logging.getLogger("flow.desktop")
 
@@ -265,6 +266,7 @@ class Browser:
         self.bookmarks_added = 0
         self.guard: Guard | None = None
         self.fence: Fence | None = None
+        self.keyring: Keyring | None = None  # while the user works with passkeys
         self._fencing: asyncio.Task[None] | None = None
         self.fenced = asyncio.Event()  # nothing is sent from pages that are only to be read
         if not self.use_sites:
@@ -360,7 +362,7 @@ class Browser:
         if self._fencing:
             self._fencing.cancel()
             await asyncio.gather(self._fencing, return_exceptions=True)
-        for watcher in (self.guard, self.fence):
+        for watcher in (self.guard, self.fence, self.keyring):
             if watcher:
                 await watcher.close()
         for service in reversed(self.services):
@@ -605,6 +607,30 @@ class Browser:
             return await sign_in(await self.address(), await self.pages(), login)
         except FAILURES as error:
             raise BrowserError(f"The browser does not respond: {error}") from None
+
+    async def enter_code(self, site: str, code: str) -> dict[str, Any]:
+        """The rest of signing in, after a code has come."""
+        try:
+            return await enter_code(await self.address(), await self.pages(), site, code)
+        except FAILURES as error:
+            raise BrowserError(f"The browser does not respond: {error}") from None
+
+    async def use_passkeys(self, passkeys: list[Passkey]) -> None:
+        """Give the user's window a security key. It is gone before an agent gets in."""
+        await self.put_passkeys_away()
+        try:
+            self.keyring = Keyring(await self.address(), passkeys)
+            await self.keyring.open()
+        except FAILURES as error:
+            raise BrowserError(f"The browser does not respond: {error}") from None
+
+    async def put_passkeys_away(self) -> list[Passkey]:
+        """Returns those that nobody has asked about yet."""
+        keyring, self.keyring = self.keyring, None
+        if keyring is None:
+            return []
+        await keyring.close()
+        return keyring.take_changed()
 
     async def watch(
         self, on_held: Callable[[dict[str, Any]], None], rules: Rules | None = None

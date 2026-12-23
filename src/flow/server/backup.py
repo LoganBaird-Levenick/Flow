@@ -97,10 +97,10 @@ class Backup:
         settings.save()
         return {"models": len(saved)}
 
-    async def _logins(self) -> list[dict[str, str]]:
+    async def _logins(self) -> list[dict[str, Any]]:
         return self.server.vault.export()
 
-    async def _restore_logins(self, rows: list[dict[str, str]]) -> dict[str, int]:
+    async def _restore_logins(self, rows: list[dict[str, Any]]) -> dict[str, int]:
         count = self.server.vault.add_many(rows)
         return {"logins": count["added"] + count["updated"]}
 

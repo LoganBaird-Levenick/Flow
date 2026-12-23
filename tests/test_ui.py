@@ -215,6 +215,33 @@ async def test_the_limits_of_a_task_and_a_click_that_is_held(ui, browsers):  # n
     assert latest(ui).approve == "each"
 
 
+async def test_help_with_signing_in(ui, browsers):  # noqa: F811
+    vault = ui.flow.server.vault
+    vault.put({"site": "shop.test", "username": "me", "password": "pw"})
+    await ui.get_by_role("link", name="Logins").click()
+    helpers = ui.locator("#logins .item.wraps")
+    await expect(helpers).to_have_count(3)
+    await helpers.filter(has_text="Codes from your mail").get_by_role("button").click()
+    await ui.get_by_label("Mail address").fill("me@outlook.com")
+    await ui.get_by_label("Password", exact=True).fill("secret")
+    await ui.get_by_role("button", name="Connect", exact=True).last.click()
+    await expect(ui.get_by_text("Microsoft does not let programs")).to_be_visible()
+    await ui.keyboard.press("Escape")
+
+    key = {"credentialId": "c", "rpId": "shop.test", "privateKey": "P", "userName": "me"}
+    await ui.get_by_role("button", name="Add a passkey").click()
+    passkeys = ui.get_by_role("button", name="Passkeys")
+    await expect(passkeys).to_have_attribute("aria-pressed", "true")
+    await passkeys.click()
+    await expect(passkeys).to_have_attribute("aria-pressed", "false")
+    browsers.new_passkeys = [key]
+    await passkeys.click()
+    await expect(ui.get_by_text("Passkey for shop.test saved")).to_be_visible()
+    await ui.get_by_role("link", name="Logins").click()
+    await expect(ui.locator("#logins .item").first).to_contain_text("Passkey")
+    assert browsers.browsers["main"].keyring is None  # it is put away with the window
+
+
 async def test_logins_and_money_for_one_task(ui, browsers):  # noqa: F811
     for host in ("shop.test", "mail.test"):
         browsers.cookies.append({"domain": host, "name": "a", "value": "b"})
@@ -361,7 +388,7 @@ async def test_logins(ui, browsers):  # noqa: F811
         ]
     )
     await expect(ui.locator("#toasts")).to_contain_text("1 login added")
-    await expect(ui.locator("#logins .item")).to_have_count(2)
+    await expect(ui.locator("#logins .item:not(.wraps)")).to_have_count(2)
 
     browsers.cookies = [{"domain": ".mail.test", "name": "s", "value": "x"}]
     await ui.reload()

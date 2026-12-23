@@ -86,6 +86,18 @@ get there, all under **Browser** and **Logins**:
   you. Exports of Chrome, Edge, Firefox, Safari, Bitwarden and 1Password can be imported.
 - **Sign in yourself** in the window under **Browser**, once. It stays signed in.
 
+More that helps, all optional:
+
+- **Passkeys.** Switch on **Passkeys** in your browser in Flow and add one in the settings of your
+  account on a site. Flow keeps it, encrypted, and signs in with it. The passkeys on your phone and
+  in your other browsers stay as they are.
+- **Codes from your mail.** When a site mails a code to confirm a sign-in, Flow takes it from the
+  mailbox you connect under **Logins** (IMAP; Gmail and others want an app password for this).
+- **Bitwarden.** Flow asks for the one login that a task needs. With Bitwarden's Agent Access, an
+  early preview, you allow each one on your computer. With `bw serve` it also works for Vaultwarden.
+- **Logins that stay fresh.** Tick **Keep these logins fresh** in the extension, and Flow gets the
+  new session when you sign in to one of these sites again in your everyday browser.
+
 Some sites tie a login to one device, or ask for a new one when the address changes. There, sign in
 yourself. Flow does not solve CAPTCHAs; it stops and asks you.
 

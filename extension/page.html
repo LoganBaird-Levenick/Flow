@@ -40,7 +40,13 @@
           <div id="sites" hidden>
             <div class="row"><input type="search" id="search" placeholder="Search sites" aria-label="Search sites"><span class="hint" id="selected" role="status"></span></div>
             <ul id="list" aria-label="Sites"></ul>
+            <label class="toggle"><span><strong>Keep these logins fresh</strong><small>When you sign in to one of them again here, Flow gets the new session as well. The extension then keeps its access to these sites.</small></span><input type="checkbox" role="switch" id="keep"></label>
           </div>
+        </div>
+        <div class="panel" id="kept" hidden>
+          <p><strong>Kept fresh</strong></p>
+          <ul id="kept-list" aria-label="Kept fresh"></ul>
+          <p class="problem" id="kept-problem" hidden></p>
         </div>
       </section>
 

@@ -10,8 +10,9 @@ from playwright.async_api import async_playwright
 
 from flow.sandbox.devtools import DevTools, devtools
 from flow.sandbox.guard import Guard, Rules
+from flow.sandbox.passkeys import Keyring
 from flow.sandbox.settings import belongs, site_of
-from flow.sandbox.signin import Login, sign_in
+from flow.sandbox.signin import Login, enter_code, sign_in
 
 from .site import CODE, PASSWORD, USER, serve
 
@@ -182,3 +183,49 @@ async def test_a_lost_connection_is_an_error(chrome):
             await connection.send("Browser.getVersion")
     with pytest.raises(ValueError):
         await devtools(address(chrome), "No.such")
+
+
+async def test_a_passkey_is_made_and_used(browser, site):
+    """The user makes one in the window, and Flow signs in with it later."""
+    base = f"http://localhost:{site.server_port}"
+    ring = Keyring(address(browser.chrome), [])
+    await ring.open()
+    await browser.goto(f"{base}/security")
+    await browser.get_by_text("Create a passkey").click()
+    await browser.get_by_text("Your passkey is ready").wait_for()
+    [passkey] = ring.take_changed()
+    assert (passkey["rpId"], passkey["userName"]) == ("localhost", "ada@example.com")
+    assert passkey["privateKey"] and ring.take_changed() == []
+    other = await browser.context.new_page()  # the user signs in with it in another tab
+    await other.goto(f"{base}/passkey-login")
+    await other.get_by_text("Sign in with a passkey").click()
+    await other.get_by_text("Welcome Ada").wait_for()
+    [used] = ring.take_changed()
+    assert used["signCount"] == passkey.get("signCount", 0) + 1
+    await ring.close()
+
+    for path in ("/passkey-login", "/passkey-login?auto"):
+        await browser.context.clear_cookies()
+        saved = Login("localhost", "", "", f"{base}{path}", passkeys=[used])
+        assert passkey["privateKey"] not in repr(saved)
+        result = await sign_in(address(browser.chrome), [], saved)
+        assert result["status"] == "signed_in", result
+        [used] = result["passkeys"]
+    assert site.log == ["passkey made", *["passkey right"] * 3]
+
+    # Nothing of it is left for the agent
+    await browser.goto(f"{base}/passkey-login")
+    script = """() => Promise.race([navigator.credentials.get({publicKey: {
+        challenge: new Uint8Array(32)}}).then(() => "found", (error) => error.name),
+        new Promise((done) => setTimeout(done, 1500, "nothing"))])"""
+    assert await browser.evaluate(script) != "found"
+
+
+async def test_a_code_is_typed_in_afterwards(browser, site):
+    base = f"http://127.0.0.1:{site.server_port}"
+    result = await login(browser.chrome, f"{base}/steps")
+    assert result["status"] == "needs_code"
+    for code, status in (("999999", "wrong_code"), (CODE, "signed_in")):
+        result = await enter_code(address(browser.chrome), tabs(browser.chrome), "127.0.0.1", code)
+        assert result["status"] == status
+    assert site.log == ["steps wrong", "steps right"]

@@ -7,8 +7,10 @@ import httpx2 as httpx
 import pytest
 
 from flow.server.access import COOKIE
+from flow.server.managers import Found
 from flow.server.models import Message, Reply, ToolCall
 from flow.server.models.text_tools import parse
+from flow.server.vault import Vault
 
 from .test_agent import TOKEN, Script, browsers, code, flow, sandbox, say  # noqa: F401
 
@@ -285,6 +287,82 @@ async def test_history_is_cleaned_when_the_tools_change(flow):  # noqa: F811
     await flow.post("message", text="c")
     await flow.finish()
     assert flow.model.seen[0][1].native is None and session.told
+
+
+async def test_codes_from_mail_and_logins_from_a_manager(flow, browsers):  # noqa: F811
+    server = flow.server
+    server.vault.put({"site": "shop.test", "username": "me", "password": "pw"})
+    server.settings.mailbox = {"host": "mail.test"}
+    asked = []
+
+    async def code_for(site, since):
+        asked.append(site)
+        return "424242"
+
+    async def find(site):
+        asked.append(f"manager {site}")
+        if site == "none.test":
+            return []
+        return [
+            Found(site, "you", "secret"),
+            *([Found(site, "b", "x")] if site == "two.test" else []),
+        ]
+
+    server.mailbox.code_for, server.manager.find = code_for, find
+    browsers.sign_in_result = {"status": "needs_code", "url": "u", "detail": ""}
+    await flow.begin("go", sign_in("shop.test"), say("ok"))
+    await flow.finish()
+    assert asked == ["shop.test"] and browsers.log[-1] == "code shop.test 424242"
+    assert flow.events("signed_in")[-1]["status"] == "signed_in"
+    assert "mail" in flow.events("sign_in_waits")[0]["text"]
+    assert "424242" not in str(flow.model.seen) and "secret" not in str(flow.model.seen)
+
+    server.settings.manager = {"kind": "ask"}
+    browsers.sign_in_result = {"status": "signed_in", "url": "u", "detail": ""}
+    await flow.begin(
+        "go", sign_in("new.test"), sign_in("two.test"), sign_in("none.test"), say("ok")
+    )  # fmt: skip
+    await flow.finish()
+    assert "sign_in also asks the user's password manager" in flow.model.seen[0][0].text
+    results = [m.text for m in flow.model.seen[-1] if m.role == "tool"]
+    assert "signed in to new.test as you" in results[0] and "'you', 'b'" in results[1]
+    assert "no saved login for none.test" in results[2]
+    assert "sign in new.test you secret " in browsers.log
+    for site in ("new.test", "other.test"):  # only where this task may use logins
+        body = {"logins": True, "login_sites": ["new.test"]}
+        created = await flow.http.post("/api/sessions", json=body)
+        session = server.store.get(created.json()["id"])
+        assert server.steps(session).may_use_login(site) == (site == "new.test")
+
+
+async def test_passkeys_of_the_user(flow, browsers):  # noqa: F811
+    """Made in the user's window, saved with the login, and used up to date."""
+    key = {"credentialId": "c1", "rpId": "shop.test", "privateKey": "PRIVATE", "signCount": 1,
+           "userName": "Me"}  # fmt: skip
+    vault = flow.server.vault
+    vault.put({"site": "shop.test", "username": "me", "password": "pw"})
+    browsers.new_passkeys = [key, {**key, "credentialId": "c2", "rpId": "bank.test"}]
+    state = (await flow.http.put("/api/passkeys")).json()
+    assert state["on"] and state["saved"] == 2 and "PRIVATE" not in str(state)
+    assert [(e.site, e.has_password, e.passkeys) for e in vault.entries.values()] == [
+        ("shop.test", True, 1), ("bank.test", False, 1)
+    ]  # fmt: skip
+    assert "PRIVATE" not in vault.file.read_text()
+    assert (await flow.http.delete("/api/passkeys")).json() == {"on": False, "new": [], "saved": 2}
+
+    browsers.sign_in_result = {
+        "status": "signed_in", "url": "u", "detail": "", "passkeys": [{**key, "signCount": 7}]
+    }  # fmt: skip
+    await flow.http.put("/api/passkeys")
+    await flow.begin("go", sign_in("shop.test"), say("ok"))
+    await flow.finish()
+    assert browsers.browsers["main"].keyring is None  # gone before the agent came
+    [entry] = vault.find("shop.test")
+    [saved] = vault.reveal(entry)["passkeys"]
+    assert saved["signCount"] == 7 and vault.reveal(entry)["password"] == "pw"
+    copy = Vault(flow.server.settings.data_dir / "sessions")
+    copy.add_many(vault.export())
+    assert sorted(p["credentialId"] for p in copy.passkeys()) == ["c1", "c2"]
 
 
 def test_sign_in_and_scripts_work_without_tool_calling():

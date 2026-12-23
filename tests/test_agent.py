@@ -97,6 +97,7 @@ class FakeBrowsers:
         self.rules: list[dict] = []  # what the guard was told to hold back
         self.tabs: list[dict] = []  # sensitive pages that are open
         self.stopped: dict[str, str] = {}  # sites that wanted to send something
+        self.new_passkeys: list[dict] = []  # that the user makes next
         self.sign_in_result = {"status": "signed_in", "url": "", "detail": ""}
         self.settings = dict(DEFAULTS)
         self.bookmarks: dict = {}
@@ -112,6 +113,23 @@ class FakeBrowsers:
         browser.free = asyncio.Event()
         browser.free.set()
         browser.ready = self._nothing
+        browser.keyring = None
+
+        async def put_passkeys_away():
+            keyring, browser.keyring = browser.keyring, None
+            return keyring.take_changed() if keyring else []
+
+        async def use_passkeys(passkeys):
+            new, self.new_passkeys = self.new_passkeys, []
+            self.log.append(f"use {len(passkeys)} passkeys")
+            browser.keyring = SimpleNamespace(take_changed=lambda: new)
+
+        async def enter_code(site, code):
+            self.log.append(f"code {site} {code}")
+            return {"status": "signed_in", "url": "", "detail": ""}
+
+        browser.put_passkeys_away, browser.use_passkeys = put_passkeys_away, use_passkeys
+        browser.enter_code = enter_code
         browser.guard = SimpleNamespace(disarm=self._nothing, decide=self._decide)
 
         def take_stopped():

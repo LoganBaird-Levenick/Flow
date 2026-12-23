@@ -8,6 +8,7 @@ const FAILED = { error: "Error", timeout: "Timed out", "timeout-died": "Timed ou
 const AUTHORS = { agent: "Agent", user: "You", routine: "Script of the routine", script: "Script, tried out", program: "Another program" };
 const SIGNED_IN = {
   signed_in: "Signed in", needs_code: "The site asks for a code", rejected: "The site refused the login",
+  wrong_code: "The site refused the code", no_password: "The site asks for a password",
   elsewhere: "The form is on another site", no_form: "Found no form", already: "Was signed in already", failed: "Did not work",
 };
 
@@ -272,6 +273,11 @@ export class Conversation {
     const node = h("div", { className: "step" }, h("div", { className: "step-line" }, mark, h("span", { className: "what" }, `Signs in to ${site}${account ? ` as ${account}` : ""}`), time));
     this.steps.set(`sign-in-${id}`, { mark, time, label: time });
     this.add(node);
+  }
+
+  on_sign_in_waits({ id, text }) {
+    const step = this.steps.get(`sign-in-${id}`);
+    if (step) step.time.textContent = `${text}…`;
   }
 
   on_signed_in({ id, status, detail }) {

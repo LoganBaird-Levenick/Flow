@@ -33,6 +33,8 @@ from .config import Settings
 from .devices import Devices
 from .fleet import MAIN, Fleet
 from .installation import Installation
+from .mailbox import Mailbox
+from .managers import Manager
 from .mcp import Mcp
 from .models import ChatModel, Message, ModelConfig, ModelError, for_short_answers
 from .personal import Personal, body_of
@@ -66,6 +68,8 @@ class Server:
         self.team = Team(self.store, self.fleet, self.agent)
         self.vault = Vault(settings.data_dir)
         self.safety = Safety(settings)
+        self.mailbox = Mailbox(settings)
+        self.manager = Manager(settings)
         self.devices = Devices(settings)
         self.push = Push(settings, self.devices)
         self.alerts = Alerts(settings, self.push)
@@ -94,7 +98,8 @@ class Server:
 
     def steps(self, session: Session) -> Steps:
         return Steps(
-            session, self.sandbox, self.vault, self.routines, self.safety,
+            session, self.sandbox, self.vault, self.routines, self.safety, self.mailbox,
+            self.manager,
             self.connection(session, brief=True), limit=20_000,
         )  # fmt: skip
 

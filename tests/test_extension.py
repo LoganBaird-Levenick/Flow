@@ -93,6 +93,60 @@ async def test_bringing_over(page, browsers):  # noqa: F811
     await expect(page.locator("#connected")).to_be_visible()
 
 
+async def test_logins_stay_fresh(page, flow, browsers):  # noqa: F811
+    """A picked site is sent again after the user has signed in there anew."""
+    context = page.context
+
+    async def signed_in(value: str, site: str = "mail.test") -> None:
+        await context.add_cookies(
+            [
+                {
+                    "name": "sid",
+                    "value": value * 20,
+                    "domain": f".{site}",
+                    "path": "/",
+                    "httpOnly": True,
+                }
+            ]
+        )
+
+    async def renew() -> None:  # what the alarm does
+        await page.evaluate("import('./fresh.js').then((fresh) => fresh.renew())")
+
+    await signed_in("a")
+    await signed_in("x", "bank.test")
+    await page.get_by_label("Connection code").fill(page.code)
+    await page.get_by_role("button", name="Connect", exact=True).click()
+    await page.get_by_role("button", name="Show the sites").click()
+    await page.get_by_role("checkbox", name="mail.test").check()
+    await page.get_by_role("switch", name="Keep these logins fresh").check()
+    await page.get_by_role("button", name="Bring over").click()
+    await expect(page.locator("#kept-list li")).to_contain_text("mail.test")
+    assert (await page.evaluate("chrome.alarms.getAll()"))[0]["name"] == "fresh"
+    assert list(flow.server.settings.fresh) == ["mail.test"]
+
+    browsers.cookies.clear()
+    await signed_in("y", "bank.test")
+    await renew()
+    assert browsers.cookies == []  # nothing new on the sites that were picked
+    await signed_in("b")
+    await page.wait_for_function("chrome.alarms.get('soon').then(Boolean)")
+    flow.server.fleet.leases["main"].user = flow.server.store.create()  # a task has the browser
+    await renew()
+    assert browsers.cookies == [] and "is using your browser" in (
+        await page.evaluate("chrome.storage.local.get('trouble')"))["trouble"]  # fmt: skip
+    flow.server.fleet.leases["main"].user = None
+    await renew()
+    assert [c["value"] for c in browsers.cookies] == ["b" * 20]
+    [site] = [s for s in (await flow.http.get("/api/browser/sites")).json() if s["fresh"]]
+    assert site["site"] == "mail.test"
+
+    await page.reload()
+    await page.get_by_role("button", name="Stop for mail.test").click()
+    await expect(page.locator("#kept")).to_be_hidden()
+    assert await page.evaluate("chrome.alarms.getAll()") == [] and flow.server.settings.fresh == {}
+
+
 async def test_a_wrong_code(page, browsers):  # noqa: F811
     field, connect = page.get_by_label("Connection code"), page.locator("#connect-button")
     problem = page.locator("#connect-problem")

@@ -15,6 +15,31 @@ PAGES = {
         <label>Email <input name=email type=email></label>
         <label>Password <input name=password type=password></label>
         <button>Sign in</button></form><p role=alert>{error}</p>""",
+    "/security": """<title>Security</title><button>Create a passkey</button><p></p><script>
+        document.querySelector("button").onclick = async () => {
+          const made = await navigator.credentials.create({publicKey: {
+            challenge: new Uint8Array(32), rp: {name: "Site"},
+            user: {id: new Uint8Array([1, 2, 3]), name: "ada@example.com", displayName: "Ada"},
+            pubKeyCredParams: [{type: "public-key", alg: -7}],
+            authenticatorSelection: {residentKey: "required", userVerification: "required"}}});
+          await fetch("/passkey", {method: "POST", body: made.id});
+          document.querySelector("p").textContent = "Your passkey is ready";
+        };</script>""",
+    # With ?auto the page offers passkeys where the name is typed, without a button.
+    "/passkey-login": """<title>Sign in</title><form><input autocomplete="username webauthn"
+        aria-label=Email></form><script>
+        const auto = location.search === "?auto";
+        const enter = async (mediation) => {
+          const shown = await navigator.credentials.get({mediation, publicKey: {
+            challenge: new Uint8Array(32), userVerification: "required"}});
+          await fetch("/passkey-login", {method: "POST", body: shown.id});
+          location = "/home";
+        };
+        if (auto) enter("conditional"); else {
+          document.querySelector("input").autocomplete = "off";
+          const button = document.body.appendChild(document.createElement("button"));
+          button.textContent = "Sign in with a passkey"; button.onclick = () => enter();
+        }</script>""",
     # First the name, then the password, then a code, all by script, as large sites do.
     "/steps": """<title>Sign in</title><div id=app></div><script>
         const app = document.querySelector("#app"), data = {};
@@ -28,7 +53,10 @@ PAGES = {
           setTimeout(() => step("<input type=password name=pw>", "password", () =>
             setTimeout(() => step("<input autocomplete=one-time-code maxlength=6>", "code", async () => {
               const reply = await fetch("/api/login", {method: "POST", body: JSON.stringify(data)});
-              if (reply.ok) location.href = "/home"; else app.innerHTML += "<p role=alert>Wrong</p>";
+              if (reply.ok) location.href = "/home"; else {
+                const note = app.appendChild(document.createElement("p"));
+                note.role = "alert"; note.textContent = "Wrong";
+              }
             }), 300)), 300)), 500);</script>""",
     "/shop": """<title>Shop</title><input id=q placeholder=Search><button onclick="log('search')">Search</button>
         <button id=cart onclick="log('cart')">Add to cart</button>
@@ -87,6 +115,7 @@ addEventListener("connect", (event) => { event.ports[0].onmessage = (e) => send(
 
 class Site(BaseHTTPRequestHandler):
     log: list[str]
+    keys: set[str]
 
     def reply(self, body: str, status: int = 200, **headers: str) -> None:
         data = body.encode()
@@ -138,6 +167,14 @@ class Site(BaseHTTPRequestHandler):
             right = json.loads(body) == {"email": USER, "password": PASSWORD, "code": CODE}
             self.log.append(f"steps {'right' if right else 'wrong'}")
             self.reply("", 200 if right else 403, **({"Set_Cookie": cookie} if right else {}))
+        elif self.path == "/passkey":
+            self.log.append("passkey made")
+            self.keys.add(body)
+            self.reply("")
+        elif self.path == "/passkey-login":
+            right = body in self.keys
+            self.log.append(f"passkey {'right' if right else 'wrong'}")
+            self.reply("", 200 if right else 403, **({"Set_Cookie": cookie} if right else {}))
         elif self.path == "/order":
             self.log.append("order")
             self.reply("<h1>Thank you</h1>")
@@ -153,7 +190,7 @@ class Site(BaseHTTPRequestHandler):
 
 def serve(port: int = 0) -> ThreadingHTTPServer:
     """`server.log` is what visitors did, `server.server_port` where it is."""
-    handler = type("Handler", (Site,), {"log": []})
+    handler = type("Handler", (Site,), {"log": [], "keys": set()})
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.log = handler.log  # type: ignore[attr-defined]
     threading.Thread(target=server.serve_forever, daemon=True).start()

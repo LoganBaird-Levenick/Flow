@@ -104,7 +104,7 @@ class Agent:
         self.leads = session.browsers > 1
         self.system, self.tools = prompts.for_agent(
             leads=self.leads,
-            signs_in=bool(steps.usable_logins()),
+            signs_in=bool(steps.usable_logins()) or (session.logins and steps.manager.on),
             learns=bool(session.routine) and not session.parent,
         )
         self.connect = connect
@@ -208,6 +208,10 @@ class Agent:
             names = sorted({entry.site for entry in logins})
             more = f" and {len(names) - 60} more" if len(names) > 60 else ""
             lines += f"There are saved logins for: {', '.join(names[:60])}{more}.\n"
+        if self.session.logins and self.steps.manager.on:
+            lines += (
+                "sign_in also asks the user's password manager, so try it on other sites, too.\n"
+            )
         return lines
 
     async def _page_state(self) -> str:

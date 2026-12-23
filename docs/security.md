@@ -26,9 +26,28 @@ only for which sites there is a login. When it asks to sign in, the sandbox firs
 agent in that browser, opens the login page in a new tab, and types the password only if the address
 belongs to the site the login was saved for. A local test site aside, that has to be over `https`.
 
+**Your passkeys.** Chrome gets a virtual security key for as long as it is needed: in the tab where
+Flow signs in, or in your own window while **Passkeys** is switched on there. All code of the agent is
+ended before, and the key is taken out before any runs again. The secret part is encrypted like a
+password. This is a passkey in software: whoever gets the volume and its key can use it, which cannot
+happen with a key in hardware.
+
+**Codes from your mail.** Flow opens the mailbox only while it signs in to a site that asks for a code.
+It reads the newest mails since then, marks nothing as read, and uses a code only if the mail names
+that site. The model sees neither the mail nor the code. The password of the mailbox opens all of
+your mail, so a mailbox that only gets such codes is the safer choice.
+
+**Your password manager.** Flow looks there only if nothing is saved, the task may use your logins, and
+the site is one that the task may sign in to. The login has to be saved for that site there, is used
+once and not stored. With Agent Access you allow each one yourself, and it travels end-to-end
+encrypted through Bitwarden's server. With `bw serve` nobody asks, and every program that reaches
+that port can read the whole vault while it runs.
+
 **What the extension sends.** The key in the connection code can add things to Flow and read nothing.
 The extension asks Chrome for access to all sites when you want to see where you are signed in, and
-gives it back when it is done. It has no server and no code from elsewhere.
+gives it back when it is done. If you let it keep logins fresh, it stays allowed on those sites, looks
+every half hour whether their session is a new one, and sends it. It has no server and no code from
+elsewhere.
 
 **What other programs can do.** The key for MCP opens only that connection. With it, a program can
 start tasks, with your logins too if it says so, and see those that it started.

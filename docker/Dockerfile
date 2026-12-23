@@ -22,6 +22,21 @@ RUN mkdir /novnc \
     && tar -xzf /novnc.tgz -C /novnc --strip-components=1 package/core package/vendor package/LICENSE.txt
 
 
+# Asks Bitwarden for one login at a time. Apache-2.0. There is no build for ARM yet, so the image
+# for ARM goes without it.
+FROM base AS bitwarden-amd64
+ADD --checksum=sha256:a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368 \
+    https://github.com/bitwarden/agent-access/releases/download/v0.11.0/aac-linux-x86_64.tar.gz /aac.tgz
+ADD --chmod=644 --checksum=sha256:05ac42df10ae6a3ba4a83e73a015c4c8febeb6650c1a29be8274742c6577a032 \
+    https://raw.githubusercontent.com/bitwarden/agent-access/v0.11.0/LICENSE.txt /bitwarden/LICENSE
+RUN tar -xzf /aac.tgz -C /bitwarden --no-same-owner aac
+
+FROM base AS bitwarden-arm64
+RUN mkdir /bitwarden
+
+FROM bitwarden-${TARGETARCH} AS bitwarden
+
+
 FROM base AS server
 LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Flow" \
     org.opencontainers.image.description="Flow, an agentic browser: the UI and the agent" \
@@ -37,7 +52,8 @@ COPY --from=novnc /novnc /usr/local/lib/python3.13/site-packages/flow/server/sta
 RUN groupadd --gid 10001 flow \
     && useradd --uid 10001 --gid flow --no-create-home --home-dir /data flow \
     && install -d -o flow -g flow -m 0700 /data
-ENV FLOW_HOST=0.0.0.0 FLOW_PORT=7860 FLOW_DATA_DIR=/data
+COPY --from=bitwarden /bitwarden /opt/bitwarden
+ENV FLOW_HOST=0.0.0.0 FLOW_PORT=7860 FLOW_DATA_DIR=/data FLOW_AAC=/opt/bitwarden/aac
 USER flow
 WORKDIR /data
 VOLUME /data

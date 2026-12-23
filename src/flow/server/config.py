@@ -19,7 +19,9 @@ from .problems import Problem
 KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
-KEPT = ("active", "address", "alerts", "checks", "keep_days", "safety")
+KEPT = (
+    "active", "address", "alerts", "checks", "fresh", "keep_days", "mailbox", "manager", "safety",
+)  # fmt: skip
 
 
 @dataclass
@@ -34,8 +36,11 @@ class Settings:
     address: str = ""  # where other devices open Flow, for example https://my-pc.tail1234.ts.net
     alerts: dict[str, Any] = field(default_factory=dict)  # see alerts.py
     checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
+    fresh: dict[str, float] = field(default_factory=dict)  # when the extension last sent a session
     keep_days: int = 0  # finished tasks are deleted after this time. 0: never
     safety: dict[str, Any] = field(default_factory=dict)  # see safety.py
+    mailbox: dict[str, Any] = field(default_factory=dict)  # see mailbox.py
+    manager: dict[str, Any] = field(default_factory=dict)  # see managers.py
     public_port: int = 7860  # where the user reaches it
 
     @property

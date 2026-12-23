@@ -5,6 +5,10 @@
   const OUT = /^(sign[ -]?out|log[ -]?out|logout|abmelden|ausloggen|se déconnecter|déconnexion|cerrar sesi[oó]n|salir|sair|esci|disconnetti|uitloggen|logga ut|log ud|logg ut|wyloguj( się)?|ログアウト|로그아웃|登出|退出(登录)?)$/iu;
   const NEXT = /^(sign[ -]?in|log[ -]?in|login|continue|next|submit|verify|confirm|anmelden|einloggen|weiter|bestätigen|connexion|se connecter|continuer|suivant|valider|iniciar sesi[oó]n|continuar|siguiente|entrar|acceder|accedi|avanti|continua|inloggen|volgende|verder|logga in|nästa|zaloguj( się)?|dalej|ログイン|次へ|로그인|다음|登录|登入|下一步)$/iu;
 
+  const PASSKEY = /pass-?key|security key|sicherheitsschl[uü]ssel|hauptschl[uü]ssel|cl[eé] d'acc[eè]s|cl[eé] de s[eé]curit[eé]|(clave|llave) de (acceso|seguridad)|chave de (acesso|segurança)|chiave di (accesso|sicurezza)|toegangssleutel|lösennyckel|adgangsn[øo]g|passn[øo]kk?el|klucz (dostępu|bezpieczeństwa)|パスキー|패스키|通行密钥/iu;
+  // Not those that make a new one
+  const MAKES = /create|add|set up|new|register|learn|what|erstell|hinzuf|einricht|cr[eé]er|ajouter|crear|a[nñ]adir|criar|crea |aggiungi|maak|skapa|opret|utw[oó]rz/iu;
+
   const all = (selector, root = document, found = []) => {
     found.push(...root.querySelectorAll(selector));
     for (const element of root.querySelectorAll("*")) if (element.shadowRoot) all(selector, element.shadowRoot, found);
@@ -38,11 +42,14 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
+  const passkey = all("a, button, [role=button], [role=link], input[type=button], input[type=submit]").find((el) => seen(el) && PASSKEY.test(text(el)) && !MAKES.test(text(el)));
+
   if (action === "look") {
     const open = user || passwords[0] || codes[0];
     return {
       url: location.href, host, secure, here, ready: document.readyState !== "loading",
       user: Boolean(user), filled: Boolean(user?.value), password: passwords.length > 0, code: codes.length > 0,
+      passkey: Boolean(passkey), offers: inputs.some((el) => /\bwebauthn\b/.test(el.autocomplete || el.getAttribute("autocomplete"))),
       link: !open && all("a, button, [role=button], [role=link]").some((el) => seen(el) && LINK.test(text(el))),
       // Usually in a menu that is closed, so it need not be visible
       out: !open && all("a, button, [role=menuitem]").some((el) => OUT.test(text(el) || el.textContent.trim()) || /\b(log|sign)[-_]?out\b/i.test(el.getAttribute("href") || "")),
@@ -52,6 +59,8 @@
   if (!here) return false;
   if (action === "open") {
     all("a, button, [role=button], [role=link]").find((el) => seen(el) && LINK.test(text(el)))?.click();
+  } else if (action === "passkey" && passkey) {
+    passkey.click();
   } else if (action === "user" && user) {
     type(user, value);
   } else if (action === "password" && passwords[0]) {

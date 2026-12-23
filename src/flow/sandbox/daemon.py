@@ -14,7 +14,8 @@ import os
 import shutil
 import signal
 import socket
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ log = logging.getLogger("flow.sandbox")
 
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_LISTED = 2_000
+PASSKEYS_S = 60  # they stay in the user's window for as long as it is open, and a little longer
 # In lists of files, the folder of tasks without logins looks like one inside the other folder.
 VISITORS = "without-logins"
 
@@ -50,6 +52,8 @@ class Api:
         self.visitors = visitors.resolve() if visitors else None
         self.browsers = browsers
         self.running: set[asyncio.Task[None]] = set()
+        self.spare_passkeys: list[dict[str, Any]] = []  # that the server has not heard of yet
+        self.passkeys_asked = 0.0  # when somebody last wanted to know
 
     def app(self) -> Starlette:
         async def failed(_: Request, error: Exception) -> JSONResponse:
@@ -65,6 +69,10 @@ class Api:
                 Route("/browsers/{id}", self.remove_browser, methods=["DELETE"]),
                 Route("/browsers/{id}/screenshot", self.screenshot),
                 Route("/browsers/{id}/sign_in", self.sign_in, methods=["POST"]),
+                Route("/browsers/{id}/code", self.enter_code, methods=["POST"]),
+                Route("/passkeys", self.get_passkeys),
+                Route("/passkeys", self.put_passkeys, methods=["PUT"]),
+                Route("/passkeys", self.delete_passkeys, methods=["DELETE"]),
                 Route("/browsers/{id}/held/{held}", self.decide, methods=["POST"]),
                 Route("/settings", self.get_settings),
                 Route("/settings", self.put_settings, methods=["PUT"]),
@@ -129,15 +137,61 @@ class Api:
         browser = self._browsers().get(request.path_params["id"])
         body = await request.json()
         fields = ("site", "username", "password", "url", "code")
-        login = Login(**{name: str(body.get(name) or "") for name in fields})
+        login = Login(
+            **{name: str(body.get(name) or "") for name in fields},
+            passkeys=list(body.get("passkeys") or []),
+        )
         if not browser.free.is_set():
             raise BrowserError("Flow is signing in here already.")
         browser.free.clear()
         try:
             await self.pool.remove_all(browser.kernel_config)
+            self.spare_passkeys += await browser.put_passkeys_away()
             return JSONResponse(await browser.sign_in(login))
         finally:
             browser.free.set()
+
+    async def enter_code(self, request: Request) -> JSONResponse:
+        """Finish signing in with a one-time code. The agent's code is still out."""
+        browser = self._browsers().get(request.path_params["id"])
+        body = await request.json()
+        await self.pool.remove_all(browser.kernel_config)
+        return JSONResponse(await browser.enter_code(str(body["site"]), str(body["code"])))
+
+    async def put_passkeys(self, request: Request) -> JSONResponse:
+        """The user wants to make or use passkeys in the window that has their logins."""
+        browser = self._browsers().get(MAIN)
+        self.spare_passkeys += await browser.put_passkeys_away()
+        await self.pool.remove_all(browser.kernel_config)
+        await browser.use_passkeys((await request.json())["passkeys"])
+        self.passkeys_asked = time.monotonic()
+        self._in_background(self._forget_passkeys(browser))
+        return await self.get_passkeys(request)
+
+    def _in_background(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(work)
+        self.running.add(task)
+        task.add_done_callback(self.running.discard)
+        return task
+
+    async def _forget_passkeys(self, browser: Browser) -> None:
+        """Nobody looks at the window any more, so it does not need them either."""
+        keyring = browser.keyring
+        while browser.keyring is keyring:
+            await asyncio.sleep(5)
+            if time.monotonic() - self.passkeys_asked > PASSKEYS_S:
+                self.spare_passkeys += await browser.put_passkeys_away()
+
+    async def get_passkeys(self, _: Request) -> JSONResponse:
+        self.passkeys_asked = time.monotonic()
+        keyring = self._browsers().get(MAIN).keyring
+        changed = self.spare_passkeys + (keyring.take_changed() if keyring else [])
+        self.spare_passkeys = []
+        return JSONResponse({"on": keyring is not None, "changed": changed})
+
+    async def delete_passkeys(self, request: Request) -> JSONResponse:
+        self.spare_passkeys += await self._browsers().get(MAIN).put_passkeys_away()
+        return await self.get_passkeys(request)
 
     async def decide(self, request: Request) -> JSONResponse:
         """Let a click happen that was held back, or drop it."""
@@ -210,6 +264,7 @@ class Api:
             guard = None
             try:
                 if browser is not None:
+                    self.spare_passkeys += await browser.put_passkeys_away()
                     await browser.ready()
                     rules = Rules.from_json(body.get("guard") or {})
                     if rules.visits and (tabs := await browser.sensitive_tabs(rules)):
@@ -243,9 +298,7 @@ class Api:
                     await guard.disarm()
                 queue.put_nowait(None)
 
-        task = asyncio.create_task(pump())
-        self.running.add(task)
-        task.add_done_callback(self.running.discard)
+        task = self._in_background(pump())
 
         async def stream() -> AsyncIterator[str]:
             try:

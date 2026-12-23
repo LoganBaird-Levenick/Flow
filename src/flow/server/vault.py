@@ -1,4 +1,5 @@
-"""Saved logins. Passwords go in, and out to a sign-in form, but never to the UI or a model."""
+"""Saved logins. Passwords and passkeys go in, and out to a sign-in form, but never to the UI or
+a model."""
 
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ class Entry:
     url: str = ""  # of the page with the form
     secret: str = ""  # encrypted: the password, and the key for two-factor codes
     has_code: bool = False
+    has_password: bool = True
+    passkeys: int = 0
     created: float = 0
     used: float = 0
 
@@ -112,10 +115,19 @@ class Vault:
 
     def put(self, data: dict[str, Any]) -> Entry:
         """Add a login or change one. Without a password, the stored one is kept."""
+        if not data.get("id"):  # the same account again is a change
+            site = host_of(str(data.get("site") or data.get("url") or ""))
+            same = self._entry_of(site, str(data.get("username") or "").strip())
+            data = {**data, "id": same.id if same else ""}
         entry = self._prepare(data)
         self.entries[entry.id] = entry
         self._save()
         return entry
+
+    def _entry_of(self, site: str, username: str) -> Entry | None:
+        name = username.lower()
+        found = (e for e in self.entries.values() if (e.site, e.username.lower()) == (site, name))
+        return next(found, None)
 
     def _prepare(self, data: dict[str, Any], cipher: Fernet | None = None) -> Entry:
         current = self.entries.get(str(data.get("id") or ""))
@@ -128,25 +140,34 @@ class Vault:
             url = f"https://{url}"
         if url and not under(host_of(url), site):
             raise VaultError("The sign-in page is not part of this site.")
-        kept = self._read(current) if current and not data.get("password") else {}
+        kept: dict[str, Any] = {}
+        if current and not (data.get("password") and "code" in data and "passkeys" in data):
+            kept = self._read(current)
         password = str(data.get("password") or kept.get("password") or "")
-        if not password:
+        passkeys = data.get("passkeys")
+        passkeys = kept.get("passkeys", []) if passkeys is None else list(passkeys)
+        if data.get("no_password"):
+            password = ""
+        elif not password and not passkeys:
             raise VaultError("Enter the password.")
+        if not password and not passkeys and not username:
+            raise VaultError("Enter the user name or email address.")
         code = data.get("code")
-        if code is None and current:
-            code = self._read(current).get("code", "")
+        if code is None:
+            code = kept.get("code", "")
         code = str(code or "").strip()
         if code:
             one_time_code(code)
         if not current and len(self.entries) >= MAX_ENTRIES:
             raise VaultError(f"No more than {MAX_ENTRIES} logins can be saved.")
         secret = (cipher or self.cipher.fernet()).encrypt(
-            json.dumps({"password": password, "code": code}).encode()
+            json.dumps({"password": password, "code": code, "passkeys": passkeys}).encode()
         )
         return Entry(
             id=current.id if current else uuid.uuid4().hex[:12],
             site=site, username=username, url=url, secret=secret.decode(),
-            has_code=bool(code), created=current.created if current else time.time(),
+            has_code=bool(code), has_password=bool(password), passkeys=len(passkeys),
+            created=current.created if current else time.time(),
             used=current.used if current else 0,
         )  # fmt: skip
 
@@ -169,6 +190,28 @@ class Vault:
         self._save()
         return count
 
+    def keep_passkey(self, passkey: dict[str, Any]) -> Entry:
+        """Save a passkey that was made or used, with the login that it belongs to."""
+        site, username = host_of(passkey["rpId"]), str(passkey.get("userName") or "")
+        holder = next(
+            (e for e in self.entries.values() if e.passkeys and any(
+                p["credentialId"] == passkey["credentialId"] for p in self._read(e)["passkeys"]
+            )),
+            None,
+        ) or self._entry_of(site, username)  # fmt: skip
+        now = self._read(holder).get("passkeys", []) if holder else []
+        passkeys = [p for p in now if p["credentialId"] != passkey["credentialId"]]
+        return self.put({
+            "id": holder.id if holder else "", "site": holder.site if holder else site,
+            "username": holder.username if holder else username, "passkeys": [*passkeys, passkey],
+            "url": holder.url if holder else "",
+            "no_password": bool(holder and not holder.has_password),
+        })  # fmt: skip
+
+    def passkeys(self) -> list[dict[str, Any]]:
+        """All of them, for the user's own window."""
+        return [p for e in self.entries.values() if e.passkeys for p in self._read(e)["passkeys"]]
+
     def remove(self, id: str) -> None:
         if self.entries.pop(id, None):
             self._save()
@@ -188,7 +231,7 @@ class Vault:
         best = max(len(e.site) for e in found) if under(host, found[0].site) else 0
         return [e for e in found if not best or len(e.site) == best]
 
-    def export(self) -> list[dict[str, str]]:
+    def export(self) -> list[dict[str, Any]]:
         """Every login in plain text, as add_many() takes it. For a backup, which is locked."""
         rows = []
         for entry in self.entries.values():
@@ -196,10 +239,11 @@ class Vault:
             rows.append({
                 "site": entry.site, "url": entry.url, "username": entry.username,
                 "password": secret["password"], "code": secret.get("code", ""),
+                "passkeys": secret.get("passkeys", []), "no_password": not secret["password"],
             })  # fmt: skip
         return rows
 
-    def reveal(self, entry: Entry) -> dict[str, str]:
+    def reveal(self, entry: Entry) -> dict[str, Any]:
         """Everything a sign-in form asks for. For the sandbox only."""
         secret = self._read(entry)
         self.entries[entry.id] = replace(entry, used=time.time())
@@ -208,4 +252,5 @@ class Vault:
             "site": entry.site, "url": entry.url, "username": entry.username,
             "password": secret["password"],
             "code": one_time_code(secret["code"]) if secret.get("code") else "",
+            "passkeys": secret.get("passkeys", []),
         }  # fmt: skip

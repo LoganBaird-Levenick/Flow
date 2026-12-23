@@ -1,4 +1,4 @@
-"""Sign in to a site with a saved password that the agent never gets to see.
+"""Sign in to a site with a saved password or passkey that the agent never gets to see.
 
 The password comes from the control plane and goes straight into the page. No code of the agent
 runs in this browser while that happens: `Browser.sign_in` ends it first. The form is opened in
@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .devtools import FAILURES, DevTools
+from .passkeys import Passkey, clean, plug_in
 from .settings import belongs
 
 log = logging.getLogger("flow.signin")
@@ -33,6 +34,7 @@ class Login:
     password: str = field(repr=False)
     url: str = ""  # of the page with the form
     code: str = field(default="", repr=False)  # for two-factor authentication, if there is one
+    passkeys: list[Passkey] = field(default_factory=list, repr=False)
 
 
 def _is_page_of(url: str, site: str) -> bool:
@@ -48,6 +50,19 @@ class Form:
         self.chrome = chrome
         self.session = session
         self.site = site
+        self.used: dict[str, Passkey] = {}  # passkeys that the page has asked for
+        chrome.on_event = self._on_event
+
+    def _on_event(self, session: str, method: str, params: dict[str, Any]) -> None:
+        if method == "WebAuthn.credentialAsserted" and session == self.session:
+            passkey = clean(params["credential"])
+            self.used[passkey["credentialId"]] = passkey
+
+    async def plug_in(self, passkeys: list[Passkey]) -> None:
+        async def send(method: str, **params: Any) -> dict[str, Any]:
+            return await self.chrome.send(method, params, session=self.session)
+
+        await plug_in(send, passkeys)
 
     async def do(self, action: str, value: str = "") -> Any:
         frame = (await self.chrome.send("Page.getFrameTree", session=self.session))["frameTree"]
@@ -88,7 +103,7 @@ class Form:
         while True:
             await asyncio.sleep(0.4)
             state = await self.look()
-            if any(state[k] != before[k] for k in ("url", "user", "password", "code")):
+            if _changed(before, state):
                 await asyncio.sleep(0.6)  # often the first of several steps
                 return await self.look()
             waited = time.monotonic() - started
@@ -101,6 +116,21 @@ class Form:
             if waited > PATIENCE_S:
                 return state
 
+    async def show_passkey(self, before: dict[str, Any]) -> None:
+        """Let the page ask for a passkey, and wait for what it does with it."""
+        if before["passkey"]:
+            await self.do("passkey")
+        for _ in range(20):
+            await asyncio.sleep(0.3)
+            with contextlib.suppress(*FAILURES):
+                if _changed(before, await self.look()):
+                    break
+        await asyncio.sleep(0.6)
+
+
+def _changed(before: dict[str, Any], state: dict[str, Any]) -> bool:
+    return any(state[k] != before[k] for k in ("url", "user", "password", "code"))
+
 
 async def fill(form: Form, login: Login) -> dict[str, Any]:
     """Work through the form. Sends the password once: a second try could lock the account."""
@@ -110,11 +140,15 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
         state = await form.look()
         answer = {"url": state["url"], "detail": state["trouble"]}
         asks = state["user"] or state["password"] or state["code"]
+        proven = "password" in sent or form.used
         if not state["here"]:
-            if "password" in sent:  # signed in, and sent on to where it belongs
+            if proven:  # signed in, and sent on to where it belongs
                 return {"status": "signed_in", **answer}
             return {"status": "elsewhere", **answer, "detail": state["host"]}
-        if state["code"] and not state["password"]:
+        if login.passkeys and "passkey" not in sent and (state["passkey"] or state["offers"]):
+            sent.add("passkey")
+            await form.show_passkey(state)
+        elif state["code"] and not state["password"]:
             if not login.code or "code" in sent:
                 return {"status": "needs_code", **answer}
             await form.do("code", login.code)
@@ -123,6 +157,8 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
         elif state["password"]:
             if "password" in sent:
                 return {"status": "rejected", **answer}
+            if not login.password:
+                return {"status": "no_password", **answer}
             if state["user"] and login.username:
                 await form.do("user", login.username)
             if state["code"] and login.code:
@@ -131,7 +167,7 @@ async def fill(form: Form, login: Login) -> dict[str, Any]:
                 continue  # it has just moved on to another page
             sent.add("password")
             await form.send(state)
-        elif "password" in sent and not asks:
+        elif proven and not asks:
             return {"status": "signed_in", **answer}
         elif state["user"]:
             if "user" in sent:
@@ -170,6 +206,8 @@ async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[s
         result: dict[str, Any] = {"status": "failed", "url": start, "detail": ""}
         try:
             async with asyncio.timeout(TIME_LIMIT_S):
+                if login.passkeys:
+                    await form.plug_in(login.passkeys)
                 for place in places:
                     reply = await chrome.send(
                         "Page.navigate", {"url": place}, session=form.session, timeout=30
@@ -186,4 +224,26 @@ async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[s
             if result["status"] != "signed_in":
                 with contextlib.suppress(*FAILURES):
                     await form.do("clear")
-        return result
+        # The security key goes with this connection, before the agent is let in again.
+        return {**result, "passkeys": list(form.used.values())}
+
+
+async def enter_code(url: str, pages: list[dict[str, Any]], site: str, code: str) -> dict[str, Any]:
+    """Finish signing in: type a code into the tab that asks for it."""
+    result = {"status": "failed", "url": "", "detail": "No page asks for a code."}
+    async with DevTools(url) as chrome:
+        for page in pages:
+            if not _is_page_of(page["url"], site):
+                continue
+            target = {"targetId": page["id"], "flatten": True}
+            attached = await chrome.send("Target.attachToTarget", target)
+            form = Form(chrome, attached["sessionId"], site)
+            state = await form.look()
+            if not state["code"]:
+                continue
+            async with asyncio.timeout(TIME_LIMIT_S):
+                await form.do("code", code)
+                after = await form.send(state)
+            status = "wrong_code" if after["code"] else "signed_in"
+            return {"status": status, "url": after["url"], "detail": after["trouble"]}
+    return result

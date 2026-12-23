@@ -1,4 +1,6 @@
 // The only page of the extension: connect, choose, bring over.
+import { originsOf, post } from "./flow.js";
+import { keep, recall, stop } from "./fresh.js";
 import { bookmarksOf, count, readCode, sitesOf } from "./sites.js";
 
 const $ = (id) => document.getElementById(id);
@@ -10,24 +12,12 @@ let settings = {};
 let sites = [];
 const chosen = new Set();
 
-/** Send something to Flow. The key opens nothing there but this. Has to follow a click. */
-async function send(body, to = flow) {
-  // Giving back the permission for all sites takes this one away as well. Chrome does not ask twice.
+/** Send something to Flow. Has to follow a click, because of the permission. */
+async function send(body, to = flow, sites = []) {
+  // Giving back the permission for all sites takes these away as well. Chrome does not ask twice.
   const { protocol, hostname } = new URL(to.address);
-  if (!await chrome.permissions.request({ origins: [`${protocol}//${hostname}/*`] })) throw new Error("Without this permission, the extension cannot reach Flow.");
-  let response;
-  try {
-    response = await fetch(`${to.address}/api/import`, {
-      method: "POST", credentials: "omit", body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${to.token}` },
-    });
-  } catch {
-    throw new Error(`Flow does not answer at ${to.address}. Is it running?`);
-  }
-  if (response.status === 401 || response.status === 403) throw new Error("Flow does not accept this code. Copy it again.");
-  const answer = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(answer.error || `Flow answered with an error (${response.status}).`);
-  return answer;
+  if (!await chrome.permissions.request({ origins: [`${protocol}//${hostname}/*`, ...sites.flatMap(originsOf)] })) throw new Error("Without this permission, the extension cannot reach Flow.");
+  return post(to, body);
 }
 
 // -- connecting ---------------------------------------------------------------------------
@@ -58,10 +48,13 @@ $("connect").addEventListener("submit", async (event) => {
 });
 
 $("disconnect").addEventListener("click", async () => {
+  for (const site of Object.keys((await recall()).kept)) await stop(site);
   await chrome.storage.local.remove("flow");
-  await giveBack();
+  await chrome.permissions.remove(EVERYWHERE);
+  forget();
   flow = null;
   show();
+  showKept();
 });
 
 // -- logins -------------------------------------------------------------------------------
@@ -98,14 +91,30 @@ function list() {
 const tell = () => { $("selected").textContent = chosen.size ? `${chosen.size} selected` : "None selected"; };
 $("search").addEventListener("input", list);
 
-/** Forget the cookies, and give the permission for all sites back. */
-async function giveBack() {
+/** Forget the cookies that were read for the list. */
+function forget() {
   sites = [];
   chosen.clear();
   $("search").value = "";
   $("sites").hidden = true;
   $("show-sites").hidden = $("why").hidden = false;
-  await chrome.permissions.remove(EVERYWHERE);
+}
+
+/** The logins that the background looks after. */
+async function showKept() {
+  const { kept, trouble } = await recall();
+  const names = Object.keys(kept).sort();
+  $("kept").hidden = !names.length;
+  $("kept-problem").hidden = !trouble;
+  $("kept-problem").textContent = trouble;
+  $("kept-list").replaceChildren(...names.map((site) => {
+    const item = document.createElement("li"), when = document.createElement("small");
+    when.textContent = `Last sent ${new Date(kept[site].when).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`;
+    const end = Object.assign(document.createElement("button"), { type: "button", className: "quiet", textContent: "Stop", ariaLabel: `Stop for ${site}` });
+    end.addEventListener("click", async () => { await stop(site); showKept(); });
+    item.append(site, when, end);
+    return item;
+  }));
 }
 
 // -- bookmarks and settings ---------------------------------------------------------------
@@ -132,8 +141,11 @@ async function look() {
 $("choose").addEventListener("submit", async (event) => {
   event.preventDefault();
   const body = {}, result = $("result");
-  const cookies = sites.filter(({ site }) => chosen.has(site)).flatMap((site) => site.cookies);
+  const picked = sites.filter(({ site }) => chosen.has(site));
+  const cookies = picked.flatMap((site) => site.cookies);
+  const staying = $("keep").checked ? picked.map(({ site }) => site) : [];
   if (cookies.length) body.cookies = cookies;
+  if (staying.length) Object.assign(body, { kept: [...new Set([...Object.keys((await recall()).kept), ...staying])], renewed: staying });
   if ($("take-bookmarks").checked) body.bookmarks = bookmarks;
   if ($("take-settings").checked) body.settings = settings;
   result.className = "";
@@ -141,13 +153,18 @@ $("choose").addEventListener("submit", async (event) => {
   $("bring").disabled = true;
   result.textContent = "Bringing it over…";
   try {
-    const number = chosen.size, done = await send(body), parts = [];
+    const number = chosen.size, parts = [];
+    // What stays is asked for after everything else is given back, while the click still counts.
+    await chrome.permissions.remove(EVERYWHERE);
+    const done = await send(body, flow, [...Object.keys((await recall()).kept), ...staying]);
+    if (staying.length) await keep(picked);
     if (done.cookies) parts.push(`Signed in to ${number} site${number === 1 ? "" : "s"}${done.cookies.refused ? ` (${done.cookies.refused} cookies were not accepted)` : ""}`);
     if (done.bookmarks) parts.push(done.bookmarks.added ? `${done.bookmarks.added} new bookmark${done.bookmarks.added === 1 ? "" : "s"}` : "no new bookmarks");
     if (done.settings) parts.push("settings applied");
     result.className = "good";
     result.textContent = `Done. ${parts.join(", ")}.`;
-    await giveBack();
+    forget();
+    showKept();
   } catch (error) {
     result.className = "problem";
     result.textContent = error.message;
@@ -156,4 +173,5 @@ $("choose").addEventListener("submit", async (event) => {
 
 flow = (await chrome.storage.local.get("flow")).flow || null;
 show();
+showKept();
 await look();

@@ -223,6 +223,23 @@ def test_saved_logins_stay_in_the_server(api, repl):
         api.delete(f"logins/{id}")
 
 
+def test_passkeys_are_gone_before_the_agent_comes(api, repl):
+    api.delete("passkeys")
+    assert api.put("passkeys").json() == {"on": True, "new": [], "saved": 0}
+    assert api.get("passkeys").json()["on"] is True
+    repl("1")
+    assert api.get("passkeys").json()["on"] is False
+
+
+def test_bitwardens_tool_is_there(api):
+    where = compose("exec", "-T", "server", "sh", "-c", 'echo "$FLOW_AAC"; uname -m')
+    tool, machine = where.split()
+    assert api.get("manager").json() == {"can_ask": machine == "x86_64"}
+    if machine == "x86_64":
+        assert compose("exec", "-T", "server", tool, "--version").startswith("aac ")
+        assert "Apache" in compose("exec", "-T", "server", "cat", "/opt/bitwarden/LICENSE")
+
+
 def test_everything_is_up(api):
     status = api.get("status").json()
     assert status["live_view"] is True

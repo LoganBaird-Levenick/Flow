@@ -12,7 +12,8 @@ src/flow/
     fleet.py       which task works in which browser
     routines.py    tasks that repeat: schedule, scripts, what is new since the last time
     alerts.py      tells the user, by ntfy, email or webhook; push.py: on their devices
-    vault.py       saved passwords
+    vault.py       saved passwords and passkeys
+    mailbox.py     one-time codes from the user's mail; managers.py: logins from Bitwarden
     cipher.py      encrypts passwords and keys before they are written to the disk
     choices.py     what can be chosen for a task, and how each choice is checked
     installation.py  backup.py, downloads.py: backups, clean-up, fetching models
@@ -44,11 +45,13 @@ src/flow/
     guard.py, guard.js     hold back clicks until the user agrees; sensitive.py: banks and the like
     fence.py       sites that a task may only read; pages.py: what both build on
     signin.py, signin.js   sign in with a saved password while no code of the agent runs
+    passkeys.py    Chrome's virtual security key, with the passkeys that Flow keeps
     settings.py    the user's browser settings, as policies and preferences of Chrome
     bridge.py      makes Playwright's async API synchronous and interruptible
   cli.py           the `flow` command
 docker/            Dockerfile, entrypoint with the firewall, seccomp profile
-extension/         copies logins, bookmarks and settings from the user's browser into Flow
+extension/         copies logins, bookmarks and settings from the user's browser into Flow;
+                   fresh.js sends picked logins again when they change
 scripts/icons.mjs  picks the icons that the interface uses from Lucide
 scripts/app_icons.py   draws the icons for the home screen
 flow               starts and stops everything, on the user's computer
