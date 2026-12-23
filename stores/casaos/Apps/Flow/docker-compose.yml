@@ -56,6 +56,9 @@ services:
       - type: bind
         source: /DATA/AppData/$AppID/people
         target: /people
+      - type: volume
+        source: chrome
+        target: /chrome
     networks: [internet]
     read_only: true
     tmpfs:
@@ -80,6 +83,7 @@ networks:
 
 volumes:
   control: # nothing but the sockets between the two containers
+  chrome: # regular Chrome, which Flow gets from Google
 
 x-casaos:
   id: io.github.loganbaird-levenick.flow

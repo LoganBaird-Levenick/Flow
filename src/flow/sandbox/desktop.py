@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import settings as browser_settings
+from .chrome import Chrome
 from .devtools import FAILURES, devtools
 from .fence import Fence
 from .guard import Guard, Rules, visit
@@ -53,6 +54,7 @@ MAX_PEOPLE = 8  # the main browsers of those after the first have the numbers fr
 MAIN = "main"
 MEMORY_PER_BROWSER = 600 * 2**20  # with its REPL, on ordinary pages
 MEMORY_RESERVED = 1024 * 2**20
+RENEW_S = 30
 SLOW_S = 1.5  # Chrome usually answers within milliseconds
 
 
@@ -112,25 +114,26 @@ class DesktopConfig:
     visitors_dir: Path | None = None  # files of tasks without logins. None: with all others
     max_browsers: int = 0  # 0: as many as the memory allows
     chrome: str = "chromium"
+    regular: Chrome | None = None  # gets another one, which is used instead once it is there
+    extensions_dir: Path | None = None  # what Chrome installs by itself, see docker/Dockerfile
     chrome_sandbox: str = "auto"  # auto | require | off
     allowed_domains: tuple[str, ...] = ()
     blocked_domains: tuple[str, ...] = ()
     proxy: str = ""
     lan: bool = False
 
-
-# An extension without code: a list of the largest networks for ads, for Chrome itself to go by.
-# Less for the model to read, and fewer places for somebody to hide instructions in.
-LIGHTER = Path(__file__).with_name("lighter")
+    @property
+    def program(self) -> str:
+        return self.regular.path if self.regular else self.chrome
 
 
 def chrome_command(
     config: DesktopConfig, sandboxed: bool, profile: Path, port: int = CDP_PORT,
-    theme: str = "", lighter: Path | None = None,
+    theme: str = "",
 ) -> list[str]:  # fmt: skip
     width, height = config.screen.split("x")
     command = [
-        config.chrome,
+        config.program,
         f"--user-data-dir={profile}",
         # DevTools listens on loopback only. Chrome refuses WebSocket connections from web
         # pages (they send an Origin header), so sites cannot reach it.
@@ -151,11 +154,13 @@ def chrome_command(
         f"--window-size={width},{height}",
         "--window-position=0,0",
         "--start-maximized",
+        "--disable-search-engine-choice-screen",  # there is a setting for it
+        # There is no graphics card. Without this, pages find a browser that cannot do 3D at all,
+        # which is rare among people, and maps and many charts stay empty.
+        "--enable-unsafe-swiftshader",
     ]
     if config.proxy:
         command.append(f"--proxy-server={config.proxy}")
-    if lighter:
-        command.append(f"--load-extension={lighter}")
     if theme == "dark":
         command.append("--force-dark-mode")  # for Chrome itself. Pages follow the policy.
     if not sandboxed:
@@ -296,6 +301,7 @@ class Browser:
         self.vnc_socket = config.control_dir / "vnc" / self.id / "vnc.sock"
         # Chrome looks for policy in its working directory. See docker/Dockerfile.
         self.policy = config.policy_dir / str(number) if config.policy_dir else None
+        self.program = ""  # that it was started with
         self.kernel_config = KernelConfig(
             workspace=self.workspace,
             home=self.folder / "home",
@@ -452,6 +458,12 @@ class Browser:
         if not await until(answers, 40):
             raise BrowserError("Chrome did not come up.")
 
+    async def unused(self) -> bool:
+        """Whether nothing is open that somebody could be looking at."""
+        empty = ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")
+        targets = await self._get("/json/list", 5)
+        return all(one["url"] in empty for one in targets if one["type"] == "page")
+
     async def restart_chrome(self) -> None:
         """For settings that Chrome reads when it starts."""
         chrome = next(s for s in self.services if s.name.startswith("Chrome"))
@@ -530,10 +542,10 @@ class Browser:
         partial.replace(self.policy / "flow.json")
 
     def _chrome_command(self) -> list[str]:
+        self.program = self.config.program
         command = chrome_command(
-            self.config, self.sandboxed, self.profile, self.port,
-            self.settings["theme"], self._lighter if self.settings["block_ads"] else None,
-        )  # fmt: skip
+            self.config, self.sandboxed, self.profile, self.port, self.settings["theme"]
+        )
         if not self.main:
             command.insert(-1, "--disk-cache-size=60000000")
         return command
@@ -560,18 +572,12 @@ class Browser:
             path.unlink(missing_ok=True)
         self.vnc_socket.unlink(missing_ok=True)
 
-    @property
-    def _lighter(self) -> Path:
-        return self.profile / "Lighter pages"
-
     def _prepare_profile(self) -> None:
         # Left behind when a container is killed; they name a host that no longer exists.
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
             (self.profile / name).unlink(missing_ok=True)
         change = browser_settings.preferences
         self._change("Preferences", lambda current: change(current, self.settings))
-        # Chrome writes an index next to the list, so each browser has a copy. Always a fresh one.
-        self._as_user('rm -rf -- "$2" && cp -R -- "$1" "$2"', str(LIGHTER), str(self._lighter))
         if self.new_bookmarks:
             new, self.new_bookmarks = self.new_bookmarks, {}
 
@@ -871,10 +877,33 @@ class Browsers:
         self.maximum = min(config.max_browsers or browsers_that_fit(), MAX_BROWSERS)
         self.browsers: dict[str, Browser] = {}
         self.settings = dict(DEFAULTS)
-        self.built = built(config.chrome)
         self.pace = pace or Pace()  # shared by everybody who comes from this address
         self.passes = Passes(config.browsers_dir / MAIN / "passes.json")
         self._changing = asyncio.Lock()
+        self._renewing: asyncio.Task[None] | None = None
+
+    @property
+    def built(self) -> int | None:
+        return built(self.program)
+
+    @property
+    def program(self) -> str:
+        """What the user's browser runs with. After an update, it is another one for a while."""
+        main = self.browsers.get(MAIN)
+        return main.program if main and main.program else self.config.program
+
+    async def _renew(self) -> None:
+        """A newer Chrome takes over as soon as this disturbs nobody."""
+        main = self.browsers[MAIN]
+        while True:
+            await asyncio.sleep(RENEW_S)
+            if main.program == self.config.program or main.cells:
+                continue
+            with contextlib.suppress(*FAILURES):
+                if await main.unused():
+                    async with self._changing:
+                        log.info("starting the user's browser again, with a newer Chrome")
+                        await main.restart_chrome()
 
     async def start(self) -> None:
         config = self.config
@@ -900,12 +929,18 @@ class Browsers:
             await main.start()
         except BrowserError as error:
             log.error("%s", error)  # its services keep trying
+        if config.regular:
+            self._renewing = asyncio.create_task(self._renew(), name="renew")
 
     async def stop(self) -> None:
+        if self._renewing:
+            self._renewing.cancel()
         await asyncio.gather(*(browser.stop() for browser in self.browsers.values()))
 
     async def erase(self) -> None:
         """Somebody leaves for good."""
+        if self._renewing:
+            self._renewing.cancel()
         browsers = list(self.browsers.values())
         self.browsers.clear()
         await asyncio.gather(*(browser.stop() for browser in browsers))

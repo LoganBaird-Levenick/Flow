@@ -41,7 +41,7 @@ mkdir -p -m 0700 /run/disk
 mkdir /run/disk/all
 if mount -o nosuid,nodev,discard /dev/vdb /run/disk/all; then
   for pair in profile:/data/profile browsers:/data/browsers workspace:/private/workspace \
-    without-logins:/without-logins people:/people; do
+    without-logins:/without-logins people:/people chrome:/chrome; do
     mkdir -p "/run/disk/all/${pair%%:*}"
     mount --bind "/run/disk/all/${pair%%:*}" "${pair#*:}"
   done

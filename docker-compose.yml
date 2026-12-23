@@ -60,6 +60,7 @@ services:
       FLOW_BLOCKED_DOMAINS:
       FLOW_PROXY:
       FLOW_CHROME_SANDBOX:
+      FLOW_BROWSER:
       TZ:
     volumes:
       - control:/run/flow/control
@@ -68,6 +69,7 @@ services:
       - ${FLOW_WORKSPACE:-workspace}:/private/workspace
       - ${FLOW_WORKSPACE_WITHOUT_LOGINS:-without-logins}:/without-logins
       - people:/people
+      - chrome:/chrome
     networks: [internet]
     read_only: true
     tmpfs:
@@ -113,4 +115,5 @@ volumes:
   workspace: # files
   without-logins: # files of tasks that have no logins
   people: # all of this for everybody after the first person
+  chrome: # regular Chrome, which Flow gets from Google
   ollama: # models

@@ -37,6 +37,15 @@ RUN mkdir /bitwarden
 FROM bitwarden-${TARGETARCH} AS bitwarden
 
 
+# The list of ad networks as an extension that Chrome installs from a file, by policy.
+FROM base AS extensions
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv sync --locked --no-dev --inexact --extra server --no-install-project
+COPY src/flow/sandbox/lighter lighter
+COPY docker/extension.py ./
+RUN python extension.py lighter /usr/local/share/flow/extensions
+
+
 FROM base AS server
 LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Flow" \
     org.opencontainers.image.description="Flow, an agentic browser: the UI and the agent" \
@@ -65,7 +74,7 @@ CMD ["flow", "serve"]
 
 FROM base AS sandbox
 LABEL org.opencontainers.image.source="https://github.com/LoganBaird-Levenick/Flow" \
-    org.opencontainers.image.description="Flow, an agentic browser: Chromium and the Python REPL" \
+    org.opencontainers.image.description="Flow, an agentic browser: Chrome and the Python REPL" \
     org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -77,7 +86,7 @@ RUN apt-get update \
         tini \
     && rm -rf /var/lib/apt/lists/*
 
-# On its own, because it has to be fresh: Docker keeps the result of a step until something in it
+# Chromium, for when regular Chrome cannot be had. On its own, because it has to be fresh: Docker keeps the result of a step until something in it
 # changes, and `./flow update` changes this value.
 ARG FLOW_FRESH=
 RUN echo "Chromium of ${FLOW_FRESH:-today}" \
@@ -86,9 +95,11 @@ RUN echo "Chromium of ${FLOW_FRESH:-today}" \
     && rm -rf /var/lib/apt/lists/* \
     # Browser policy is written at start, and the root file system is read-only then.
     && rm -rf /etc/chromium/policies/managed \
-    && mkdir -p /etc/chromium/policies \
+    && mkdir -p /etc/chromium/policies /etc/opt/chrome/policies \
     # Each browser is started in a folder with its own policy, and this leads there.
-    && ln -s /proc/self/cwd /etc/chromium/policies/managed
+    && ln -s /proc/self/cwd /etc/chromium/policies/managed \
+    && ln -s /proc/self/cwd /etc/opt/chrome/policies/managed
+COPY --from=extensions /usr/local/share/flow/extensions /usr/local/share/flow/extensions
 
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --inexact --extra sandbox --no-install-project
@@ -120,11 +131,14 @@ RUN groupadd --gid 10001 flow \
     && install -d -o root -g workspace -m 2775 /private/workspace \
     && install -d -o root -g visitors -m 2775 /without-logins \
     && install -d -m 0711 /people \
+    && install -d -m 0755 /chrome \
     && ln -s /private/workspace /workspace
 ENV FLOW_CONTROL_DIR=/run/flow/control FLOW_POLICY_DIR=/run/flow/policies \
-    FLOW_VISITORS_DIR=/without-logins FLOW_PEOPLE_DIR=/people
+    FLOW_VISITORS_DIR=/without-logins FLOW_PEOPLE_DIR=/people \
+    # Regular Chrome comes from Google at the first start, see src/flow/sandbox/chrome.py.
+    FLOW_CHROME_DIR=/chrome FLOW_EXTENSIONS_DIR=/usr/local/share/flow/extensions
 WORKDIR /
-VOLUME /data/profile /data/browsers /without-logins /people
+VOLUME /data/profile /data/browsers /without-logins /people /chrome
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=1s CMD \
     ["python", "-Im", "flow.sandbox.health"]
 ENTRYPOINT ["tini", "--", "flow-sandbox"]

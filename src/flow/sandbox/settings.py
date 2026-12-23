@@ -25,6 +25,9 @@ SEARCH_ENGINES = {
     "Kagi": "https://kagi.com/search?q={searchTerms}",
 }
 SPARE_ENGINES = ("DuckDuckGo", "Brave", "Bing")  # if the user's one does not answer
+UBLOCK = (  # uBlock Origin Lite, with the address that its Web Store gives updates from
+    "ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"
+)
 DEFAULTS: dict[str, Any] = {
     "languages": [],  # such as ["de-DE", "en"]. Empty: English
     "timezone": "",  # empty: the container's
@@ -35,6 +38,7 @@ DEFAULTS: dict[str, Any] = {
     "bookmark_bar": False,
     "block_third_party_cookies": False,
     "block_ads": True,
+    "ad_blocker": "flow",  # or ublock. See blocker()
     "pace": "normal",  # careful, normal or off. See manners.py
 }
 # These are read when Chrome starts. The others are policy, which it picks up while it runs.
@@ -64,6 +68,10 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
             case "theme":
                 if value not in ("", "light", "dark"):
                     raise SettingsError("The theme is light or dark.")
+                result[name] = value
+            case "ad_blocker":
+                if value not in ("flow", "ublock"):
+                    raise SettingsError("Choose one of the ad blockers.")
                 result[name] = value
             case "pace":
                 if value not in ("careful", "normal", "off"):
@@ -134,9 +142,18 @@ def policy(
         "DefaultSearchProviderEnabled": True,
         "DefaultSearchProviderName": settings["search"],
         "DefaultSearchProviderSearchURL": SEARCH_ENGINES[settings["search"]],
+        # Only the address that sites see anyway, and not the one behind a proxy or a VPN.
+        "WebRtcIPHandling": "disable_non_proxied_udp"
+        if config.proxy
+        else "default_public_interface_only",
+        # Chrome would fetch models of its own, of some gigabytes.
+        "GenAILocalFoundationalModelSettings": 1,
+        "GenAiDefaultSettings": 2,
         "BlockThirdPartyCookies": settings["block_third_party_cookies"],
         "BrowserColorScheme": {"light": 1, "dark": 2}.get(settings["theme"], 0),
     }
+    if settings["block_ads"]:
+        result |= blocker(settings["ad_blocker"], config.extensions_dir)
     if settings["languages"]:
         result["ForcedLanguages"] = settings["languages"]
     if config.blocked_domains:
@@ -145,6 +162,21 @@ def policy(
         result["URLBlocklist"] = ["*"]
         result["URLAllowlist"] = ["about:blank", *only]
     return result
+
+
+def blocker(kind: str, folder: Path | None) -> dict[str, Any]:
+    """What leaves out ads: less for the model to read, and fewer places to hide instructions in.
+
+    Flow's own one is an extension without code: a list of the largest networks, for Chrome itself
+    to go by. It lies in the image. The other one comes from the Chrome Web Store.
+    """
+    if kind == "ublock":
+        return {"ExtensionInstallForcelist": [UBLOCK]}
+    found = sorted(folder.glob("*.xml")) if folder else []
+    return {
+        "ExtensionInstallForcelist": [f"{one.stem};{one.as_uri()}" for one in found],
+        "ExtensionInstallSources": [f"{folder.as_uri()}/*"] if folder and found else [],
+    }  # fmt: skip
 
 
 def engines(settings: dict[str, Any]) -> list[str]:

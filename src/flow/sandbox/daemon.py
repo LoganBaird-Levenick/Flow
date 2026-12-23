@@ -26,6 +26,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from .chrome import Chrome
 from .desktop import (
     MAIN,
     Browser,
@@ -126,6 +127,7 @@ class Api:
             {
                 "chrome": await running[MAIN].version() if MAIN in running else None,
                 "chrome_built": browsers.built if browsers else None,
+                "regular": self._regular(),
                 "chrome_sandbox": bool(browsers and browsers.sandboxed),
                 "browsers": [browser.describe() for browser in running.values()],
                 "max_browsers": browsers.maximum if browsers else 1,
@@ -135,6 +137,14 @@ class Api:
                 "repl_network": os.environ.get("FLOW_REPL_NETWORK_STATE", "unknown"),
             }
         )
+
+    def _regular(self) -> dict[str, Any] | None:
+        """About regular Chrome: whether it is in use, or on its way."""
+        config = self.browsers.config if self.browsers else None
+        if config is None or config.regular is None:
+            return None
+        in_use = self.browsers.program != config.chrome
+        return {"in_use": in_use, **config.regular.public()}
 
     # -- browsers -------------------------------------------------------------------------
 
@@ -560,6 +570,12 @@ async def serve() -> None:
     control = Path(setting("CONTROL_DIR", "/run/flow/control"))
     workspace = Path(setting("WORKSPACE", "/workspace"))
     visitors = Path(folder) if (folder := setting("VISITORS_DIR")) else None
+    proxy, spare = setting("PROXY"), setting("CHROME", "chromium")
+    folder = Path(place) if (place := setting("CHROME_DIR")) else None
+    chrome = Chrome(
+        folder if setting("BROWSER", "chrome") == "chrome" else None, spare, proxy,
+        identity_of("browser"),
+    )  # fmt: skip
     browsers = Browsers(
         DesktopConfig(
             screen=setting("SCREEN", "1280x800"),
@@ -570,11 +586,13 @@ async def serve() -> None:
             policy_dir=Path(policies) if (policies := setting("POLICY_DIR")) else None,
             browsers_dir=Path(setting("BROWSERS_DIR", "/data/browsers")),
             max_browsers=int(setting("MAX_BROWSERS", "0")),
-            chrome=setting("CHROME", "chromium"),
+            chrome=spare,
+            regular=chrome,
+            extensions_dir=Path(place) if (place := setting("EXTENSIONS_DIR")) else None,
             chrome_sandbox=setting("CHROME_SANDBOX", "auto"),
             allowed_domains=split_list(setting("ALLOWED_DOMAINS")),
             blocked_domains=split_list(setting("BLOCKED_DOMAINS")),
-            proxy=setting("PROXY"),
+            proxy=proxy,
             lan=bool(setting("ALLOW_LAN")),
         )
     )
@@ -603,6 +621,7 @@ async def serve() -> None:
 
     serving = asyncio.create_task(server.serve(sockets=[listener]))
     try:
+        await chrome.start()
         await browsers.start()
         log.info(
             "sandbox is ready: %s, up to %s browsers",
@@ -615,6 +634,7 @@ async def serve() -> None:
         await people.stop()
         await pool.close()
         await browsers.stop()
+        await chrome.stop()
         await serving
 
 

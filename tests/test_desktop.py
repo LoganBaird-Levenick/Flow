@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -209,18 +210,29 @@ def test_chrome_keeps_its_sandbox_unless_told_otherwise(tmp_path):
     assert "--no-sandbox" in chrome_command(config(tmp_path), False, tmp_path)
 
 
+def test_which_ad_blocker(tmp_path):
+    (tmp_path / "abc.xml").write_text("")
+    chosen = {
+        name: value for name, value in chrome_policy(config(tmp_path)).items() if "Ext" in name
+    }
+    assert chosen["ExtensionInstallForcelist"] == []  # in development, there is no such folder
+    here = config(tmp_path, extensions_dir=tmp_path)
+    flow = chrome_policy(here)
+    assert flow["ExtensionInstallForcelist"] == [f"abc;file://{tmp_path}/abc.xml"]
+    assert flow["ExtensionInstallSources"] == [f"file://{tmp_path}/*"]
+    [ublock] = chrome_policy(here, ad_blocker="ublock")["ExtensionInstallForcelist"]
+    assert ublock.endswith(";https://clients2.google.com/service/update2/crx")
+    assert "ExtensionInstallForcelist" not in chrome_policy(here, block_ads=False)
+    with pytest.raises(SettingsError):
+        clean({"ad_blocker": "another"})
+
+
 async def test_ads_are_left_out(tmp_path):
     """The browser itself does it, by the list in the folder `lighter`."""
     if (chrome := find_chrome(chromium=True)) is None:
         pytest.skip("Chrome is not installed")
-    browser = Browser(config(tmp_path), 0, False)
-    browser.profile.mkdir(parents=True, exist_ok=True)
-    browser._prepare_profile()
-    command = browser._chrome_command()
-    [extension] = [part for part in command if part.startswith("--load-extension=")]
-    assert Path(extension.partition("=")[2]).parent == browser.profile  # where Chrome may write
-    browser.settings["block_ads"] = False
-    assert not any("extension" in part for part in browser._chrome_command())
+    lighter = shutil.copytree(Path(desktop.__file__).with_name("lighter"), tmp_path / "lighter")
+    extension = f"--load-extension={lighter}"
     page_with_ads = (
         "<img src='https://ad.doubleclick.net/a.png'><img src='https://pictures.test/b.png'>"
         "<iframe src='https://www.taboola.com/'></iframe>"

@@ -23,6 +23,7 @@ folder root    flow      0711 /run/flow/control/vnc
 folder root    root      0755 /run/flow/policies
 folder root    root      1777 /tmp/.X11-unix
 folder root    root      0711 /people             # one folder each, see people.py
+folder root    root      0755 /chrome             # regular Chrome, see chrome.py
 
 source /usr/local/lib/flow/firewall.sh
 

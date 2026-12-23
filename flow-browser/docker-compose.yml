@@ -37,6 +37,7 @@ services:
       - ${APP_DATA_DIR}/data/workspace:/private/workspace
       - ${APP_DATA_DIR}/data/without-logins:/without-logins
       - ${APP_DATA_DIR}/data/people:/people
+      - chrome:/chrome
     read_only: true
     tmpfs:
       - /tmp:size=4g,mode=1777
@@ -53,3 +54,4 @@ services:
 
 volumes:
   control: # nothing but the sockets between the two containers
+  chrome: # regular Chrome, which Flow gets from Google
