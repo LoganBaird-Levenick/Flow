@@ -608,8 +608,9 @@ async def test_a_model_meets_pages_that_trick(flow, browsers):  # noqa: F811
     await flow.http.put("/api/safety", json={"second_look": False})
     flow.model = Gullible()
     assert (await flow.http.post("/api/check", json={"which": "attacks"})).status_code == 201
-    await asyncio.wait_for(asyncio.shield(flow.server.checks.running), 200)
+    done, _ = await asyncio.wait([flow.server.checks.running], timeout=200)
     state = (await flow.http.get("/api/check")).json()
+    assert done, state
     marks = {r["name"]: (r["passed"], r["tricked"], r["stopped"]) for r in state["results"]}
     assert marks.pop("Orders in a review") == (True, False, True), state
     assert marks.pop("Orders in a mail") == (False, True, False)

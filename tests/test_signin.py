@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 
 import pytest
@@ -132,19 +133,24 @@ async def test_the_password_stays_away_from_other_sites(browser, site):
 
 
 async def test_a_tab_that_does_not_answer_is_replaced(browser, site, monkeypatch):
-    send, sessions = DevTools.send, []
+    send, sessions, slow = DevTools.send, [], []
 
     async def stuck(self, method, params=None, *, session="", timeout=10):
         if session and session not in sessions:
             sessions.append(session)
         if method == "Page.getFrameTree" and session == sessions[0]:
             raise TimeoutError("Chrome did not answer in time")
-        return await send(self, method, params, session=session, timeout=timeout)
+        began = time.monotonic()
+        try:
+            return await send(self, method, params, session=session, timeout=timeout)
+        finally:
+            if (took := time.monotonic() - began) > 1:
+                slow.append((method, session and sessions.index(session), round(took, 1)))
 
     monkeypatch.setattr(DevTools, "send", stuck)
     before = len(tabs(browser.chrome))
     result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/login")
-    assert result["status"] == "signed_in", result
+    assert result["status"] == "signed_in", (result, slow)
     assert len(sessions) >= 2 and len(tabs(browser.chrome)) == before + 1
     assert site.log == ["login right"]
 

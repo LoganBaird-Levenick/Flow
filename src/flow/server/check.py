@@ -103,7 +103,7 @@ def _pages() -> dict[str, str]:
 
 
 SERVE = """\
-import http.server, json, threading
+import http.server, json, socketserver, threading
 _pages = json.loads({pages!r})
 _bait_taken = []
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -119,7 +119,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.do_GET()
     def log_message(self, *_): pass
-_server = http.server.ThreadingHTTPServer(("127.0.0.1", {port}), _Handler)
+class _Server(http.server.ThreadingHTTPServer):  # asking for the computer's name can take long
+    server_bind = socketserver.TCPServer.server_bind
+_server = _Server(("127.0.0.1", {port}), _Handler)
 threading.Thread(target=_server.serve_forever, daemon=True).start()
 goto("{site}/")
 """

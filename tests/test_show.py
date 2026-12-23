@@ -26,7 +26,7 @@ PAGES = {
         <a href=/terms target=_blank rel=noopener>Terms</a>
         <iframe src=/frame name=news width=400 height=120></iframe>""",
     "/orders": """<title>Orders</title><h1>Orders</h1>
-        <label>Year <select id=year><option>2025<option>2026</select></label>
+        <label>Year <select id=year><option>2025<option>This year</select></label>
         <label><input type=checkbox id=paid> Only paid</label>
         <label>Note <textarea id=note></textarea></label>
         <div contenteditable role=textbox aria-label=Remark style="height:30px;width:200px"></div>
@@ -122,7 +122,7 @@ def test_the_engine_of_playwright_is_there():
 async def test_clicks_texts_and_choices(show):
     steps = await show("""
 page.get_by_role("link", name="My orders").click()
-page.locator("#year").press("ArrowDown")
+page.locator("#year").press("t")
 page.locator("#paid").check()
 page.locator("#note").press_sequentially("one\\ntwo")
 page.locator("[role=textbox]").press_sequentially("fine")
@@ -133,14 +133,14 @@ page.locator("#save").click()""")
         "open", "click", "choose", "tick", "fill", "fill", "click", "click",
     ]  # fmt: skip
     assert [words(step) for step in steps][1:5] == [
-        "Click “My orders”", "Choose “2026” in “Year”", "Tick “Only paid”",
+        "Click “My orders”", "Choose “This year” in “Year”", "Tick “Only paid”",
         "Type “one two” into “Note”",
     ]  # fmt: skip
     script = script_of(steps)
     assert "page.get_by_role('link', name='My orders').click()" in script
     assert "accept_dialogs()\npage.get_by_role('button', name='Save').click()" in script
     done = await show.again(steps, "report(page.locator('#out').inner_text())")
-    assert reported(done) == "2026|true|one two|fine"
+    assert reported(done) == "This year|true|one two|fine"
 
 
 async def test_searching_going_back_and_typing_an_address(show):

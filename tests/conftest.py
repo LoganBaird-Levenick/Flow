@@ -12,6 +12,9 @@ from pathlib import Path
 
 import pytest
 
+# http.server asks for the name of the address it listens on. That can take half a minute on a Mac.
+socket.getfqdn = lambda name="": name or "localhost"
+
 CHROME_CANDIDATES = (
     os.environ.get("FLOW_TEST_CHROME", ""),
     "chromium",
