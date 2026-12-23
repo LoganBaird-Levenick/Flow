@@ -1,5 +1,6 @@
 // Small helpers shared by all modules.
 import { ICONS } from "./icons.js";
+import { locale, said, t } from "./words.js";
 
 /** Create an element. Strings become text nodes, never HTML. */
 export function h(tag, props = {}, ...children) {
@@ -60,7 +61,7 @@ export async function api(method, path, body) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
   if (data?.moved) location.assign("/"); // another tab has taken this device to another place
-  if (!response.ok) throw new Error((data && data.error) || `The request failed (${response.status}).`);
+  if (!response.ok) throw new Error(said(data?.error) || t`The request failed (${response.status}).`);
   return data;
 }
 
@@ -85,17 +86,17 @@ export function autosize(area) {
 /** 3400000000 as "3.4 GB". */
 export function bytes(value) {
   const step = Math.min(3, Math.floor(Math.log10(Math.max(1, value)) / 3));
-  return `${(value / 1000 ** step).toFixed(step > 1 && value < 10 * 1000 ** step ? 1 : 0)} ${["bytes", "kB", "MB", "GB"][step]}`;
+  return `${(value / 1000 ** step).toFixed(step > 1 && value < 10 * 1000 ** step ? 1 : 0)} ${[t("bytes"), "kB", "MB", "GB"][step]}`;
 }
 
 /** What models cost, in dollars. */
 export const dollars = (amount) => (amount >= 0.01 || !amount
-  ? new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(amount) : `$${amount.toPrecision(2)}`);
-export const short = (number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(number);
+  ? new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(amount) : `$${amount.toPrecision(2)}`);
+export const short = (number) => new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(number);
 
 export function seconds(value) {
   if (value < 10) return `${value.toFixed(1)} s`;
-  return value < 100 ? `${Math.round(value)} s` : `${Math.floor(value / 60)} min ${Math.round(value % 60)} s`;
+  return value < 100 ? `${Math.round(value)} s` : t`${Math.floor(value / 60)} min ${Math.round(value % 60)} s`;
 }
 
 /** Rebuild an element's content only if what it depends on has changed. */
@@ -112,7 +113,7 @@ export const remember = (name, value) => { try { localStorage.setItem(name, JSON
 
 export const copy = attempt(async (text) => {
   await navigator.clipboard.writeText(text);
-  toast("Copied");
+  toast(t("Copied"));
 });
 
 /** Let files be dropped on an element. */

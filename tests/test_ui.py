@@ -343,7 +343,7 @@ async def test_an_example_that_repeats(ui):
     await expect(ui.locator(".run").first).to_contain_text("by script")
     await ui.get_by_role("button", name="Edit").click()
     await ui.get_by_label("How often").select_option("every")
-    await ui.get_by_label("Interval").select_option("2 hours")
+    await ui.get_by_label("Interval").select_option("Every 2 hours")
     await ui.get_by_role("button", name="Save").click()
     await expect(ui.locator("aside .facts-list")).to_contain_text("Every 2 hours")
     assert routine.schedule == {"every": 120}
@@ -1048,3 +1048,38 @@ async def test_looking_into_files(ui):
     await dialog.get_by_role("button", name="Close").click()
     await ui.get_by_role("button", name="what.bin", exact=True).click()
     await expect(dialog).to_contain_text("Flow cannot show this file")
+
+
+async def test_in_another_language(ui):
+    """Everything on a page, what the server says, and the page to sign in."""
+    await ui.get_by_role("button", name="Language: English").click()
+    await ui.get_by_role("menuitemradio", name="Deutsch").click()
+    await expect(ui.get_by_role("heading", name="Was soll Flow tun?")).to_be_visible()
+    assert await ui.evaluate("document.documentElement.lang") == "de"
+    await expect(ui.get_by_role("button", name="Sprache: Deutsch")).to_be_visible()
+    for _ in range(100):
+        if ui.flow.server.settings.language == "de":
+            break
+        await asyncio.sleep(0.02)
+    assert ui.flow.server.settings.language == "de"
+
+    await ui.flow.begin("buy", code("1"), say("Gekauft."), approve=True)
+    await ui.flow.until("waiting")
+    await expect(ui.locator("#latest a")).to_have_attribute("title", "buy (Braucht dich)")
+    await ui.locator("#latest a").click()
+    await expect(ui.locator("#page-task")).to_contain_text("Diesen Code ausführen?")
+    await ui.get_by_role("button", name="Ausführen", exact=True).click()
+    await expect(ui.locator("#log-slot")).to_contain_text("Gekauft.")
+
+    wrong = """import("/static/dom.js").then(({ api }) =>
+        api("PUT", "language", { language: "xx" }).catch((error) => error.message))"""
+    assert await ui.evaluate(wrong) == "Wähle eine Sprache aus der Liste."
+
+    # Without a key, in a browser that is set to German.
+    german = await ui.context.browser.new_context(locale="de-AT")
+    door = await german.new_page()
+    await door.goto(ui.url.split("#")[0] + "login?code=wrong")
+    await expect(door.get_by_role("heading", name="Bei Flow anmelden")).to_be_visible()
+    await expect(door.get_by_role("button", name="Anmelden")).to_be_visible()
+    await expect(door.locator(".hint")).to_contain_text("unter Einstellungen → Geräte.")
+    await german.close()

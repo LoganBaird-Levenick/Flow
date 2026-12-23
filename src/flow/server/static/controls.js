@@ -1,5 +1,6 @@
 // Menus, dialogs and other controls that browsers do not have, or not in this form.
 import { h, icon } from "./dom.js";
+import { t } from "./words.js";
 
 // -- menus --------------------------------------------------------------------------------
 
@@ -74,7 +75,7 @@ export function actions(trigger, build) {
 export function dialog(title, build, { className = "" } = {}) {
   const box = h("dialog", { className, "aria-label": title });
   const close = () => box.close();
-  box.append(h("header", {}, h("h2", {}, title), h("button", { type: "button", className: "bare", "aria-label": "Close", onclick: close }, icon("x"))),
+  box.append(h("header", {}, h("h2", {}, title), h("button", { type: "button", className: "bare", "aria-label": t("Close"), onclick: close }, icon("x"))),
     ...[build(close, box)].flat().filter(Boolean));
   box.addEventListener("close", () => box.remove());
   box.addEventListener("pointerdown", (event) => { if (event.target === box) close(); });
@@ -88,7 +89,7 @@ export const sure = (title, text, action) => new Promise((resolve) => {
   dialog(title, (close, box) => {
     box.addEventListener("close", () => resolve(false));
     return [h("p", {}, text), h("footer", {},
-      h("button", { type: "button", className: "outline", onclick: close }, "Cancel"),
+      h("button", { type: "button", className: "outline", onclick: close }, t("Cancel")),
       h("button", { type: "button", className: "danger", autofocus: true, onclick: () => { resolve(true); close(); } }, action))];
   }, { className: "narrow" });
 });

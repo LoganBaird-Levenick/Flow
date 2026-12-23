@@ -26,6 +26,7 @@ from starlette.routing import Route
 
 from .config import Settings
 from .devices import Device, Devices, address_of
+from .languages import say
 from .problems import Problem
 
 log = logging.getLogger("flow.push")
@@ -192,8 +193,10 @@ class Push:
 
     async def test(self, request: Request) -> Response:
         device = self._device(request)
-        text = "This is a test. Messages look like this."
-        if trouble := await self.send("Flow can reach you", text, "/", only=device):
+        language = self.settings.language
+        title = say("Flow can reach you", language)
+        text = say("This is a test. Messages look like this.", language)
+        if trouble := await self.send(title, text, "/", only=device):
             raise Problem(f"That did not work. {trouble}")
         if not device.push:
             raise Problem("This browser does not take alerts any more. Switch them on again.")

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx2 as httpx
 
 from .config import Settings
+from .languages import say
 from .problems import Problem
 from .push import Push
 from .sessions import Session
@@ -28,6 +29,10 @@ if TYPE_CHECKING:
 log = logging.getLogger("flow.alerts")
 
 PATIENCE_S = 20  # for somebody who is there to answer
+WORDS = (  # what sw.js says
+    "Allow", "Refuse", "This has been answered already", "Flow could not be reached",
+    "Your answer did not get through. Open Flow to try again.",
+)  # fmt: skip
 LONG_TASK_S = 60  # a shorter one was hardly worth leaving
 SAFE_TOPIC = 16  # letters. A shorter one can be guessed, and with it a yes be given.
 SECRET = ("password", "token")
@@ -228,7 +233,8 @@ class Alerts:
     ) -> None:  # fmt: skip
         where = self.path(session, page)
         link = self.link(None) + (where if session or page else "")
-        text, title = text.strip(), title[:200]
+        text = say(text.strip(), self.settings.language)
+        title = say(title, self.settings.language)[:200]
         text = text if len(text) <= 1500 else text[:1499] + "…"
         failures = []
         for channel in [c for c in self.channels if c["on"]]:
@@ -239,6 +245,8 @@ class Alerts:
                 log.warning("could not send an alert by %s: %s", channel["kind"], error)
         if self.push:
             answer = {"session": question.session.id, "id": question.id} if question else None
+            if answer and self.settings.language not in ("", "en"):
+                answer["words"] = {one: say(one, self.settings.language) for one in WORDS}
             failures.append(await self.push.send(title, text, where, urgent, answer))
         if self.telegram:
             failures.append(await self.telegram.alert(title, text, link, session))
@@ -250,8 +258,9 @@ class Alerts:
             raise AlertError("This is not set up yet.")
         try:
             await self._send_to(
-                channel, "Flow can reach you", "This is a test.", self.link(None), False
-            )
+                channel, say("Flow can reach you", self.settings.language),
+                say("This is a test.", self.settings.language), self.link(None), False,
+            )  # fmt: skip
         except (OSError, httpx.HTTPError, smtplib.SMTPException) as error:
             raise AlertError(f"That did not work: {error}") from None
 
@@ -271,10 +280,13 @@ class Alerts:
             }  # fmt: skip
             headers = _ntfy_headers(channel)
             if question and channel.get("answers"):
+                yes, no, look = (
+                    say(word, self.settings.language) for word in ("Allow", "Refuse", "Open")
+                )
                 body["actions"] = [
-                    _ntfy_button(channel, "Allow", f"{question.code} yes"),
-                    _ntfy_button(channel, "Refuse", f"{question.code} no"),
-                    {"action": "view", "label": "Open", "url": link},
+                    _ntfy_button(channel, yes, f"{question.code} yes"),
+                    _ntfy_button(channel, no, f"{question.code} no"),
+                    {"action": "view", "label": look, "url": link},
                 ]
                 self._listen(channel)
         else:

@@ -20,8 +20,8 @@ KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 CLAUDE_DEFAULT = "claude-opus-5-6"
 # What settings.json holds, besides the models.
 KEPT = (
-    "active", "address", "alerts", "checks", "daily", "fresh", "keep_days", "limits", "mailbox",
-    "manager", "results", "roles", "safety", "telegram", "voice",
+    "active", "address", "alerts", "checks", "daily", "fresh", "keep_days", "language", "limits",
+    "mailbox", "manager", "results", "roles", "safety", "telegram", "voice",
 )  # fmt: skip
 ROLES = ("helpers", "fallback", "checks")
 
@@ -40,6 +40,7 @@ class Settings:
     checks: dict[str, Any] = field(default_factory=dict)  # results of model checks, by model
     fresh: dict[str, float] = field(default_factory=dict)  # when the extension last sent a session
     keep_days: int = 0  # finished tasks are deleted after this time. 0: never
+    language: str = ""  # of the pages, for messages; see languages.py
     limits: dict[str, float] = field(default_factory=dict)  # see costs.py
     results: dict[str, Any] = field(default_factory=dict)  # final_check, offers: see finish.py
     daily: dict[str, Any] = field(default_factory=dict)  # when to send the page of the day
@@ -239,7 +240,7 @@ class Settings:
             "active": self.active, "models": models, "roles": roles, "limits": limits,
             "final_check": self.results.get("final_check", True),
             "offers": self.results.get("offers", True),
-            "film": self.results.get("film", True),
+            "film": self.results.get("film", True), "language": self.language or "en",
         }  # fmt: skip
 
     def token(self) -> str:

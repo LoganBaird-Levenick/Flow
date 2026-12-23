@@ -1,20 +1,21 @@
 // Speak instead of typing: a microphone next to a text box, and the settings for it.
 import { blank, dialog, field, select } from "./controls.js";
 import { api, attempt, button, bytes, h, icon, toast, who } from "./dom.js";
+import { locale, said, t } from "./words.js";
 
 const RATE = 16000; // what the server listens to
 const LONGEST_S = 300;
-const spoken = (code) => { try { return new Intl.DisplayNames([navigator.language], { type: "language" }).of(code); } catch { return code; } };
+const spoken = (code) => { try { return new Intl.DisplayNames([locale], { type: "language" }).of(code); } catch { return code; } };
 const LANGUAGES = ["ar", "bg", "ca", "zh", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "he", "hi", "hu", "id", "it", "ja", "ko", "lv", "lt", "no", "fa", "pl", "pt", "ro", "ru", "sr", "sk", "sl", "es", "sv", "th", "tr", "uk", "ur", "vi"];
 
 // -- recording ----------------------------------------------------------------------------
 
 /** Start listening to the microphone. Returns { level(), stop(), cancel() }; stop() gives the sound. */
 async function record() {
-  if (!navigator.mediaDevices) throw new Error("The browser gives the microphone only to pages at an https address, or on the computer itself.");
+  if (!navigator.mediaDevices) throw new Error(t("The browser gives the microphone only to pages at an https address, or on the computer itself."));
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true } }); } catch (error) {
-    throw new Error(error.name === "NotFoundError" ? "This device has no microphone." : "Your browser does not let this page use the microphone. You can change that next to the address.");
+    throw new Error(error.name === "NotFoundError" ? t("This device has no microphone.") : t("Your browser does not let this page use the microphone. You can change that next to the address."));
   }
   const context = new AudioContext(), analyser = context.createAnalyser();
   context.createMediaStreamSource(stream).connect(analyser);
@@ -51,19 +52,19 @@ async function toWav(recording) {
 /** A microphone for a text box. What is said is put where the cursor is, to be read before it is sent. */
 export function microphone(area) {
   const level = h("i"), clock = h("span", { role: "timer" }), pill = h("span", { className: "hearing", hidden: true });
-  const start = button("mic", "Speak", { bare: true });
+  const start = button("mic", t("Speak"), { bare: true });
   let live = null, timer = 0, busy = false;
 
   const show = (state) => {
     start.replaceChildren(icon(state === "on" ? "square" : state === "busy" ? "loader-circle" : "mic", state === "busy" ? "spin" : ""));
-    const label = state === "on" ? "Stop and write it down" : "Speak";
+    const label = state === "on" ? t("Stop and write it down") : t("Speak");
     start.setAttribute("aria-label", label);
     start.title = label;
     start.disabled = state === "busy";
     start.classList.toggle("on", state === "on");
     pill.hidden = !state;
-    if (state === "on") pill.replaceChildren(level, clock, button("x", "Do not use it", { bare: true, onclick: () => finish(false) }));
-    if (state === "busy") pill.replaceChildren("Writing it down…");
+    if (state === "on") pill.replaceChildren(level, clock, button("x", t("Do not use it"), { bare: true, onclick: () => finish(false) }));
+    if (state === "busy") pill.replaceChildren(t("Writing it down…"));
   };
 
   const finish = attempt(async (use) => {
@@ -75,7 +76,7 @@ export function microphone(area) {
     show("busy");
     try {
       const { text } = await api("POST", "voice/text", await recording.stop());
-      if (text) insert(text); else toast("No words were heard. Is it the right microphone?", "circle-exclamation-point");
+      if (text) insert(text); else toast(t("No words were heard. Is it the right microphone?"), "circle-exclamation-point");
     } finally { show(""); area.focus(); }
   });
 
@@ -113,7 +114,7 @@ export function microphone(area) {
 
 function languagePicker(value, onchange) {
   const names = LANGUAGES.map((code) => [code, spoken(code)]).sort((a, b) => a[1].localeCompare(b[1]));
-  return select([["", "Find out each time"], ...names], value, onchange);
+  return select([["", t("Find out each time")], ...names], value, onchange);
 }
 
 /** Call `draw` with the state for as long as something is being fetched. */
@@ -130,31 +131,31 @@ async function follow(box, draw) {
 function progress({ download }) {
   const bar = h("i");
   bar.style.width = `${(download.done / download.total) * 100}%`;
-  return h("div", { className: "meter-bar", role: "progressbar", "aria-label": "Downloading speech recognition", "aria-valuenow": download.done, "aria-valuemax": download.total }, bar);
+  return h("div", { className: "meter-bar", role: "progressbar", "aria-label": t("Downloading speech recognition"), "aria-valuenow": download.done, "aria-valuemax": download.total }, bar);
 }
 
 function setUp(now) {
   if (now.problem) throw new Error(now.problem);
-  if (!who.first) throw new Error("Flow cannot listen yet. The person who has set it up can switch that on, under Settings → Models.");
+  if (!who.first) throw new Error(t("Flow cannot listen yet. The person who has set it up can switch that on, under Settings → Models."));
   const model = now.models.find(({ id }) => id === now.suggested);
   const own = navigator.language.split("-")[0];
   const language = languagePicker(now.language || (LANGUAGES.includes(own) ? own : ""));
-  dialog("Speak instead of typing", (close, box) => {
+  dialog(t("Speak instead of typing"), (close, box) => {
     const body = h("div", { className: "setup" });
     const draw = (state) => {
-      if (state.ready) { close(); toast("Flow can listen now. Press the microphone and speak.", "mic"); return; }
+      if (state.ready) { close(); toast(t("Flow can listen now. Press the microphone and speak."), "mic"); return; }
       const { running, trouble, done } = state.download;
       body.replaceChildren(...[
-        h("p", {}, `What you say is understood on this computer and never leaves it. For that, Flow fetches a model once, of ${bytes(model.size)}. While you speak it takes about ${bytes(model.memory)} of memory.`),
-        running ? null : field("You speak", language, "Flow is several times as quick if it knows. Other languages then come out wrong."),
-        trouble ? h("p", { className: "problem" }, trouble) : null,
-        running ? h("div", {}, progress(state), h("p", { className: "hint" }, `${bytes(done)} of ${bytes(model.size)}. You can close this; it goes on.`)) : null,
-        h("footer", {}, h("button", { type: "button", className: "outline", onclick: close }, running ? "Close" : "Not now"),
+        h("p", {}, t`What you say is understood on this computer and never leaves it. For that, Flow fetches a model once, of ${bytes(model.size)}. While you speak it takes about ${bytes(model.memory)} of memory.`),
+        running ? null : field(t("You speak"), language, t("Flow is several times as quick if it knows. Other languages then come out wrong.")),
+        trouble ? h("p", { className: "problem" }, said(trouble)) : null,
+        running ? h("div", {}, progress(state), h("p", { className: "hint" }, t`${bytes(done)} of ${bytes(model.size)}. You can close this; it goes on.`)) : null,
+        h("footer", {}, h("button", { type: "button", className: "outline", onclick: close }, running ? t("Close") : t("Not now")),
           running ? null : h("button", { type: "button", className: "primary", autofocus: true, onclick: attempt(async () => {
             await api("PUT", "voice", { language: language.value });
             await api("POST", "voice/download", { model: model.id });
             await follow(box, draw);
-          }) }, "Download")),
+          }) }, t("Download"))),
       ].filter(Boolean));
     };
     draw(now);
@@ -173,18 +174,18 @@ export function voiceSettings() {
     const row = (model) => {
       const coming = download.running && download.model === model.id, used = now.model === model.id;
       return h("div", { className: "item wraps" }, icon("mic"),
-        h("span", {}, h("strong", {}, model.name), h("small", {}, coming ? `${bytes(download.done)} of ${bytes(download.total)}` : `${model.about}. ${bytes(model.size)}, about ${bytes(model.memory)} of memory`), coming ? progress(now) : null),
-        used ? h("span", { className: "state done" }, "In use") : model.here ? h("button", { type: "button", className: "outline", onclick: act("PUT", "voice", { model: model.id }) }, "Use") : null,
-        coming ? h("button", { type: "button", className: "danger outline", onclick: act("DELETE", "voice/download") }, "Stop")
-          : model.here ? button("trash", `Remove ${model.name}`, { bare: true, onclick: act("DELETE", `voice/models/${model.id}`) })
-            : h("button", { type: "button", className: "outline", disabled: download.running, onclick: act("POST", "voice/download", { model: model.id }) }, "Download"));
+        h("span", {}, h("strong", {}, model.name), h("small", {}, coming ? t`${bytes(download.done)} of ${bytes(download.total)}` : t`${said(model.about)}. ${bytes(model.size)}, about ${bytes(model.memory)} of memory`), coming ? progress(now) : null),
+        used ? h("span", { className: "state done" }, t("In use")) : model.here ? h("button", { type: "button", className: "outline", onclick: act("PUT", "voice", { model: model.id }) }, t("Use")) : null,
+        coming ? h("button", { type: "button", className: "danger outline", onclick: act("DELETE", "voice/download") }, t("Stop"))
+          : model.here ? button("trash", t`Remove ${model.name}`, { bare: true, onclick: act("DELETE", `voice/models/${model.id}`) })
+            : h("button", { type: "button", className: "outline", disabled: download.running, onclick: act("POST", "voice/download", { model: model.id }) }, t("Download")));
     };
     const language = languagePicker(now.language, attempt((value) => api("PUT", "voice", { language: value })));
-    box.replaceChildren(...[h("h2", {}, "Speak instead of typing"),
-      h("p", {}, "With the microphone next to the text box, or a voice message to your bot in Telegram. What you say is understood on this computer."),
-      download.trouble ? h("p", { className: "problem" }, download.trouble) : null,
-      now.problem ? h("div", { className: "panel" }, blank("mic", "Not on this computer", now.problem)) : h("div", { className: "panel" }, now.models.map(row)),
-      now.ready ? h("div", { className: "panel pad" }, field("You speak", language, "Flow is several times as quick if it knows. Other languages then come out wrong.")) : null,
+    box.replaceChildren(...[h("h2", {}, t("Speak instead of typing")),
+      h("p", {}, t("With the microphone next to the text box, or a voice message to your bot in Telegram. What you say is understood on this computer.")),
+      download.trouble ? h("p", { className: "problem" }, said(download.trouble)) : null,
+      now.problem ? h("div", { className: "panel" }, blank("mic", t("Not on this computer"), said(now.problem))) : h("div", { className: "panel" }, now.models.map(row)),
+      now.ready ? h("div", { className: "panel pad" }, field(t("You speak"), language, t("Flow is several times as quick if it knows. Other languages then come out wrong."))) : null,
     ].filter(Boolean));
   };
   again();

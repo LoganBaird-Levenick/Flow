@@ -14,6 +14,7 @@ import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { microphone } from "./voice.js";
 import { watchButton } from "./watch.js";
 import { LiveView, columns } from "./windows.js";
+import { locale, t } from "./words.js";
 
 const SHAPE = 1280 / 800;
 const CAPTION = 30; // the height of a tile's caption, as in style.css
@@ -23,9 +24,9 @@ const GAP = 12;
 function costTag({ tokens, cost }) {
   const read = tokens.input || 0, written = tokens.output || 0;
   if (!read && !written) return null;
-  const words = `${read.toLocaleString()} tokens read and ${written.toLocaleString()} written by models`;
-  const unknown = tokens.unpriced ? " Not all of it has a known price: enter it in the settings of the model." : "";
-  return h("span", { className: "tag", title: `${words}.${unknown}` }, icon(cost ? "coins" : "cpu", "small"), cost ? `${dollars(cost)}${unknown ? " and more" : ""}` : `${short(read + written)} tokens`);
+  const words = t`${read.toLocaleString(locale)} tokens read and ${written.toLocaleString(locale)} written by models.`;
+  const unknown = tokens.unpriced ? t("Not all of it has a known price: enter it in the settings of the model.") : "";
+  return h("span", { className: "tag", title: `${words} ${unknown}`.trim() }, icon(cost ? "coins" : "cpu", "small"), cost ? unknown ? t`${dollars(cost)} and more` : dollars(cost) : t`${short(read + written)} tokens`);
 }
 
 let page = null;
@@ -59,8 +60,8 @@ class Tile {
   update({ session, number, title, large, alone, note }) {
     this.root.classList.toggle("large", large);
     this.root.dataset.state = stateOf(session)[0];
-    const doing = session.pending ? (session.pending.kind === "plan" ? "Waits until you agree to its plan" : plain(session.pending.question) || "Waits for your answer")
-      : String(describe(session.step)) || (session.status === "running" ? "Thinking" : "");
+    const doing = session.pending ? (session.pending.kind === "plan" ? t("Waits until you agree to its plan") : plain(session.pending.question) || t("Waits for your answer"))
+      : String(describe(session.step)) || (session.status === "running" ? t("Thinking") : "");
     keep(this.caption, [number, title, stateOf(session), doing, alone], () => [
       number ? h("span", { className: "number" }, number) : null,
       alone ? null : h("strong", {}, title),
@@ -69,7 +70,7 @@ class Tile {
     this.caption.hidden = alone && !doing;
     this.open.hidden = large;
     this.open.href = `#/task/${this.task}/${session.id}`;
-    this.open.setAttribute("aria-label", `Show the browser of “${title}”`);
+    this.open.setAttribute("aria-label", t`Show the browser of “${title}”`);
     if (this.live) {
       this.live.locked = !large || ["running", "queued"].includes(session.status);
       this.live.quality = large ? 8 : 4;
@@ -189,8 +190,8 @@ class TaskPage {
         $("windows").insertBefore(tile.root, next ? next.root : null);
       }
       tile.update({
-        session, number: task.rows ? session.row : place + 1, title: session === task ? "Main agent" : session.title, large: view === large, alone,
-        note: { queued: "All browsers are in use. This starts as soon as one is free.", running: "The browser opens in a moment.", waiting: session.pending?.kind === "plan" ? "The browser opens when you agree to the plan." : "" }[session.status] || "This browser is closed. Your next message opens it again.",
+        session, number: task.rows ? session.row : place + 1, title: session === task ? t("Main agent") : session.title, large: view === large, alone,
+        note: { queued: t("All browsers are in use. This starts as soon as one is free."), running: t("The browser opens in a moment."), waiting: session.pending?.kind === "plan" ? t("The browser opens when you agree to the plan.") : "" }[session.status] || t("This browser is closed. Your next message opens it again."),
       });
       if (!view.browser) tile.picture.classList.toggle("over", session.status === "idle");
     }
@@ -226,13 +227,13 @@ class TaskPage {
     $("task-title").title = task.title;
     const open = windows.length;
     keep($("task-state"), [stateOf(shown), this.pausing, task.browsers, open, large, task.sites, task.use_sites, serviceNames(task.services), task.spent, task.tokens, task.cost], () => [
-      this.pausing ? h("span", { className: "state live" }, "Finishing this step…") : stateChip(shown),
-      task.browsers > 1 && open && !large ? h("span", { className: "hint" }, `${open} of ${task.browsers} browsers open`) : null,
-      task.sites.length ? h("span", { className: "tag", title: `Opens only: ${task.sites.join(", ")}` }, icon("lock", "small"), siteWords(task.sites)) : null,
-      task.services.length ? h("span", { className: "tag", title: `It may use ${serviceNames(task.services)}` }, icon("plug", "small"), serviceNames(task.services)) : null,
-      task.use_sites.length ? h("span", { className: "tag", title: `Fills in and sends only on: ${task.use_sites.join(", ")}` }, icon("mouse-pointer-click", "small"), siteWords(task.use_sites)) : null,
+      this.pausing ? h("span", { className: "state live" }, t("Finishing this step…")) : stateChip(shown),
+      task.browsers > 1 && open && !large ? h("span", { className: "hint" }, t`${open} of ${task.browsers} browsers open`) : null,
+      task.sites.length ? h("span", { className: "tag", title: t`Opens only: ${task.sites.join(", ")}` }, icon("lock", "small"), siteWords(task.sites)) : null,
+      task.services.length ? h("span", { className: "tag", title: t`It may use ${serviceNames(task.services)}` }, icon("plug", "small"), serviceNames(task.services)) : null,
+      task.use_sites.length ? h("span", { className: "tag", title: t`Fills in and sends only on: ${task.use_sites.join(", ")}` }, icon("mouse-pointer-click", "small"), siteWords(task.use_sites)) : null,
       costTag(task),
-      ...Object.entries(task.spent).map(([currency, amount]) => h("span", { className: "tag", title: task.spend ? `Spent, of at most ${moneyWords(task.spend)}` : "Spent in this task" }, icon("wallet", "small"), moneyWords(`${amount} ${currency}`))),
+      ...Object.entries(task.spent).map(([currency, amount]) => h("span", { className: "tag", title: task.spend ? t`Spent, of at most ${moneyWords(task.spend)}` : t("Spent in this task") }, icon("wallet", "small"), moneyWords(`${amount} ${currency}`))),
     ]);
 
     const own = views.find((view) => view.session === shown.id);
@@ -244,40 +245,40 @@ class TaskPage {
         shown.started ? clock(shown) : null,
         live && !working && shown.status !== "queued" ? watchButton(own.browser, live.root) : null,
         live && !working && shown.status !== "queued" ? live.pasteButton() : null,
-        live && working ? button("hand", "Take over", { className: "outline", disabled: this.pausing, onclick: attempt(async () => {
+        live && working ? button("hand", t("Take over"), { className: "outline", disabled: this.pausing, onclick: attempt(async () => {
           this.pausing = true;
           this.render();
           await api("POST", `sessions/${shown.id}/pause`);
         }) }) : null,
-        shown.status === "paused" ? button("play", "Hand back", { className: "primary", onclick: post("resume") }) : null,
-        shown.status !== "idle" ? button("square", shown === task ? "Stop" : "Stop this part", { className: "danger", onclick: post("stop") }) : null,
-        large && helpers.length ? h("a", { className: "button outline", href: `#/task/${task.id}` }, icon("layout-grid"), "All browsers") : null,
+        shown.status === "paused" ? button("play", t("Hand back"), { className: "primary", onclick: post("resume") }) : null,
+        shown.status !== "idle" ? button("square", shown === task ? t("Stop") : t("Stop this part"), { className: "danger", onclick: post("stop") }) : null,
+        large && helpers.length ? h("a", { className: "button outline", href: `#/task/${task.id}` }, icon("layout-grid"), t("All browsers")) : null,
         shown === task ? this.menu(task) : null,
       ];
     });
 
     const place = task.rows ? shown.row : helpers.indexOf(shown) + 1;
     keep($("side-head"), [shown.id, shown.title, task.routine], () => (shown !== task
-      ? [h("a", { className: "button bare", href: `#/task/${task.id}`, "aria-label": "Back", title: "Back" }, icon("arrow-left")), place ? h("span", { className: "number" }, place) : null, h("h2", {}, shown.title)]
-      : [h("h2", {}, "Conversation"), task.routine ? h("a", { className: "button quiet end", href: `#/routines/${task.routine}` }, icon("repeat"), "Routine") : null]));
+      ? [h("a", { className: "button bare", href: `#/task/${task.id}`, "aria-label": t("Back"), title: t("Back") }, icon("arrow-left")), place ? h("span", { className: "number" }, place) : null, h("h2", {}, shown.title)]
+      : [h("h2", {}, t("Conversation")), task.routine ? h("a", { className: "button quiet end", href: `#/routines/${task.routine}` }, icon("repeat"), t("Routine")) : null]));
 
     // Helpers that wait for the user, so that nobody has to look for them.
     const asking = shown === task ? helpers.filter((helper) => helper.pending) : [];
     keep($("asks"), asking.map((helper) => [helper.id, helper.pending]), () => asking.map((helper) => h("a", { href: `#/task/${task.id}/${helper.id}` },
-      h("strong", {}, `${helper.title} needs you`), h("span", {}, plain(helper.pending.question) || "It wants to run some code."))));
+      h("strong", {}, t`${helper.title} needs you`), h("span", {}, plain(helper.pending.question) || t("It wants to run some code.")))));
   }
 
   /** What can be done with a task as a whole. */
   menu(task) {
     const idle = task.status === "idle", { first, acted } = this.lead;
-    return actions(button("ellipsis", "More", { bare: true }), () => [
-      acted || this.team.helpers.length ? { icon: "film", label: "Watch what happened", run: () => playFilm(task.id, task.title) } : null,
-      idle && first ? { icon: "rotate-ccw", label: "Do it again", run: () => startAgain(task.id) } : null,
-      idle && first && !task.rows ? { icon: "play", label: "Do it again with changes", run: () => changeAndStart(task.id, first) } : null,
-      idle && task.outcome === "done" ? { icon: "file-text", label: "Save the result as a PDF", run: () => saveAs(task.id, "pdf") } : null,
-      first ? { icon: "bookmark", label: "Save as an example", run: () => editExample({ title: task.title.slice(0, 80), text: first, browsers: task.browsers, logins: task.logins }, examplesChanged) } : null,
-      idle && task.outcome === "done" && !task.routine && !task.rows ? { icon: "repeat", label: "Make this a routine", run: () => makeRoutine(task) } : null,
-      { icon: "pencil", label: "Rename", run: () => dialog("Rename task", (close) => {
+    return actions(button("ellipsis", t("More"), { bare: true }), () => [
+      acted || this.team.helpers.length ? { icon: "film", label: t("Watch what happened"), run: () => playFilm(task.id, task.title) } : null,
+      idle && first ? { icon: "rotate-ccw", label: t("Do it again"), run: () => startAgain(task.id) } : null,
+      idle && first && !task.rows ? { icon: "play", label: t("Do it again with changes"), run: () => changeAndStart(task.id, first) } : null,
+      idle && task.outcome === "done" ? { icon: "file-text", label: t("Save the result as a PDF"), run: () => saveAs(task.id, "pdf") } : null,
+      first ? { icon: "bookmark", label: t("Save as an example"), run: () => editExample({ title: task.title.slice(0, 80), text: first, browsers: task.browsers, logins: task.logins }, examplesChanged) } : null,
+      idle && task.outcome === "done" && !task.routine && !task.rows ? { icon: "repeat", label: t("Make this a routine"), run: () => makeRoutine(task) } : null,
+      { icon: "pencil", label: t("Rename"), run: () => dialog(t("Rename task"), (close) => {
         const title = h("input", { value: task.title, required: true, maxLength: 120 });
         return h("form", { className: "fields", onsubmit: attempt(async (event) => {
           event.preventDefault();
@@ -285,10 +286,10 @@ class TaskPage {
           task.title = title.value.trim();
           this.render();
           close();
-        }) }, field("Name", title, null, "wide"), h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, "Cancel"), h("button", { className: "primary" }, "Save")));
+        }) }, field(t("Name"), title, null, "wide"), h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, t("Cancel")), h("button", { className: "primary" }, t("Save"))));
       }, { className: "narrow" }) },
-      { icon: "trash", label: "Delete", danger: true, run: attempt(async () => {
-        if (!await sure("Delete this task?", idle ? "Its conversation and answer will be gone. Files that it saved stay." : "It is still running. It will be stopped and deleted.", "Delete")) return;
+      { icon: "trash", label: t("Delete"), danger: true, run: attempt(async () => {
+        if (!await sure(t("Delete this task?"), idle ? t("Its conversation and answer will be gone. Files that it saved stay.") : t("It is still running. It will be stopped and deleted."), t("Delete"))) return;
         await api("DELETE", `sessions/${task.id}`);
         location.hash = "#/tasks";
       }) },
@@ -300,8 +301,8 @@ class TaskPage {
     $("composer").hidden = over;
     $("part-over").hidden = !over;
     $("part-over-link").href = `#/task/${task.id}`;
-    $("message").placeholder = shown.pending?.session === shown.id && shown.pending.kind === "ask" ? "Answer the agent"
-      : shown.status === "idle" ? "Ask for more, or for something else" : "Add something for the agent";
+    $("message").placeholder = shown.pending?.session === shown.id && shown.pending.kind === "ask" ? t("Answer the agent")
+      : shown.status === "idle" ? t("Ask for more, or for something else") : t("Add something for the agent");
     if (approve.value !== task.approve) approve.value = task.approve;
     $("meter").textContent = this.conversation.meter.text;
     $("meter").title = this.conversation.meter.title;

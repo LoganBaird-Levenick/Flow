@@ -1,0 +1,11 @@
+{
+  "name": {
+    "message": "Flow para o seu navegador"
+  },
+  "description": {
+    "message": "Passa ao Flow a página em que você está, e copia os acessos, favoritos e configurações que você escolher, no seu próprio computador."
+  },
+  "title": {
+    "message": "Passar esta página ao Flow"
+  }
+}

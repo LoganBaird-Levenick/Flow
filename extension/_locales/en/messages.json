@@ -1,0 +1,11 @@
+{
+  "name": {
+    "message": "Flow for your browser"
+  },
+  "description": {
+    "message": "Hands the page you are on to Flow, and copies the logins, bookmarks and settings that you choose, on your own computer."
+  },
+  "title": {
+    "message": "Hand this page to Flow"
+  }
+}

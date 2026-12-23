@@ -1,6 +1,7 @@
 // Values over time as lines. Drawn as SVG, without a library.
 import { h, icon } from "./dom.js";
 import { words } from "./tables.js";
+import { locale, t } from "./words.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const HEIGHT = 236, TOP = 14, BOTTOM = 26;
@@ -34,12 +35,12 @@ function moments(from, to, most) {
     if (date / 1000 >= from) found.push(date / 1000);
     if (hours) date.setHours(date.getHours() + hours); else date.setDate(date.getDate() + days);
   }
-  return found.map((at) => [at, new Date(at * 1000).toLocaleString([], hours && span < 2 * DAY ? { hour: "numeric", minute: "2-digit" } : span > 400 * DAY ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" })]);
+  return found.map((at) => [at, new Date(at * 1000).toLocaleString(locale, hours && span < 2 * DAY ? { hour: "numeric", minute: "2-digit" } : span > 400 * DAY ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" })]);
 }
 
 /** €420 or 72 m². */
 export function amount(value, unit) {
-  const text = value.toLocaleString([], { maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2, minimumFractionDigits: /^[€$£¥]$/.test(unit) && value % 1 ? 2 : 0 });
+  const text = value.toLocaleString(locale, { maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2, minimumFractionDigits: /^[€$£¥]$/.test(unit) && value % 1 ? 2 : 0 });
   return /^[€$£¥₹₩₺₽₴₪฿]$/.test(unit) ? `${text.startsWith("-") ? "-" : ""}${unit}${text.replace("-", "")}` : unit === "%" ? `${text}%` : unit ? `${text} ${unit}` : text;
 }
 
@@ -48,7 +49,7 @@ const at = (points, time) => { // the value that was known at a moment
   for (const point of points) { if (point[0] > time) break; found = point; }
   return found && found[1];
 };
-const moment = (time) => new Date(time * 1000).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+const moment = (time) => new Date(time * 1000).toLocaleString(locale, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** A chart for one field: {field, unit, lines: [{name, points: [[time, value], …]}], more}. */
 export function lineChart({ field, unit, lines, more }) {
@@ -57,7 +58,7 @@ export function lineChart({ field, unit, lines, more }) {
   const tip = h("div", { className: "tip", hidden: true });
   const all = lines.flatMap((line) => line.points);
   const times = [...new Set(all.map(([time]) => time))].sort((a, b) => a - b);
-  const what = field ? words(field) : "Number of entries";
+  const what = field ? words(field) : t("Number of entries");
   let place = () => {};
 
   const draw = (width) => {
@@ -72,7 +73,7 @@ export function lineChart({ field, unit, lines, more }) {
     const x = (time) => left + (width - left - right) * (time - from) / (to - from || 1);
     const line = s("line", { class: "cross", y1: TOP, y2: HEIGHT - BOTTOM, visibility: "hidden" });
     const dots = lines.map((_, i) => s("circle", { class: `dot s${i + 1}`, r: 4.5, visibility: "hidden" }));
-    const svg = s("svg", { viewBox: `0 0 ${width} ${HEIGHT}`, width, height: HEIGHT, role: "img", tabindex: 0, "aria-label": `${what}, from ${moment(from)} to ${moment(to)}. The values are in the table below. With the arrow keys you go from one to the next.` },
+    const svg = s("svg", { viewBox: `0 0 ${width} ${HEIGHT}`, width, height: HEIGHT, role: "img", tabindex: 0, "aria-label": t`${what}, from ${moment(from)} to ${moment(to)}. The values are in the table below. With the arrow keys you go from one to the next.` },
       ...grid.map((value) => s("g", {}, s("line", { class: "grid", x1: left, x2: width - right, y1: y(value), y2: y(value) }), s("text", { x: left - 8, y: y(value) + 4, "text-anchor": "end" }, amount(value, unit)))),
       ...moments(from, to, Math.max(2, Math.floor((width - left - right) / 84))).map(([time, text]) => s("text", { x: x(time), y: HEIGHT - 7, "text-anchor": x(time) < left + 20 ? "start" : "middle" }, text)),
       line,
@@ -125,10 +126,10 @@ export function lineChart({ field, unit, lines, more }) {
   let drawn = 0;
   new ResizeObserver(([{ contentRect: { width } }]) => { if (Math.abs(width - drawn) > 1 && width > 0) draw(drawn = width); }).observe(plot);
   return h("figure", { className: "chart" },
-    single ? null : h("ul", { className: "legend" }, lines.map((one, i) => h("li", {}, h("i", { className: `key s${i + 1}` }), one.name)), more ? h("li", { className: "hint" }, `and ${more} more, in the files`) : null),
+    single ? null : h("ul", { className: "legend" }, lines.map((one, i) => h("li", {}, h("i", { className: `key s${i + 1}` }), one.name)), more ? h("li", { className: "hint" }, t`and ${more} more, in the files`) : null),
     plot,
-    h("details", {}, h("summary", { className: "hint" }, "As a table", icon("chevron-right", "small")), h("div", { className: "scroll md" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Time"), lines.map((one) => h("th", {}, single ? what : one.name)))),
+    h("details", {}, h("summary", { className: "hint" }, t("As a table"), icon("chevron-right", "small")), h("div", { className: "scroll md" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, t("Time")), lines.map((one) => h("th", {}, single ? what : one.name)))),
       h("tbody", {}, times.toReversed().slice(0, 200).map((time) => h("tr", {}, h("td", {}, moment(time)), lines.map((one) => {
         const value = time > one.points.at(-1)[0] ? null : at(one.points, time);
         return h("td", {}, value === null ? "" : amount(value, unit));

@@ -1,5 +1,8 @@
 // What opens with a click on the icon: hand the page that is open to Flow, with a task.
 import { post } from "./flow.js";
+import { t, translatePage } from "./words.js";
+
+translatePage();
 
 const $ = (id) => document.getElementById(id);
 const LONGEST = 200_000; // characters, which is more than almost every page has
@@ -29,7 +32,7 @@ async function read() {
   $("with-text").hidden = !text;
   if (!result.picked) return;
   $("text").checked = true;
-  $("text-label").textContent = "Include the text that you selected";
+  $("text-label").textContent = t("Include the text that you selected");
   $("text-hint").textContent = `“${text.replace(/\s+/g, " ").slice(0, 80)}${text.length > 80 ? "…" : ""}”`;
 }
 
@@ -60,8 +63,8 @@ $("hand").addEventListener("submit", async (event) => {
   }
 });
 
-if (!flow) cannot("With this, you hand the page that you are on to Flow, for a task such as “Compare this with other shops”.", true);
-else if (!/^https?:/.test(tab?.url || "")) cannot("This page belongs to your browser. Open a site, and hand it to Flow from there.");
+if (!flow) cannot(t("With this, you hand the page that you are on to Flow, for a task such as “Compare this with other shops”."), true);
+else if (!/^https?:/.test(tab?.url || "")) cannot(t("This page belongs to your browser. Open a site, and hand it to Flow from there."));
 else {
   $("title").textContent = tab.title;
   $("host").textContent = new URL(tab.url).host;

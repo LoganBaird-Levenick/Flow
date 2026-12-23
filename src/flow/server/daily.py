@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from .languages import say
 from .personal import body_of
 from .problems import Problem
 from .routines import clean_schedule, next_time
@@ -122,8 +123,9 @@ class Daily:
             entries = list(store.history.read(routine.id, since))
             news = [e["summary"] for e in entries if e["outcome"] == "done" and e["changed"]]
             if news:
-                more = f" (and {len(news) - 1} more)" if len(news) > 1 else ""
+                more = f" (+ {len(news) - 1})" if len(news) > 1 else ""
                 lines.append(f"{routine.title}: {news[-1].splitlines()[0][:200]}{more}")
             elif entries and entries[-1]["outcome"] != "done":
-                lines.append(f"{routine.title}: did not work the last time")
+                wrong = say("did not work the last time", self.server.settings.language)
+                lines.append(f"{routine.title}: {wrong}")
         return "\n".join(lines)

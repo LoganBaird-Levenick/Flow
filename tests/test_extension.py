@@ -11,6 +11,8 @@ import httpx2 as httpx
 import pytest
 from playwright.async_api import async_playwright, expect
 
+from flow.server.languages import known
+
 from .conftest import find_chrome
 from .test_agent import TOKEN, Script, browsers, flow, sandbox, say  # noqa: F401
 from .test_browser import site  # noqa: F401
@@ -20,7 +22,12 @@ FOLDER = Path(__file__).parents[1] / "extension"
 
 
 @pytest.fixture
-async def page(flow, tmp_path):  # noqa: F811
+def language():
+    return "en-US"
+
+
+@pytest.fixture
+async def page(flow, tmp_path, language):  # noqa: F811
     """The page of the extension in a browser of its own. `page.code` is what the user pastes."""
     binary = find_chrome()
     if binary is None:
@@ -33,7 +40,7 @@ async def page(flow, tmp_path):  # noqa: F811
     (copy / "manifest.json").write_text(json.dumps(manifest))
     async with serve(flow.server.app()) as address, async_playwright() as playwright:
         context = await playwright.chromium.launch_persistent_context(
-            tmp_path / "profile", executable_path=binary, headless=False, locale="de-DE",
+            tmp_path / "profile", executable_path=binary, headless=False, locale=language,
             args=["--headless=new", "--no-sandbox", f"--disable-extensions-except={copy}",
                   f"--load-extension={copy}"],
         )  # fmt: skip
@@ -69,7 +76,7 @@ async def test_bringing_over(page, browsers):  # noqa: F811
     await page.get_by_label("Connection code").fill(page.code)
     await page.get_by_role("button", name="Connect", exact=True).click()
     await expect(page.locator("#connected")).to_contain_text("127.0.0.1")
-    await expect(page.locator("#bookmark-count")).to_have_text("1 bookmark, with their folders")
+    await expect(page.locator("#bookmark-count")).to_have_text("1 bookmark, with its folder")
 
     await page.get_by_role("button", name="Show the sites").click()
     sites = page.locator("#list li")
@@ -79,7 +86,9 @@ async def test_bringing_over(page, browsers):  # noqa: F811
     await page.get_by_label("Search sites").fill("mail")
     await page.get_by_role("checkbox", name="mail.test").check()
     await page.get_by_role("button", name="Bring over").click()
-    await expect(page.locator("#result")).to_contain_text("Done. Signed in to 1 site")
+    await expect(page.locator("#result")).to_contain_text(
+        "Done: signed in to 1 site, 1 new bookmark"
+    )
 
     assert {(c["name"], c["domain"]) for c in browsers.cookies} == {
         ("sid", ".mail.test"), ("lang", "mail.test")
@@ -94,6 +103,28 @@ async def test_bringing_over(page, browsers):  # noqa: F811
     assert await page.evaluate("window.gaveBack") is True
     await page.reload()
     await expect(page.locator("#connected")).to_be_visible()
+
+
+@pytest.mark.parametrize("language", ["de-DE"])
+async def test_in_german(page):
+    """The page speaks the language of the browser, and so does what comes up later."""
+    await expect(page.locator("html")).to_have_attribute("lang", "de")
+    await expect(page.get_by_role("heading", level=1)).to_have_text("Meinen Browser mitbringen")
+    await expect(page.locator("#bookmark-count")).to_have_text("Es gibt keine")
+    await expect(page.locator("#settings-text")).to_contain_text("Englisch")
+    await page.get_by_label("Verbindungscode").fill("http://localhost:7860")
+    await page.get_by_role("button", name="Verbinden", exact=True).click()
+    await expect(page.get_by_role("alert")).to_contain_text("Das ist kein Verbindungscode.")
+
+
+def test_what_chrome_shows_of_it():
+    """Its name in the list of extensions. Chrome takes no more than 132 characters about it."""
+    folders = sorted((FOLDER / "_locales").iterdir())
+    assert {folder.name.split("_")[0] for folder in folders} == set(known())
+    for folder in folders:
+        texts = json.loads((folder / "messages.json").read_text(encoding="utf-8"))
+        assert set(texts) == {"name", "description", "title"}
+        assert len(texts["description"]["message"]) <= 132
 
 
 async def test_logins_stay_fresh(page, flow, browsers):  # noqa: F811

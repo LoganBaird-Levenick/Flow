@@ -10,12 +10,13 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/door.js"></script>
 </head>
 <body class="door">
   <main>
     <img src="/static/icon.svg" alt="" width="52" height="52">
     <h1>Sign in to Flow</h1>
-    <p class="callout" role="alert" {no_trouble}>{trouble}</p>
+    <p class="callout" id="trouble" role="alert" {no_trouble}>{trouble}</p>
 
     <form method="post" action="/login" {first}>
       <p>This Flow is new and does not belong to anybody yet.</p>

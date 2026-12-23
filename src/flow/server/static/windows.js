@@ -1,5 +1,6 @@
 // Live pictures of browsers, over VNC.
 import { attempt, button, h, toast } from "./dom.js";
+import { t } from "./words.js";
 
 let available = true;
 let library = null;
@@ -13,7 +14,7 @@ export class LiveView {
     this.retry = 700;
     this.level = 7;
     this.screen = h("div", { className: "screen" });
-    this.note = h("p", { className: "screen-note" }, "Connecting…");
+    this.note = h("p", { className: "screen-note" }, t("Connecting…"));
     this.root = h("div", { className: "live-view" }, this.screen, this.note);
     this.connect();
   }
@@ -24,7 +25,7 @@ export class LiveView {
   }
 
   async connect() {
-    if (!available) return this.say("The live view needs noVNC, which is part of the Docker image. See docs/development.md.");
+    if (!available) return this.say(t("The live view needs noVNC, which is part of the Docker image. See docs/development.md."));
     library ??= import("/static/vendor/novnc/core/rfb.js");
     const { default: RFB } = await library;
     if (this.closed) return;
@@ -39,7 +40,7 @@ export class LiveView {
     rfb.addEventListener("connect", () => { this.say(""); this.retry = 700; });
     rfb.addEventListener("disconnect", () => {
       if (this.closed) return;
-      this.say("This browser is not available right now. Trying again…");
+      this.say(t("This browser is not available right now. Trying again…"));
       this.timer = setTimeout(() => this.connect(), this.retry);
       this.retry = Math.min(this.retry * 1.7, 10000);
     });
@@ -69,7 +70,7 @@ export class LiveView {
   }
 
   paste = attempt(async () => {
-    if (!navigator.clipboard?.readText) return toast(new Error("This browser does not allow reading the clipboard here."));
+    if (!navigator.clipboard?.readText) return toast(new Error(t("This browser does not allow reading the clipboard here.")));
     const text = await navigator.clipboard.readText();
     if (!this.rfb || !text) return;
     this.rfb.clipboardPasteFrom(text);
@@ -82,7 +83,7 @@ export class LiveView {
   });
 
   pasteButton() {
-    return button("clipboard-paste", "Paste your clipboard into this browser", { bare: true, onclick: () => this.paste() });
+    return button("clipboard-paste", t("Paste your clipboard into this browser"), { bare: true, onclick: () => this.paste() });
   }
 }
 

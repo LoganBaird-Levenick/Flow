@@ -16,6 +16,7 @@ import { initTask, leaveTask, showTask } from "./task.js";
 import { elapsed, plain, reconcile, refreshPhotos, row, stateOf } from "./tasks.js";
 import { leaveToday, showToday } from "./today.js";
 import { liveViewIs } from "./windows.js";
+import { LANGUAGES, chooseLanguage, lang, said, t, translatePage } from "./words.js";
 
 const PAGES = new Set(["home", "tasks", "routines", "today", "browser", "logins", "files", "settings", "task"]);
 
@@ -85,29 +86,29 @@ function setCount(node, number, waiting, words) {
   node.hidden = !number;
   node.textContent = number;
   node.classList.toggle("you", waiting > 0);
-  node.setAttribute("aria-label", waiting ? `${words}, ${waiting} waiting for you` : words);
+  node.setAttribute("aria-label", waiting ? t`${words}, ${waiting} waiting for you` : words);
 }
 
 function showTasks() {
   const busy = tasks.filter((task) => task.status !== "idle");
   const waiting = tasks.filter((task) => task.pending);
-  setCount($("count"), busy.length, waiting.length, `${busy.length} at work`);
+  setCount($("count"), busy.length, waiting.length, t`${busy.length} at work`);
   const calls = routines.filter((routine) => routine.needs_you).length, runs = routines.filter((routine) => routine.running).length;
-  setCount($("routine-count"), runs, calls, `${runs} running`);
+  setCount($("routine-count"), runs, calls, t`${runs} running`);
 
   // Say so if something is over, or waits, that is not on the screen.
   const away = (task) => task.id !== current || document.hidden;
   if (atWork) {
-    for (const task of tasks) if (atWork.has(task.id) && task.status === "idle" && away(task) && task.outcome !== "stopped") announce(task, task.outcome === "done" ? "Done" : "Did not finish", task.answer || task.trouble);
+    for (const task of tasks) if (atWork.has(task.id) && task.status === "idle" && away(task) && task.outcome !== "stopped") announce(task, task.outcome === "done" ? t("Done") : t("Did not finish"), task.answer || said(task.trouble));
   }
   for (const task of waiting) {
     if (asked.has(task.pending.id)) continue;
     asked.add(task.pending.id);
-    if (atWork && away(task)) announce(task, "Needs you", task.pending.question || "It wants to run some code.");
+    if (atWork && away(task)) announce(task, t("Needs you"), task.pending.question || t("It wants to run some code."));
   }
   atWork = new Set(busy.map((task) => task.id));
   const here = tasks.find((task) => task.id === current);
-  document.title = `${waiting.length ? "● Needs you: " : ""}${(waiting[0] || here)?.title || "Flow"}${waiting.length || here ? " · Flow" : ""}`;
+  document.title = waiting.length ? t`${t`● Needs you: ${waiting[0].title}`} · Flow` : here ? t`${here.title} · Flow` : t("Flow");
 
   showLatest();
   if (shown === "home") homeShows(tasks);
@@ -116,18 +117,18 @@ function showTasks() {
     const found = tasks.filter((task) => words.every((word) => `${task.title} ${task.answer}`.toLowerCase().includes(word)));
     reconcile($("task-list"), found, (task) => task.id, (task, old) => row(task, refresh, old));
     refreshPhotos($("task-list"));
-    if (!found.length) $("task-list").append(h("p", { className: "empty" }, tasks.length ? "No task matches." : "No tasks yet. ", tasks.length ? null : h("a", { href: "#/" }, "Start one")));
+    if (!found.length) $("task-list").append(h("p", { className: "empty" }, tasks.length ? t("No task matches.") : t`No tasks yet. ${h("a", { href: "#/" }, t("Start one"))}`));
   }
 }
 
 /** The latest tasks, in the sidebar. */
 function showLatest() {
   const latest = tasks.slice(0, 12).map((task) => [task.id, task.title, ...stateOf(task), task.id === current]);
-  keep($("latest"), latest, () => (latest.length ? [h("h2", {}, "Latest"), ...latest.map(([id, title, kind, words, here]) => h("a", { href: `#/task/${id}`, title: `${title} (${words})`, "aria-current": here ? "page" : null },
+  keep($("latest"), latest, () => (latest.length ? [h("h2", {}, t("Latest")), ...latest.map(([id, title, kind, words, here]) => h("a", { href: `#/task/${id}`, title: `${title} (${words})`, "aria-current": here ? "page" : null },
     h("i", { className: `dot ${kind}` }), h("span", {}, title)))] : []));
 }
 
-const LOOK = { Done: "circle-check", "Needs you": "hand" };
+const LOOK = { [t("Done")]: "circle-check", [t("Needs you")]: "hand" };
 
 function announce(task, words, text) {
   const href = `#/task/${task.id}`;
@@ -144,20 +145,22 @@ setInterval(() => {
 // -- the frame ----------------------------------------------------------------------------
 
 function initFrame() {
+  translatePage();
   placeIcons();
   const root = document.documentElement, mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const store = (name, value) => { try { value ? localStorage.setItem(name, value) : localStorage.removeItem(name); } catch { /* private mode */ } };
 
-  const theme = picker({ label: "Theme", value: root.dataset.theme || "", className: "bare", options: [
-    { value: "", icon: "monitor", label: "Like the system" }, { value: "light", icon: "sun", label: "Light" }, { value: "dark", icon: "moon", label: "Dark" },
+  const theme = picker({ label: t("Theme"), value: root.dataset.theme || "", className: "bare", options: [
+    { value: "", icon: "monitor", label: t("Like the system") }, { value: "light", icon: "sun", label: t("Light") }, { value: "dark", icon: "moon", label: t("Dark") },
   ], onchange: (value) => { if (value) root.dataset.theme = value; else delete root.dataset.theme; store("flow-theme", value); } });
   theme.id = "theme";
   $("theme").replaceWith(theme);
+  $("language").replaceWith(picker({ label: t("Language"), value: lang, className: "bare", options: Object.entries(LANGUAGES).map(([value, label]) => ({ value, icon: "languages", label })), onchange: chooseLanguage }));
 
   $("fold").addEventListener("click", () => {
     const narrow = root.dataset.sidebar !== "narrow";
     if (narrow) root.dataset.sidebar = "narrow"; else delete root.dataset.sidebar;
-    $("fold").title = narrow ? "Unfold the sidebar" : "Fold the sidebar";
+    $("fold").title = narrow ? t("Unfold the sidebar") : t("Fold the sidebar");
     $("fold").setAttribute("aria-label", $("fold").title);
     store("flow-sidebar", narrow ? "narrow" : "");
   });
@@ -165,7 +168,7 @@ function initFrame() {
   $("veil").addEventListener("click", () => document.body.classList.remove("menu-open"));
 
   const find = () => { document.body.classList.remove("menu-open"); openPalette(tasks); };
-  $("find-key").textContent = mac ? "⌘K" : "Ctrl K";
+  $("find-key").textContent = mac ? "⌘K" : t("Ctrl K");
   $("find").addEventListener("click", find);
   addEventListener("keydown", (event) => {
     if (event.key.toLowerCase() === "k" && (mac ? event.metaKey : event.ctrlKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); find(); }
@@ -187,7 +190,8 @@ const learn = attempt(async () => {
   peopleAre(status);
   const { main_browser: _, ...rest } = status;
   know(rest);
-  if (!status.sandbox) toast(new Error("The sandbox is not running. See ./flow logs."));
+  if (status.language !== lang) api("PUT", "language", { language: lang });
+  if (!status.sandbox) toast(new Error(t("The sandbox is not running. See ./flow logs.")));
 });
 
 initFrame();

@@ -27,6 +27,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .chat_text import messages
+from .languages import say
 from .problems import Problem
 from .sandbox import SandboxError
 from .sessions import Session
@@ -110,6 +111,9 @@ class Telegram:
     def chat(self) -> int:
         """The person that it listens to. 0: nobody yet."""
         return int((self.set_up.get("chat") or {}).get("id") or 0)
+
+    def say(self, text: str) -> str:
+        return say(text, self.settings.language)
 
     def _save(self) -> None:
         for old in list(self.state.of)[:-KNOWN]:
@@ -276,10 +280,13 @@ class Telegram:
         name = " ".join(filter(None, names))[:60]
         chat = {"id": int(sender["id"]), "name": name, "since": time.time()}
         self._change(chat=chat)
-        listed = [{"command": name, "description": about} for name, about in COMMANDS.items()]
+        listed = [
+            {"command": name, "description": self.say(about)} for name, about in COMMANDS.items()
+        ]
         with contextlib.suppress(TelegramError):
             await self.ask("setMyCommands", commands=listed)
-        await self.send(f"Hello {escape(chat['name'])}. Flow listens to you now.\n\n{HELP}")
+        hello = self.say(f"Hello {escape(chat['name'])}. Flow listens to you now.")
+        await self.send(f"{hello}\n\n{self.say(HELP)}")
 
     def _change(self, **values: Any) -> None:
         self.settings.telegram = {**self.set_up, **values}
@@ -293,7 +300,7 @@ class Telegram:
         name, _, rest = text.partition(" ")
         command = name[1:].split("@")[0].lower() if name.startswith("/") else ""
         if command in ("start", "help"):
-            await self.send(HELP)
+            await self.send(self.say(HELP))
             return
         if command == "tasks":
             await self.send(self._overview())
@@ -302,12 +309,14 @@ class Telegram:
             await self._stop_latest(id)
             return
         if command and command != "new":
-            await self.send(f"I do not know /{escape(command)}.\n\n{HELP}", id)
+            sorry = self.say(f"I do not know /{escape(command)}.")
+            await self.send(f"{sorry}\n\n{self.say(HELP)}", id)
             return
         text = rest.strip() if command else text
         if time.time() - float(first.get("date") or 0) > TOO_OLD_S:
-            again = {"inline_keyboard": [[_button("Do it now", "now")]]}
-            await self.send("Flow was off when you wrote this.", id, reply_markup=again)
+            again = {"inline_keyboard": [[_button(self.say("Do it now"), "now")]]}
+            late = self.say("Flow was off when you wrote this.")
+            await self.send(late, id, reply_markup=again)
             return
         names = await self._fetch(letters)
         if (spoken := first.get("voice")) and not text:
@@ -317,7 +326,7 @@ class Telegram:
         if not text:
             if names:
                 self.brought += names
-                await self.send("Got it. What shall I do with it?", id)
+                await self.send(self.say("Got it. What shall I do with it?"), id)
             return
         await self._do(text, names, id, first, fresh=bool(command))
 
@@ -382,14 +391,14 @@ class Telegram:
         try:
             text = await self.server.voice.hear(await self.download(str(spoken["file_id"])))
         except Problem as error:
-            await self.send(escape(str(error)), id)
+            await self.send(escape(self.say(str(error))), id)
             return ""
-        heard = f"“{escape(text, quote=False)}”" if text else "I could not hear any words."
-        await self.send(heard, id)
+        silent = self.say("I could not hear any words.")
+        await self.send(f"“{escape(text, quote=False)}”" if text else silent, id)
         return text
 
     async def _sorry(self, text: str) -> Problem:
-        await self.send(escape(text))
+        await self.send(escape(self.say(text)))
         return Problem(text)
 
     async def download(self, file_id: str) -> bytes:
@@ -434,11 +443,12 @@ class Telegram:
             await self._forget_buttons(id, said)
         elif what != "done":
             await self._forget_buttons(id, SETTLED)
+        said = self.say(said)
         await self.ask("answerCallbackQuery", callback_query_id=query["id"], text=said)
 
     async def _forget_buttons(self, id: int, said: str = "") -> None:
         """Take the buttons away, and leave what was pressed."""
-        left = {"inline_keyboard": [[_button(said, "done")]] if said else []}
+        left = {"inline_keyboard": [[_button(self.say(said), "done")]] if said else []}
         with contextlib.suppress(TelegramError):
             await self.ask(
                 "editMessageReplyMarkup", chat_id=self.chat, message_id=id, reply_markup=left
@@ -465,8 +475,8 @@ class Telegram:
     async def _report_run(self, task: Session) -> asyncio.Task[None] | None:
         """Show what a task is doing, ask what it asks, and send its answer."""
         run = task.task
-        shown = "On it."
-        stop = {"inline_keyboard": [[_button("Stop", f"stop {task.id}")]]}
+        shown = self.say("On it.")
+        stop = {"inline_keyboard": [[_button(self.say("Stop"), f"stop {task.id}")]]}
         try:
             progress = await self.send_surely(shown, task.chat, reply_markup=stop)
             self._note(progress, task)
@@ -478,7 +488,7 @@ class Telegram:
                 await asyncio.wait([task.task], timeout=0.5)
                 for one in (task, *task.helpers):
                     await self._ask_user(one)
-                now = _progress(task)
+                now = self.say(_progress(task))
                 if now != shown and time.monotonic() - changed > STEP_EVERY_S and task.busy:
                     shown, changed = now, time.monotonic()
                     with contextlib.suppress(TelegramError):
@@ -487,7 +497,7 @@ class Telegram:
                             parse_mode="HTML", reply_markup=stop,
                         )  # fmt: skip
             # All at once: with the next message, the task begins again.
-            run, parts, conclusion = task.task, _result(task), task.conclusion
+            run, parts, conclusion = task.task, self._result(task), task.conclusion
             done = task.outcome == "done"
             with contextlib.suppress(TelegramError):
                 await self.ask("deleteMessage", chat_id=self.chat, message_id=progress)
@@ -504,6 +514,15 @@ class Telegram:
         self._save()
         return run
 
+    def _result(self, task: Session) -> list[str]:
+        match task.outcome:
+            case "done":
+                return messages(task.conclusion_with_sources) or [self.say("Done.")]
+            case "stopped":
+                return [self.say("Stopped.")]
+            case _:
+                return [escape(self.say(f"That did not work. {task.trouble}"), quote=False)]
+
     async def _ask_user(self, session: Session, title: str = "") -> bool:
         """Send what a task or one of its helpers wants to know, once."""
         waits = session.pending
@@ -516,17 +535,25 @@ class Telegram:
             self._asking.pop(session.id, None)
             return False
         text = [f"<b>{escape(title)}</b>"] if title else []
-        text.append(escape(pending["question"] or "Flow wants to run this code:", quote=False))
+        question = self.say(pending["question"] or "Flow wants to run this code:")
+        text.append(escape(question, quote=False))
         if pending["code"]:
             text.append(f"<pre>{escape(pending['code'][:2500], quote=False)}</pre>")
         if pending["kind"] == "ask":
-            markup: dict[str, Any] = {"force_reply": True, "input_field_placeholder": "Your answer"}
+            answer = self.say("Your answer")
+            markup: dict[str, Any] = {"force_reply": True, "input_field_placeholder": answer}
         else:
             held = next((e for e in reversed(session.events) if e.get("id") == waits.id), {})
             if held.get("kind") == "press" and held.get("fields"):
                 form = [f"{name}: {value}" for name, value in held["fields"][:12]]
                 text.append(escape("\n".join(form)[:1000], quote=False))
-            markup = {"inline_keyboard": _choices(pending["kind"], held.get("scopes") or ["once"])}
+            choices = _choices(pending["kind"], held.get("scopes") or ["once"])
+            markup = {
+                "inline_keyboard": [
+                    [_button(self.say(one["text"]), one["callback_data"]) for one in row]
+                    for row in choices
+                ]
+            }
         id = await self.send_surely("\n\n".join(text), reply_markup=markup)
         self._note(id, session)
         self.asked[id] = (session.id, waits.id)
@@ -564,9 +591,8 @@ class Telegram:
             if session and session.pending and await self._ask_user(session, title):
                 return ""
             parts = messages(text) if text.strip() else []
-            where = (
-                f'\n\n<a href="{escape(link)}">Open in Flow</a>' if self.settings.address else ""
-            )
+            name = self.say("Open in Flow")
+            where = f'\n\n<a href="{escape(link)}">{name}</a>' if self.settings.address else ""
             parts[-1:] = [(parts or [""])[-1] + where]
             for index, part in enumerate(parts):
                 head = f"<b>{escape(title)}</b>\n" if index == 0 else ""
@@ -586,16 +612,16 @@ class Telegram:
                 continue
             title = escape(task["title"], quote=False)
             if session.busy:
-                lines.insert(0, f"▶ <b>{title}</b>\n{_progress(session)}")
+                lines.insert(0, f"▶ <b>{title}</b>\n{self.say(_progress(session))}")
             elif len(lines) < 6:
                 mark = {"done": "✓", "failed": "✗"}.get(session.outcome, "–")
                 lines.append(f"{mark} {title}")
-        return "\n\n".join(lines) or "Nothing yet. Write what Flow should do."
+        return "\n\n".join(lines) or self.say("Nothing yet. Write what Flow should do.")
 
     async def _stop_latest(self, id: int) -> None:
         running = [s for s in self.server.store.sessions.values() if s.busy and s.chat]
         if not running:
-            await self.send("Nothing that you started here is running.", id)
+            await self.send(self.say("Nothing that you started here is running."), id)
             return
         latest = max(running, key=lambda session: session.started)
         await self.server.stop_session(latest)  # its end is told like any other
@@ -607,7 +633,7 @@ class Telegram:
             if session is None or session.busy or not self.chat:
                 self.state.working.pop(id, None)
                 continue
-            text = "Flow was started again while it worked on this. Reply here to go on."
+            text = self.say("Flow was started again while it worked on this. Reply here to go on.")
             with contextlib.suppress(TelegramError):
                 await self.ask("deleteMessage", chat_id=self.chat, message_id=message)
             self._note(await self.send(text, session.chat), session)
@@ -709,16 +735,6 @@ def _choices(kind: str, scopes: list[str]) -> list[list[dict[str, str]]]:
     if first == "once" and "task" in scopes:
         rows.append([_button("Allow for this whole task", "task")])
     return rows
-
-
-def _result(task: Session) -> list[str]:
-    match task.outcome:
-        case "done":
-            return messages(task.conclusion_with_sources) or ["Done."]
-        case "stopped":
-            return ["Stopped."]
-        case _:
-            return [f"That did not work. {escape(task.trouble, quote=False)}"]
 
 
 def _progress(task: Session) -> str:

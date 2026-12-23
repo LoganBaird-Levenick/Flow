@@ -23,7 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import models, prompts
+from . import languages, models, prompts
 from .access import IMPORT_PATH, Guard
 from .agent import Agent
 from .alerts import Alerts
@@ -247,6 +247,15 @@ class Server:
     async def delete_model(self, request: Request) -> JSONResponse:
         self.settings.remove_model(request.path_params["id"])
         return JSONResponse(self.settings.public())
+
+    async def put_language(self, request: Request) -> Response:
+        """The pages tell which language they are in, so that messages can be in the same one."""
+        language = (await request.json()).get("language")
+        if language not in languages.known():
+            raise Problem("Choose a language from the list.")
+        self.settings.language = language
+        self.settings.save()
+        return Response(status_code=204)
 
     async def put_roles(self, request: Request) -> JSONResponse:
         """Which model does what, what they may cost, and whether answers are checked."""
@@ -584,6 +593,7 @@ class Server:
                 Route("/api/models/available", self.available_models, methods=post),
                 Route("/api/models/discover", self.discover),
                 Route("/api/models/roles", self.put_roles, methods=["PUT"]),
+                Route("/api/language", self.put_language, methods=["PUT"]),
                 Route("/api/costs", self.get_costs),
                 *self.installation.routes(),
                 *self.bench.routes(),

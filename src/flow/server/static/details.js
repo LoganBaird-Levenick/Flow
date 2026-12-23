@@ -1,6 +1,7 @@
 // What the user has saved about themselves, for forms: name, address and the like.
 import { actions, blank, dialog, field, select, sure } from "./controls.js";
 import { api, attempt, button, h, icon, toast } from "./dom.js";
+import { t } from "./words.js";
 
 // With these, the user's own browser can fill in this form.
 const KNOWN_AS = {
@@ -25,21 +26,21 @@ function countries() {
 /** The part of the page with the logins that is about these. `again` shows the page anew. */
 export function detailsBlock({ sets, fields, unreadable }, again) {
   const labels = Object.fromEntries(fields.map((one) => [one.name, one.label]));
-  const add = (first) => h("button", { type: "button", className: "outline", onclick: () => edit({ name: first ? "Me" : "" }, fields, again) }, first ? "Add your details" : [icon("plus"), "Another set"]);
+  const add = (first) => h("button", { type: "button", className: "outline", onclick: () => edit({ name: first ? t("Me") : "" }, fields, again) }, first ? t("Add your details") : [icon("plus"), t("Another set")]);
   return h("section", { className: "block" },
-    h("div", { className: "block-head" }, h("h2", {}, "Your details for forms"), sets.length ? add(false) : null),
-    unreadable ? h("p", { className: "problem" }, "Your details cannot be read, because FLOW_SECRET_KEY has changed. Enter them again.") : null,
+    h("div", { className: "block-head" }, h("h2", {}, t("Your details for forms")), sets.length ? add(false) : null),
+    unreadable ? h("p", { className: "problem" }, t("Your details cannot be read, because FLOW_SECRET_KEY has changed. Enter them again.")) : null,
     h("div", { className: "panel" }, sets.length ? sets.map((one) => item(one, labels, fields, again))
-      : blank("id-card", "Nothing saved yet", "Save your name, address and the like, and Flow puts them into forms. It asks you before a site gets them, and the model is not told what they are.", add(true))));
+      : blank("id-card", t("Nothing saved yet"), t("Save your name, address and the like, and Flow puts them into forms. It asks you before a site gets them, and the model is not told what they are."), add(true))));
 }
 
 function item(one, labels, fields, again) {
   const names = [...Object.keys(one.values).map((name) => labels[name]), ...one.own.map((own) => own.label)];
   return h("div", { className: "item" }, icon("id-card"), h("span", {}, h("strong", {}, one.name), h("small", {}, names.join(", "))),
-    actions(button("ellipsis", `More about ${one.name}`, { bare: true }), () => [
-      { icon: "pencil", label: "Edit", run: () => edit(one, fields, again) },
-      { icon: "trash", label: "Delete", danger: true, run: attempt(async () => {
-        if (!await sure(`Delete “${one.name}”?`, "Flow forgets these details.", "Delete")) return;
+    actions(button("ellipsis", t`More about ${one.name}`, { bare: true }), () => [
+      { icon: "pencil", label: t("Edit"), run: () => edit(one, fields, again) },
+      { icon: "trash", label: t("Delete"), danger: true, run: attempt(async () => {
+        if (!await sure(t`Delete “${one.name}”?`, t("Flow forgets these details."), t("Delete"))) return;
         await api("DELETE", `details/${one.id}`);
         again();
       }) },
@@ -47,15 +48,15 @@ function item(one, labels, fields, again) {
 }
 
 function edit(one, fields, again) {
-  dialog(one.id ? "Your details" : "Add your details", (close) => {
-    const name = h("input", { value: one.name || "", required: true, maxLength: 40, placeholder: "Work" });
+  dialog(one.id ? t("Your details") : t("Add your details"), (close) => {
+    const name = h("input", { value: one.name || "", required: true, maxLength: 40, placeholder: t("Work") });
     const all = countries(), saved = one.values?.country || "";
     const code = all.find(([code, country]) => country === saved || one.country_names?.includes(code))?.[0] || "";
     const inputs = Object.fromEntries(fields.map((one_) => [one_.name, one_.name === "country" ? select([["", "–"], ...all], code)
       : h("input", { type: TYPES[one_.name] || "text", value: one.values?.[one_.name] || "", maxLength: 500, autocomplete: KNOWN_AS[one_.name] || "off" })]));
     const own = h("div", { className: "own wide" });
     const addOwn = ({ label = "", value = "" } = {}) => {
-      const row = h("div", { className: "row" }, h("input", { value: label, maxLength: 60, placeholder: "Customer number", "aria-label": "What it is" }), h("input", { value, maxLength: 500, "aria-label": "Its value" }), button("x", "Remove", { bare: true, onclick: () => row.remove() }));
+      const row = h("div", { className: "row" }, h("input", { value: label, maxLength: 60, placeholder: t("Customer number"), "aria-label": t("What it is") }), h("input", { value, maxLength: 500, "aria-label": t("Its value") }), button("x", t("Remove"), { bare: true, onclick: () => row.remove() }));
       own.append(row);
       return row;
     };
@@ -70,14 +71,14 @@ function edit(one, fields, again) {
         own: [...own.children].map((row) => ({ label: row.children[0].value, value: row.children[1].value })),
       });
       close();
-      toast("Saved", "id-card");
+      toast(t("Saved"), "id-card");
       again();
     }) },
-      field("Name of this set", name, "You can have several, such as one for work.", "wide"),
+      field(t("Name of this set"), name, t("You can have several, such as one for work."), "wide"),
       fields.map((one_) => field(one_.label, inputs[one_.name], null, NARROW.has(one_.name) ? "" : "wide")),
-      own, h("div", { className: "wide" }, h("button", { type: "button", className: "quiet", onclick: () => addOwn().children[0].focus() }, icon("plus"), "Something of your own")),
-      h("p", { className: "hint wide" }, "All of it is encrypted on this computer. Leave out what no site should get. Card numbers cannot be saved here."),
-      h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, "Cancel"), h("button", { className: "primary" }, "Save")));
+      own, h("div", { className: "wide" }, h("button", { type: "button", className: "quiet", onclick: () => addOwn().children[0].focus() }, icon("plus"), t("Something of your own"))),
+      h("p", { className: "hint wide" }, t("All of it is encrypted on this computer. Leave out what no site should get. Card numbers cannot be saved here.")),
+      h("footer", { className: "wide" }, h("button", { type: "button", className: "outline", onclick: close }, t("Cancel")), h("button", { className: "primary" }, t("Save"))));
   });
 }
 
@@ -86,7 +87,7 @@ export function askedDetails(fields, profile) {
   const list = h("dl", {}, fields.flatMap(([label, name]) => [h("dt", {}, label || name.replaceAll("_", " ")), h("dd", { "data-name": name }, "…")]));
   api("GET", "details").then(({ sets }) => {
     const known = sets.find((one) => one.name === profile)?.all || {};
-    for (const node of list.querySelectorAll("dd")) node.textContent = known[node.dataset.name] ?? "Not saved any more";
+    for (const node of list.querySelectorAll("dd")) node.textContent = known[node.dataset.name] ?? t("Not saved any more");
   }).catch(() => { for (const node of list.querySelectorAll("dd")) node.textContent = node.dataset.name.replaceAll("_", " "); });
   return list;
 }

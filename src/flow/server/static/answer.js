@@ -3,6 +3,7 @@ import { actions } from "./controls.js";
 import { api, attempt, button, copy, h, icon } from "./dom.js";
 import { playFilm } from "./film.js";
 import { fileIcon, fileName, openFile, save } from "./viewer.js";
+import { t } from "./words.js";
 
 export const startAgain = attempt(async (id) => {
   const session = await api("POST", `sessions/${id}/again`);
@@ -33,17 +34,17 @@ export function answerTools({ id, text, first, acted, rows }) {
   const files = h("div", { className: "answer-files", hidden: true });
   filesIn(text).then((found) => {
     files.hidden = !found.length;
-    files.replaceChildren(...found.map((path) => h("button", { type: "button", className: "outline", title: `Open ${path}`, onclick: () => openFile(path) }, icon(fileIcon(path)), h("span", {}, fileName(path)))));
+    files.replaceChildren(...found.map((path) => h("button", { type: "button", className: "outline", title: t`Open ${path}`, onclick: () => openFile(path) }, icon(fileIcon(path)), h("span", {}, fileName(path)))));
   });
   return h("div", { className: "answer-tools" }, files, h("div", { className: "row" },
-    button("copy", "Copy", { className: "quiet", onclick: () => copy(text) }),
-    actions(button("file-down", "Save", { className: "quiet" }), () => [
-      { icon: "file-text", label: "As a PDF", hint: "To print or to send", run: () => saveAs(id, "pdf") },
-      { icon: "globe", label: "As a web page", hint: "One file, with its sources", run: () => saveAs(id, "html") },
+    button("copy", t("Copy"), { className: "quiet", onclick: () => copy(text) }),
+    actions(button("file-down", t("Save"), { className: "quiet" }), () => [
+      { icon: "file-text", label: t("As a PDF"), hint: t("To print or to send"), run: () => saveAs(id, "pdf") },
+      { icon: "globe", label: t("As a web page"), hint: t("One file, with its sources"), run: () => saveAs(id, "html") },
     ]),
-    acted ? button("film", "Watch", { className: "quiet", title: "See what happened, step by step", onclick: () => playFilm(id) }) : null,
-    actions(button("rotate-ccw", "Again", { className: "quiet" }), () => [
-      { icon: "play", label: "Just like this", hint: rows ? "The same task for the same table" : "The same task and the same choices", run: () => startAgain(id) },
-      rows ? null : { icon: "pencil", label: "With changes", hint: "You can edit it before the start", run: () => changeAndStart(id, first) },
+    acted ? button("film", t("Watch"), { className: "quiet", title: t("See what happened, step by step"), onclick: () => playFilm(id) }) : null,
+    actions(button("rotate-ccw", t("Again"), { className: "quiet" }), () => [
+      { icon: "play", label: t("Just like this"), hint: rows ? t("The same task for the same table") : t("The same task and the same choices"), run: () => startAgain(id) },
+      rows ? null : { icon: "pencil", label: t("With changes"), hint: t("You can edit it before the start"), run: () => changeAndStart(id, first) },
     ])));
 }

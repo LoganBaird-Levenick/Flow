@@ -37,6 +37,8 @@ watch and take over at any time.
   to the websites themselves, and to Google for the safety lists and components that Chrome updates.
   Alerts to your phone or mailbox go through the service that you set up for them.
 - **For other agents too.** Flow speaks MCP, so Claude Code and other programs can use its browsers.
+- **In your language.** The interface, the alerts and the extension are in English, German, Spanish,
+  French, Italian and Portuguese. You can give a task in any language that your model knows.
 - **You stay in charge.** Take over the mouse, correct the agent while it works, or run your own code
   in its session.
 
@@ -384,7 +386,10 @@ is a stronger wall than a container, for when you let Flow loose on sites that n
 
 ## Settings
 
-Everything can be left alone. [.env.example](.env.example) lists what can be set: screen size,
+Flow speaks the language of your browser, if it knows it. The two letters at the bottom of the sidebar
+let you choose another one; the messages to your phone follow.
+
+Everything else can be left alone. [.env.example](.env.example) lists what can be set: screen size,
 memory, a workspace folder on your machine, sites that Chrome may or may not open, and more. Copy it
 to `.env`, and run `./flow up` again after a change.
 

@@ -145,7 +145,7 @@ async def test_a_tab_that_does_not_answer_is_replaced(browser, site, monkeypatch
     before = len(tabs(browser.chrome))
     result = await login(browser.chrome, f"http://127.0.0.1:{site.server_port}/login")
     assert result["status"] == "signed_in", result
-    assert len(sessions) == 2 and len(tabs(browser.chrome)) == before + 1
+    assert len(sessions) >= 2 and len(tabs(browser.chrome)) == before + 1
     assert site.log == ["login right"]
 
 

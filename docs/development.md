@@ -45,7 +45,9 @@ src/flow/
     models/        one adapter per protocol: ollama, openai_compat, anthropic
       text_tools.py  tool calls as plain text, for models that do not support them
       clicks.py      pictures and places to click, for models that work only like that
+    languages.py   the same texts in another language, for alerts and Telegram
     static/        the interface: plain JavaScript modules, no build step
+      words.js       the languages of the interface; languages/*.json: the texts
       app.js         pages and what they share; home.js, routines.js, logins.js, …: one each
       controls.js    menus, dialogs, fields; icons.js: made by scripts/icons.mjs
       chat.js        a conversation, from its stream of events
@@ -83,6 +85,7 @@ docker/            Dockerfile, entrypoint and firewall of the sandbox, seccomp p
                    machine.sh and guest.sh for the sandbox in a virtual machine
 extension/         hands over the open page, and copies logins, bookmarks and settings from the user's browser into Flow;
                    fresh.js sends picked logins again when they change
+scripts/words.py   lists the texts of the interface, and what a language is missing
 scripts/icons.mjs  picks the icons that the interface uses from Lucide
 scripts/app_icons.py   draws the icons for the home screen
 flow               starts and stops everything, on the user's computer
@@ -215,6 +218,24 @@ noVNC is added when the image is built, so with this mount the live view needs a
 ```bash
 node scripts/icons.mjs path/to/lucide-static
 ```
+
+## Languages
+
+The code holds the English text, and the translation is looked up by it. In JavaScript, write
+`` t`Open ${site}` `` or `plural(count, "one file", "{0} files")`; text in the HTML needs nothing. The
+server speaks English, and `said()` translates that where it is shown, so an error can be raised with a
+plain sentence. Texts for the model stay English.
+
+The translations are in `static/languages/<code>.json` and, for the extension, in
+`extension/languages.js`. This says what is missing or left over in each, and so does a test:
+
+```bash
+python scripts/words.py
+```
+
+For a new language, copy one of the files, translate the right side of each line, and add the code to
+`LANGUAGES` in `words.js` and to the list in `theme.js`. The name in Chrome's list of extensions is in
+`extension/_locales`.
 
 ## The extension
 

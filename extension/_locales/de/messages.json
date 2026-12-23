@@ -1,0 +1,11 @@
+{
+  "name": {
+    "message": "Flow für deinen Browser"
+  },
+  "description": {
+    "message": "Gibt die offene Seite an Flow weiter und kopiert Logins, Lesezeichen und Einstellungen, die du auswählst, auf deinem Computer."
+  },
+  "title": {
+    "message": "Diese Seite an Flow geben"
+  }
+}
