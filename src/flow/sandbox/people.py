@@ -130,7 +130,8 @@ class People:
             await place.api.pool.close()
             await place.browsers.erase()
         if self.root is not None and 0 < person < MAX_PEOPLE:
-            await asyncio.to_thread(shutil.rmtree, self.root / str(person), ignore_errors=True)
+            for path in (self.root, self.config.control_dir / "people"):
+                await asyncio.to_thread(shutil.rmtree, path / str(person), ignore_errors=True)
 
     async def stop(self) -> None:
         for place in self.places.values():

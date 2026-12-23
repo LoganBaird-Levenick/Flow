@@ -43,7 +43,7 @@ def test_apps_have_the_names_that_umbrelos_wants():
     assert app == UMBREL.name and app.startswith(f"{store}-")
     compose = (UMBREL / "docker-compose.yml").read_text()
     assert f"APP_HOST: {app}_server_1" in compose
-    for folder in re.findall(r"\$\{APP_DATA_DIR\}/(data/\w+):", compose):
+    for folder in re.findall(r"\$\{APP_DATA_DIR\}/(data/[\w-]+):", compose):
         assert (UMBREL / folder / ".gitkeep").exists(), folder
 
 

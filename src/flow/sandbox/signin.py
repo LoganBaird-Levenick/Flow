@@ -51,6 +51,7 @@ class Form:
         self.session = session
         self.site = site
         self.used: dict[str, Passkey] = {}  # passkeys that the page has asked for
+        self.waiting_for = ""  # why it has not gone on yet
         chrome.on_event = self._on_event
 
     def _on_event(self, session: str, method: str, params: dict[str, Any]) -> None:
@@ -101,13 +102,18 @@ class Form:
     async def look(self) -> dict[str, Any]:
         """What the page asks for. A page that is loading gets time to finish."""
         for attempt in range(40):
-            with contextlib.suppress(*FAILURES):
+            try:
                 # A page that is replaced at this moment never answers, but the next one does.
                 state = await self.do("look", timeout=3)
+            except FAILURES as error:
+                self.waiting_for = f"The page does not respond: {error}"
+            else:
                 if state["ready"] or attempt > 30:
+                    self.waiting_for = f"It stopped at {state['url']}"
                     return state
+                self.waiting_for = f"{state['url']} did not finish loading"
             await asyncio.sleep(0.25)
-        raise ValueError("the page does not respond")
+        raise ValueError(self.waiting_for)
 
     async def press_enter(self) -> None:
         key = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
@@ -243,7 +249,7 @@ async def sign_in(url: str, pages: list[dict[str, Any]], login: Login) -> dict[s
                     if result["status"] != "no_form":
                         break
         except FAILURES as error:
-            result["detail"] = str(error) or "It took too long."
+            result["detail"] = str(error) or f"It took too long. {form.waiting_for}".strip()
         finally:
             if result["status"] != "signed_in":
                 with contextlib.suppress(*FAILURES):

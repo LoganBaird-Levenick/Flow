@@ -80,7 +80,7 @@ def in_a_session(api, logins, **options):
 
     def run(code: str) -> object:
         result = api.post(f"sessions/{session}/run", json={"code": code}).json()
-        assert result.get("status") == "ok", result
+        assert result.get("status") == "ok", result.get("output") or result
         lines = result["output"].strip().splitlines()
         return json.loads(lines[-1]) if lines else None
 
@@ -452,3 +452,182 @@ def test_the_port_is_not_published_to_the_network(url):
         if not address.startswith("127.") and ":" not in address:
             with pytest.raises(OSError):
                 socket.create_connection((address, port), timeout=3)
+
+
+# -- several people --------------------------------------------------------------------------
+
+IN_THE_SANDBOX = ("exec", "-T", "sandbox", "sh", "-c")
+
+
+@pytest.fixture(scope="module")
+def anna(api, url):
+    """Somebody else, who looks at Flow with a device of their own, and their id."""
+    made = api.post("people", json={"name": "Test Anna", "me": "Tester"})
+    assert made.status_code == 201, made.text
+    id = made.json()["id"]
+    parts = urlsplit(url)
+    base = f"http://127.0.0.1:{parts.port}/api/"
+    try:
+        code = api.post(f"people/{id}/invitation", json={}).json()["code"]
+        headers = {"Accept": "text/html"}  # a browser, with cookies instead of the token
+        with httpx.Client(base_url=base, headers=headers, timeout=120) as client:
+            assert client.post(f"{base[:-5]}/login", data={"code": code}).status_code == 303
+            client.id = id
+            yield client
+    finally:
+        assert api.delete(f"people/{id}").status_code == 204
+        assert compose(*IN_THE_SANDBOX, "ls /people; ps -eo uid= | grep -c '1[234]16'", check=False)
+        left = compose(*IN_THE_SANDBOX, "ls /people /run/flow/control/people")
+        assert left.split() == ["/people:", "/run/flow/control/people:"]
+
+
+def test_other_people_cannot_be_reached(api, anna, repl, other):
+    status = anna.get("status").json()
+    assert status["person"]["name"] == "Test Anna"
+    assert [b["number"] for b in status["sandbox"]["browsers"]] == [16]
+    anna.put("files/hers.txt", content=b"hers")
+    api.put("files/mine.txt", content=b"mine")
+    place = "/people/1/workspace"
+    hers = next(runs := in_a_session(anna, logins=True))
+    apart = next(guests := in_a_session(anna, logins=False))
+    try:
+        assert hers("print(json.dumps([os.getcwd(), os.getuid()]))") == [place, 1316]
+        assert hers("print(json.dumps(open('hers.txt').read()))") == "hers"
+        assert [file["path"] for file in anna.get("files").json()][:1] == ["hers.txt"]
+        for run in (hers, apart, repl, other):
+            run(CONNECT_TO_DISPLAY)
+        paths = {
+            hers: ("/private", "/private/workspace/mine.txt", "/data/browsers/main/home"),
+            apart: ("/private/workspace/mine.txt", f"{place}/hers.txt", "/data/browsers/main/home"),
+            repl: ("/people/1", f"{place}/hers.txt", "/people/1/browsers/main", "/people"),
+            other: ("/people/1", f"{place}/hers.txt", "/people/1/without-logins"),
+        }
+        for run, closed in paths.items():
+            for path in closed:
+                assert run(f"print(json.dumps(denied(lambda: open({path!r}).read())))") == 13, path
+        for run, number in ((hers, 0), (apart, 0), (apart, 16), (repl, 16), (other, 16)):
+            assert run(f"print(json.dumps(blocked('127.0.0.1', {9222 + number})))"), number
+            assert run(f"print(display({number + 1}))") == 0, number
+        assert hers("print(display(17))") == 0  # no code of an agent reaches a screen
+        # The network is closed for these users as well.
+        for run in (hers, apart):
+            assert run("print(json.dumps(blocked('172.17.0.1', 22)))"), "the host"
+            assert run("print(json.dumps(blocked('10.0.0.1', 80)))")
+            assert (
+                run("print(urllib.request.urlopen('https://pypi.org/simple/six/').status)") == 200
+            )
+    finally:
+        for generator in (runs, guests):
+            next(generator, None)
+        api.delete("files/mine.txt")
+
+
+def test_logins_of_one_person_are_not_there_for_others(anna, repl):
+    cookie = {"name": "login", "value": "hers", "url": "https://example.com/"}
+    read = "print(json.dumps([c['value'] for c in context.cookies('https://example.com/')]))"
+    for run in in_a_session(anna, logins=True):
+        run(f"context.add_cookies([{cookie}])")
+        assert run(read) == ["hers"] and repl(read) == []
+
+
+def test_the_window_of_another_person(url, anna):
+    port = urlsplit(url).port
+    cookies = "; ".join(f"{key}={value}" for key, value in anna.cookies.items())
+    with connect(
+        f"ws://127.0.0.1:{port}/api/browsers/main/vnc", subprotocols=["binary"],
+        additional_headers={"Cookie": cookies, "Origin": f"http://127.0.0.1:{port}"},
+    ) as socket_:  # fmt: skip
+        assert socket_.recv(timeout=10) == b"RFB 003.008\n"
+    sockets = compose(*IN_THE_SANDBOX, "ls /run/flow/control/people/1/vnc")
+    assert "main" in sockets.split()
+
+
+# -- what works with programs of its own in the image -----------------------------------------
+
+
+def test_looking_into_files(api):
+    api.put("files/look.csv", content=b"name,price\nLamp,20\n")
+    try:
+        table = api.get("preview/look.csv").json()
+        assert "Lamp" in json.dumps(table), table
+        rows = api.post("rows/look", params={"name": "look.csv"}, content=b"name\nLamp\nDesk\n")
+        assert rows.json()["count"] == 2, rows.text
+    finally:
+        api.delete("files/look.csv")
+    script = (
+        "import asyncio, pathlib; from flow.server.sandbox import Sandbox\n"
+        "box = Sandbox(pathlib.Path('/run/flow/control'))\n"
+        "made = asyncio.run(box.request('POST', '/pdf', content=b'<h1>Hello</h1>', timeout=90))\n"
+        "print(made.content[:5].decode(), len(made.content) > 800)"
+    )
+    assert compose("exec", "-T", "server", "python", "-c", script) == "%PDF- True"
+
+
+USER_AT_WORK = """
+import http.server, sys, threading, time
+from playwright.sync_api import sync_playwright
+
+class Shop(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(
+            b"<title>Shop</title><h1>Lamp</h1><p id=p>Price: 20 EUR</p>"
+            b"<label>Name <input id=n></label><button type=button>Send</button>"
+        )
+    def log_message(self, *_): pass
+
+shop = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+threading.Thread(target=shop.serve_forever, daemon=True).start()
+with sync_playwright() as playwright:
+    page = playwright.chromium.connect_over_cdp("http://127.0.0.1:9222").contexts[0].pages[0]
+    page.goto(f"http://127.0.0.1:{shop.server_port}/")
+    page.bring_to_front()
+    print("ready", flush=True)
+    for line in sys.stdin:
+        time.sleep(1)
+        if line.strip() == "price":
+            box = page.locator("#p").bounding_box()
+            page.mouse.move(box["x"] + 30, box["y"] + 6)
+            time.sleep(1)
+            page.mouse.click(box["x"] + 20, box["y"] + 8)
+        else:
+            page.locator("#n").click()
+            page.keyboard.type("Ada")
+            page.locator("button").click()
+        time.sleep(1)
+        print("done", flush=True)
+"""
+
+
+def test_what_the_user_clicks_is_understood(api):
+    """Choosing a part of a page to watch, and noting what the user does."""
+    command = ["docker", "compose", "exec", "-T", "sandbox", "python", "-c", USER_AT_WORK]
+    user = subprocess.Popen(
+        command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+
+    def does(what: str) -> None:
+        user.stdin.write(f"{what}\n")
+        user.stdin.flush()
+        assert user.stdout.readline() == "done\n"
+
+    found = {}
+    waiting = threading.Thread(
+        target=lambda: found.update(api.post("browsers/main/pick").json()), daemon=True
+    )
+    try:
+        assert user.stdout.readline() == "ready\n"
+        waiting.start()
+        does("price")
+        waiting.join(20)
+        assert "20 EUR" in json.dumps(found), found
+        assert api.post("browsers/main/record").status_code == 200
+        does("form")
+        steps = json.dumps(api.get("browsers/main/record").json())
+        assert "Ada" in steps and "Send" in steps, steps
+    finally:
+        api.delete("browsers/main/record")
+        user.stdin.close()
+        user.wait(20)
