@@ -416,6 +416,14 @@ async def test_logins(ui, browsers):  # noqa: F811
 
 
 async def test_the_settings_of_the_browser(ui, browsers):  # noqa: F811
+    own = await ui.evaluate(
+        "[[...navigator.languages], Intl.DateTimeFormat().resolvedOptions().timeZone]"
+    )  # which are taken over without asking for them
+    for _ in range(50):
+        if not browsers.untouched:
+            break
+        await asyncio.sleep(0.1)
+    assert [browsers.settings["languages"], browsers.settings["timezone"]] == own
     await ui.get_by_role("link", name="Browser", exact=True).click()
     await ui.get_by_role("tab", name="Settings").click()
     await ui.get_by_label("Languages").fill("de, en")

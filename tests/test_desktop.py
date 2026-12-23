@@ -172,7 +172,7 @@ async def test_new_settings_reach_all_browsers(tmp_path, monkeypatch):
     await browsers.change_settings({"languages": ["fr"]})
     assert policy(0)["ForcedLanguages"] == policy(1)["ForcedLanguages"] == ["fr"]
     assert "URLAllowlist" not in policy(0)
-    assert policy(1)["URLAllowlist"] == ["about:blank", "a.test"]
+    assert policy(1)["URLAllowlist"][:2] == ["about:blank", "a.test"]
     assert restarts == []
     await browsers.change_settings({"zoom": 150})
     assert restarts == [150]
@@ -194,7 +194,9 @@ def test_site_lists_become_policy(tmp_path):
     assert "URLBlocklist" not in chrome_policy(config(tmp_path))
     allowed = chrome_policy(config(tmp_path, allowed_domains=("example.com",)))
     assert allowed["URLBlocklist"] == ["*"]
-    assert allowed["URLAllowlist"] == ["about:blank", "example.com"]
+    assert allowed["URLAllowlist"] == ["about:blank", "example.com", *settings.CHECKS]
+    strict = config(tmp_path, allowed_domains=("example.com",), blocked_domains=("google.com",))
+    assert not any("google" in url for url in chrome_policy(strict)["URLAllowlist"])
     blocked = chrome_policy(config(tmp_path, blocked_domains=("bad.test",)))
     assert blocked["URLBlocklist"] == ["bad.test"]
 

@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from .devtools import FAILURES
 from .pages import Pages, host_of
-from .settings import belongs
+from .settings import CHECKS, belongs, is_check
 
 log = logging.getLogger("flow.fence")
 
@@ -34,6 +34,9 @@ CUT_IN_PAGES = """(() => {
   let host = "";
   try { host = new URL([...location.ancestorOrigins].at(-1) || location.href).hostname; } catch {}
   if (SITES.some((site) => host === site || host.endsWith("." + site))) return;
+  // The frame of a CAPTCHA has to work wherever it is.
+  if (self !== top && CHECKS.some((url) => `${location.host}/`.endsWith(url) ||
+      `${location.host}${location.pathname}`.startsWith(url))) return;
   CUT
   delete Navigator.prototype.serviceWorker;
 })();"""
@@ -42,8 +45,12 @@ CUT_IN_PAGES = """(() => {
 class Fence(Pages):
     """Stands around one browser for as long as it is open."""
 
-    def __init__(self, url: str, sites: Iterable[str]) -> None:
+    def __init__(
+        self, url: str, sites: Iterable[str], checking: Callable[[str], bool] = lambda host: False
+    ) -> None:
+        """`checking`: whether a site is taking a look at the browser before it opens."""
         super().__init__(url)
+        self.checking = checking
         self.sites = tuple(sites)
         self.stopped: dict[str, str] = {}  # host of the page -> method of the first request
         self._urls: dict[str, str] = {}
@@ -64,7 +71,9 @@ class Fence(Pages):
         target = self._targets[session]
         if kind in ("page", "iframe"):
             self._urls[session] = target.get("url", "")
-            script = CUT_IN_PAGES.replace("SITES", json.dumps(self.sites)).replace("CUT", CUT)
+            checks = [one if "/" in one else f"{one}/" for one in CHECKS]
+            script = CUT_IN_PAGES.replace("SITES", json.dumps(self.sites))
+            script = script.replace("CHECKS", json.dumps(checks)).replace("CUT", CUT)
             await self.send(session, "Page.enable")
             await self.send(
                 session, "Page.addScriptToEvaluateOnNewDocument", source=script,
@@ -92,7 +101,10 @@ class Fence(Pages):
 
     async def _judge(self, session: str, params: dict[str, Any]) -> None:
         id, method = params["requestId"], params["request"]["method"].upper()
-        if method in READING or self.may_send(session):
+        url = params["request"]["url"]
+        # What a check has found out is sent to the site with a form.
+        passes = params["resourceType"] == "Document" and self.checking(host_of(url))
+        if method in READING or self.may_send(session) or is_check(url) or passes:
             await self.send(session, "Fetch.continueRequest", requestId=id)
             return
         top = session

@@ -101,7 +101,7 @@ export function scheduleFields(schedule, onchange = () => {}, self = "") {
     first.hidden = news.hidden = k !== "after";
     days.hidden = k !== "days";
     date.hidden = k !== "month";
-    often.hidden = each.hidden = k !== "every";
+    often.hidden = k !== "every";
   };
   arrange();
   Object.defineProperty(root, "value", { get: () => {

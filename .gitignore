@@ -11,3 +11,4 @@ src/flow/server/static/vendor/
 docker-compose.override.yml
 .flow-state
 *.backup
+src/flow/sandbox/lighter/_metadata/

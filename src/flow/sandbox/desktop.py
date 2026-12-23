@@ -435,11 +435,15 @@ class Browser:
             return through
         return set()
 
+    def _is_checked(self, host: str) -> bool:
+        """Whether a site is taking a look at the browser at the moment."""
+        return bool(self.manners) and site_of(host) in self.manners.checked
+
     async def _keep_fenced(self) -> None:
         """Put the fence up again whenever Chrome has been restarted."""
         while True:
             with contextlib.suppress(*FAILURES):
-                self.fence = Fence(await self.address(), self.use_sites)
+                self.fence = Fence(await self.address(), self.use_sites, self._is_checked)
                 await self.fence.open()
                 self.fenced.set()
                 await self.fence.closed()
@@ -958,6 +962,11 @@ class Browsers:
     @property
     def _settings_file(self) -> Path:
         return self.config.browsers_dir / MAIN / "settings.json"  # only root writes there
+
+    @property
+    def untouched(self) -> bool:
+        """Whether nobody has chosen any settings yet."""
+        return not self._settings_file.exists()
 
     async def change_settings(
         self, values: dict[str, Any], bookmarks: dict[str, Any] | None = None

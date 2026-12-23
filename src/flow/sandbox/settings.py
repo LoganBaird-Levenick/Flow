@@ -42,7 +42,27 @@ DEFAULTS: dict[str, Any] = {
     "pace": "normal",  # careful, normal or off. See manners.py
 }
 # These are read when Chrome starts. The others are policy, which it picks up while it runs.
-NEED_RESTART = ("timezone", "zoom", "theme", "block_ads")
+NEED_RESTART = ("timezone", "zoom", "theme")
+
+# Where the services sit that ask whether somebody is a person. A task that may open certain sites
+# only has to get there as well, or nobody can answer.
+CHECKS = (
+    "challenges.cloudflare.com", "www.google.com/recaptcha/", "www.recaptcha.net/recaptcha/",
+    "hcaptcha.com", "captcha-delivery.com", "arkoselabs.com", "funcaptcha.com", "awswaf.com",
+    "geetest.com", "px-cloud.net", "px-cdn.net", "perimeterx.net",
+)  # fmt: skip
+
+
+def is_check(url: str) -> bool:
+    """Whether a page asks for something that only has to do with such a service."""
+    parts = urlsplit(url)
+    if parts.path.startswith("/cdn-cgi/challenge-platform/"):  # Cloudflare, on any site
+        return True
+    for one in CHECKS:
+        host, _, path = one.partition("/")
+        if belongs(parts.hostname or "", host) and parts.path.startswith(f"/{path}"):
+            return True
+    return False
 
 
 class SettingsError(ValueError):
@@ -160,7 +180,9 @@ def policy(
         result["URLBlocklist"] = list(config.blocked_domains)
     if only := list(sites) or list(config.allowed_domains):
         result["URLBlocklist"] = ["*"]
-        result["URLAllowlist"] = ["about:blank", *only]
+        never = config.blocked_domains
+        checks = [one for one in CHECKS if not any(belongs(one.split("/")[0], n) for n in never)]
+        result["URLAllowlist"] = ["about:blank", *only, *checks]
     return result
 
 

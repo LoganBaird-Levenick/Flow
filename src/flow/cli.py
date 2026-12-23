@@ -578,6 +578,10 @@ def status(_: argparse.Namespace) -> int:
     else:
         own = "with its own sandbox" if sandbox["chrome_sandbox"] else "WITHOUT its own sandbox"
         browser = f"{sandbox['chrome']}, {own}" if sandbox["chrome"] else "NOT RUNNING"
+        if sandbox["chrome"] and not (regular := sandbox.get("regular") or {}).get("in_use"):
+            browser = browser.replace("Chrome/", "Chromium/", 1)
+            if regular.get("wanted"):
+                browser += f", regular Chrome {regular['trouble'] or 'is on its way'}"
         if made := sandbox.get("chrome_built"):
             days = int((time.time() - made) / 86400)
             browser += f", {days} days old" + (". Run ./flow update" if days > OLD_DAYS else "")

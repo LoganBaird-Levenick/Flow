@@ -1,12 +1,16 @@
 """How Flow behaves on strict websites, tried on one that keeps count."""
 
+import json
 import time
+import urllib.request
 
 import pytest
 
+from flow.sandbox.fence import Fence
 from flow.sandbox.kernels import KernelConfig, KernelPool
 from flow.sandbox.manners import Manners, Pace, is_local, seconds_in
 from flow.sandbox.pages import host_of
+from flow.sandbox.settings import is_check
 
 from . import gate as gates
 
@@ -81,15 +85,15 @@ def gate():
     gate.shutdown()
 
 
+def address(chrome: str) -> str:
+    with urllib.request.urlopen(f"{chrome}/json/version") as reply:
+        return json.load(reply)["webSocketDebuggerUrl"]
+
+
 @pytest.fixture
 async def looked_after(chrome):
     """Chrome with Flow's manners, as in the sandbox. Yields the pace, too."""
-    import json
-    import urllib.request
-
-    with urllib.request.urlopen(f"{chrome}/json/version") as reply:
-        address = json.load(reply)["webSocketDebuggerUrl"]
-    manners = Manners(address, Pace("off"))
+    manners = Manners(address(chrome), Pace("off"))
     await manners.open()
     yield manners
     await manners.close()
@@ -224,3 +228,43 @@ async def test_what_stands_in_the_way(tab, gate, looked_after):
     assert await wall("/captcha/1") == ("captcha", "reCAPTCHA", True)
     assert await wall("/refused") == ("refused", "", True)
     assert host_of(tab.url) == "strict.test"
+
+
+async def test_a_limit_that_is_only_told_in_words(pool, gate):
+    code = f"""
+import flow.sandbox.tools as t
+t.LIMIT_S = 1
+goto("http://127.0.0.1:{gate.server_port}/quiet/1")
+print(page.locator("h1").inner_text())"""
+    result = await run(pool, code)
+    assert result["output"] != "Rate limit exceeded\n" and result["waiting"] == ["limit"]
+    assert gate.count("/quiet") == {200: 2}
+
+
+async def test_a_check_works_on_a_site_that_is_only_read(tab, gate, looked_after, chrome):
+    """What a check finds out has to get out of the browser, and nothing else."""
+    fence = Fence(address(chrome), ["other.test"], lambda host: host in looked_after.checked)
+    await fence.open()
+    try:
+        gate.forgives = {"headless", "no 3D"}
+        await tab.goto(f"http://strict.test:{gate.server_port}/checked/1")
+        await tab.wait_for_selector("text=Checked", timeout=8000)
+        send = "() => fetch('/solved', {method: 'POST', body: 'yes'}).then(() => 1, () => 0)"
+        assert await tab.evaluate(send) == 0 and gate.solved == 0
+        assert fence.take_stopped() == {"strict.test": "POST"}
+    finally:
+        await fence.close()
+
+
+def test_what_belongs_to_a_check():
+    for url in (
+        "https://strict.test/cdn-cgi/challenge-platform/h/g/flow",
+        "https://newassets.hcaptcha.com/captcha/v1/x",
+        "https://www.google.com/recaptcha/api2/userverify?k=1",
+    ):
+        assert is_check(url), url
+    for url in (
+        "https://www.google.com/search?q=recaptcha/", "https://hcaptcha.com.evil.test/",
+        "https://strict.test/?u=/cdn-cgi/challenge-platform/", "https://evil.test/hcaptcha.com/",
+    ):  # fmt: skip
+        assert not is_check(url), url

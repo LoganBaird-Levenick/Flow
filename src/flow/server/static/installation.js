@@ -12,9 +12,15 @@ export const showInstallation = attempt(async (render, { sandbox, version }) => 
   if (!sandbox) return render(h("div", { className: "callout" }, icon("circle-exclamation-point"), h("p", {}, t("The sandbox is not running. See ./flow logs."))));
   const { keep_days: keepDays, choices } = await api("GET", "upkeep");
   const days = sandbox.chrome_built ? Math.max(0, Math.floor((Date.now() / 1000 - sandbox.chrome_built) / 86400)) : null;
+  const chrome = sandbox.regular;
+  const way = !chrome ? "" : chrome.in_use ? t("It comes from Google, and Flow looks for a newer one every day.")
+    : !chrome.wanted ? t("Regular Chrome is switched off with FLOW_BROWSER.")
+      : chrome.done !== null ? t`Regular Chrome is on its way from Google (${Math.round(chrome.done * 100)}%). Until then, Flow works with Chromium.`
+        : chrome.trouble ? t`Regular Chrome could not be fetched, so Flow works with Chromium and tries again. ${chrome.trouble}`
+          : t("Regular Chrome is here. Your browser changes to it once its tabs are closed, or when Flow starts again.");
   const facts = [
     [t("Flow"), t`Version ${version}`],
-    [t("Browser"), [sandbox.chrome?.replace("Chrome/", "Chromium ") || t("Starting"), days === null ? "" : age(days)].filter(Boolean).join(", ")],
+    [t("Browser"), [sandbox.chrome?.replace("/", " ").replace("Chrome", chrome?.in_use ? "Chrome" : "Chromium") || t("Starting"), days === null ? "" : age(days)].filter(Boolean).join(", "), way],
     [t("Browsers at the same time"), t`Up to ${sandbox.max_browsers}`, t("Depends on the memory of the sandbox. Set FLOW_SANDBOX_MEMORY or FLOW_MAX_BROWSERS to change it.")],
     [t("Around the browsers"), sandbox.machine ? t("A virtual machine") : t("A container"), sandbox.machine ? t("With a system of its own, apart from that of this computer.") : t("On Linux, ./flow up --vm puts them into a small virtual machine, which is a stronger wall.")],
     [t("Browser's own sandbox"), sandbox.chrome_sandbox ? t("On") : t("Not available"), sandbox.chrome_sandbox ? "" : t("This host does not allow it, so only the container separates web pages from the system. See docs/security.md.")],
@@ -22,10 +28,10 @@ export const showInstallation = attempt(async (render, { sandbox, version }) => 
     [t("Internet access of Python"), sandbox.repl_network === "on" ? t("On") : t("Off")],
   ];
   render(
-    days > OLD_DAYS ? h("div", { className: "callout" }, icon("circle-exclamation-point"), h("p", {}, t`The browser is ${days} days old. Chromium gets security fixes every week or two, so an update is worth it: ./flow update`)) : null,
+    days > OLD_DAYS ? h("div", { className: "callout" }, icon("circle-exclamation-point"), h("p", {}, t`The browser is ${days} days old. It gets security fixes every week or two, so an update is worth it: ./flow update`)) : null,
     h("section", { className: "block" }, h("dl", { className: "panel facts-list" }, facts.map(([name, value, hint]) => h("div", {}, h("dt", {}, name), h("dd", {}, value, hint ? h("small", {}, hint) : null))))),
     h("section", { className: "block" }, h("h2", {}, t("Updates")),
-      h("p", {}, t("This gets the newest Flow and the newest Chromium. Your tasks, logins and files stay.")),
+      h("p", {}, t("This gets the newest Flow and starts the newest browser. Your tasks, logins and files stay.")),
       h("div", { className: "snippet" }, h("pre", {}, "./flow update"), button("copy", t("Copy the command"), { bare: true, onclick: () => copy("./flow update") }))),
     h("section", { className: "block" }, h("h2", {}, t("Backup")),
       h("p", {}, who.first ? t("One file with your settings, model keys, saved logins, routines, and the cookies and bookmarks of your browser. It is locked with a password. Tasks and files are not in it, and neither is anything of the other people here.") : t("One file with your settings, saved logins, routines, and the cookies and bookmarks of your browser. It is locked with a password. Tasks and files are not in it, and neither is anything of the other people here.")),

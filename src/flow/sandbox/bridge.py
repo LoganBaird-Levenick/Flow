@@ -17,6 +17,8 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+MOST_HANDLERS = 500
+
 
 class Bridge:
     """An asyncio loop on its own thread."""
@@ -27,6 +29,7 @@ class Bridge:
         self._thread.start()
         # Looks at a page that has just been opened. See BrowserSession.arrive().
         self.arrived: Callable[[Any, Any], Any] | None = None
+        self.handlers: dict[Any, Any] = {}  # functions of the user -> what Playwright gets
 
     def _serve(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -157,12 +160,18 @@ def unwrap(bridge: Bridge, value: Any) -> Any:
     if type(value) is dict:
         return {k: unwrap(bridge, v) for k, v in value.items()}
     if inspect.isfunction(value) or inspect.ismethod(value):
-        # An event handler. Playwright inspects its arity, so keep the signature visible.
+        # An event handler. Playwright inspects its arity, so keep the signature visible. Always
+        # the same one for the same function, or it could not be taken away again.
         handler = value
+        if handler in bridge.handlers:
+            return bridge.handlers[handler]
 
         def callback(*args: Any) -> Any:
             return unwrap(bridge, handler(*(wrap(bridge, a) for a in args)))
 
         callback.__signature__ = inspect.signature(handler)  # type: ignore[attr-defined]
+        bridge.handlers[handler] = callback
+        if len(bridge.handlers) > MOST_HANDLERS:
+            del bridge.handlers[next(iter(bridge.handlers))]
         return callback
     return value

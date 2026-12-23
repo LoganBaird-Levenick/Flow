@@ -2,7 +2,7 @@
 import { leaveBrowser, showBrowser } from "./browser.js";
 import { picker } from "./controls.js";
 import { initDevices, notify } from "./devices.js";
-import { $, api, attempt, h, icon, keep, placeIcons, toast } from "./dom.js";
+import { $, api, attempt, h, icon, keep, placeIcons, toast, who } from "./dom.js";
 import { initFiles, showFiles } from "./files.js";
 import { homeKnows, homeOpens, homeShows, initHome, takePage } from "./home.js";
 import { showLogins } from "./logins.js";
@@ -194,6 +194,15 @@ const learn = attempt(async () => {
   if (!status.sandbox) toast(new Error(t("The sandbox is not running. See ./flow logs.")));
 });
 
+/** Sites are to see the same language and time zone as in the user's own browser, from the first start on. */
+async function matchBrowser() {
+  if (!who.first || !state.sandbox) return;
+  try {
+    const { untouched } = await api("GET", "browser/settings");
+    if (untouched) await api("PUT", "browser/settings", { languages: [...navigator.languages], timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  } catch { /* the settings can still be chosen by hand */ }
+}
+
 initFrame();
 initDevices();
 initFiles();
@@ -202,6 +211,7 @@ initHome(know);
 initModels(know);
 $("search").addEventListener("input", showTasks);
 await learn();
+matchBrowser();
 addEventListener("hashchange", navigate);
 addEventListener("flow-changed", refresh); // the lists
 addEventListener("flow-learn", learn); // models and the state of the sandbox

@@ -140,7 +140,7 @@ class Api:
 
     def _regular(self) -> dict[str, Any] | None:
         """About regular Chrome: whether it is in use, or on its way."""
-        config = self.browsers.config if self.browsers else None
+        config = getattr(self.browsers, "config", None)
         if config is None or config.regular is None:
             return None
         in_use = self.browsers.program != config.chrome
@@ -314,7 +314,10 @@ class Api:
 
     async def get_settings(self, _: Request) -> JSONResponse:
         browsers = self._browsers()
-        more = {"search_engines": list(SEARCH_ENGINES), "passes": sorted(browsers.passes.sites)}
+        more = {
+            "search_engines": list(SEARCH_ENGINES), "passes": sorted(browsers.passes.sites),
+            "untouched": browsers.untouched,
+        }  # fmt: skip
         return JSONResponse({**browsers.settings, **more})
 
     async def forget_passes(self, _: Request) -> Response:

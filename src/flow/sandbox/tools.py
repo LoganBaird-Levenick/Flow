@@ -34,6 +34,7 @@ SETTLE_MAX_S = 2.5
 DOWNLOADS = Path("downloads")  # where Chrome puts them. See settings.py
 MAX_FRAMES = 6
 PATIENCE_S = 600  # that a cell may spend on waiting for sites which have asked for a pause
+LIMIT_S = 45
 CHECK_S = 25  # a site that looks at the browser is done by then, or wants to see a person
 
 # Resolves once the DOM has been quiet for 250 ms, or after two seconds.
@@ -321,6 +322,16 @@ class BrowserSession:
                     with contextlib.suppress(Exception):
                         await page.wait_for_load_state("domcontentloaded", timeout=5_000)
                 answer = None
+            elif wall["kind"] == "limit" and page.url not in self.stuck:
+                # It says so in words only, with an answer that looks like any other.
+                self.stuck.add(page.url)
+                wait = min(LIMIT_S, self.patience)
+                self.patience -= wait
+                self.emit(type="limited", host=host, seconds=wait)
+                self.emit(type="waiting", host=host, seconds=wait, why="limit")
+                await asyncio.sleep(wait)
+                with contextlib.suppress(Exception):
+                    answer = await page.goto(page.url, wait_until="domcontentloaded")
             else:
                 break
         return answer

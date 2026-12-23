@@ -14,7 +14,7 @@ import { clock, describe, photo, plain, stateChip, stateOf } from "./tasks.js";
 import { microphone } from "./voice.js";
 import { watchButton } from "./watch.js";
 import { LiveView, columns } from "./windows.js";
-import { locale, t } from "./words.js";
+import { locale, said, t } from "./words.js";
 
 const SHAPE = 1280 / 800;
 const CAPTION = 30; // the height of a tile's caption, as in style.css

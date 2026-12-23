@@ -177,12 +177,14 @@ async with page.expect_popup() as again:
     await page.get_by_text("New tab").click()
 print((await again.value).url)
 seen = []
-page.on("request", lambda request: seen.append(request.url))
+note = lambda request: seen.append(request.url)
+page.on("request", note)
 page.reload()
 print(len(seen) > 0, page.locator("nav a").count())
+page.remove_listener("request", note); seen.clear(); page.reload(); print(seen)
 """
     result = await run(pool, code)
-    assert result["output"] == f"Second\n{site}/second.html\nTrue 2\n", result["output"]
+    assert result["output"] == f"Second\n{site}/second.html\nTrue 2\n[]\n", result["output"]
 
 
 async def test_playwright_errors_are_short(pool, site):

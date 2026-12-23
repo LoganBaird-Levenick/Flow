@@ -39,7 +39,8 @@ if (traces) signs.push("traces");
 CHECKING = """<title>Just a moment...</title><h1>{host}</h1>
 <p>Checking your browser before you go on.</p><script>
 setTimeout(async () => {{ {signs}
-  await fetch("/passed", {{method: "POST", body: JSON.stringify(signs)}});
+  const body = JSON.stringify(signs);
+  await fetch("/cdn-cgi/challenge-platform/passed", {{method: "POST", body}});
   location.reload();
 }}, {ms});</script>"""
 CAPTCHA = """<title>{host}</title><h1>One more step</h1><p>Please verify you are human.</p>
@@ -69,6 +70,7 @@ class Gate(ThreadingHTTPServer):
         self.bans = 0
         self.signs: list[list[str]] = []
         self.solved = 0
+        self.quiet = False
         self.lock = threading.Lock()
 
     def forget(self) -> None:
@@ -162,6 +164,9 @@ class Handler(BaseHTTPRequestHandler):
             case "refused":
                 text = "<title>Access Denied</title><h1>Access Denied</h1><p>Reference #18.2d351ab8"
                 self.answer(403, text)
+            case "quiet":  # says that it is too much, but only in words
+                self.server.quiet = not self.server.quiet
+                self.answer(200, "<h1>Rate limit exceeded</h1>" if self.server.quiet else page)
             case "favicon.ico":
                 self.answer(404, "")
             case _:
@@ -170,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         forever = "Max-Age=86400; Path=/; HttpOnly"
-        if self.path == "/passed":
+        if self.path == "/cdn-cgi/challenge-platform/passed":
             signs = [sign for sign in json.loads(body) if sign not in self.server.forgives]
             self.server.signs.append(signs)
             self.answer(200, "", Set_Cookie=f"passed={int(not signs)}; {forever}")

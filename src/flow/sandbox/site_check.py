@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urldefrag, urlsplit
 
+from .settings import site_of
+
 if TYPE_CHECKING:
     from .tools import BrowserSession
 
@@ -24,6 +26,7 @@ SITE_JS = (Path(__file__).parent / "site.js").read_text()
 PHONE = {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True}
 MOST_PAGES = 60
 MOST_LINKS = 80
+MOST_OWN_LINKS = 20  # to the site itself, which would take this for an attack otherwise
 AT_ONCE = 4
 SLOW_S, HEAVY_BYTES = 4, 5_000_000
 # What is broken for sure. Others, such as 403 or 429, often only mean: no robots here.
@@ -112,7 +115,11 @@ async def check(session: BrowserSession, url: str, most: int) -> Check:
         await page.close()
     result.left_out = len(queue)
     opened = {_key(p.url) for p in result.pages}
-    rest = [a for a in links if _key(a) not in opened][:MOST_LINKS]
+    rest = [a for a in links if _key(a) not in opened]
+    home = site_of(urlsplit(result.start).hostname or "")
+    own = [a for a in rest if site_of(urlsplit(a).hostname or "") == home][:MOST_OWN_LINKS]
+    rest = own + [a for a in rest if a not in own and site_of(urlsplit(a).hostname or "") != home]
+    rest = rest[:MOST_LINKS]
     await _try_links(context, rest, result)
     _compare(result, links)
     return result
@@ -244,7 +251,7 @@ async def _try_links(context: Any, links: list[str], result: Check) -> None:
             while waiting:
                 url = waiting.pop(0)
                 try:
-                    answer = await page.goto(url, wait_until="commit", timeout=15_000)
+                    answer = await page.goto(url, wait_until="commit", timeout=30_000)
                     if answer and answer.status in BROKEN:
                         result.links[url] = f"error {answer.status}"
                     elif answer and answer.status >= 400:
